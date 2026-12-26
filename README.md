@@ -4,7 +4,7 @@
 
 # 桌寵
 
-**《絕區零》德蕾琪娜的桌面日常 · Desktop Pet**
+**《絕區零》角色的桌面日常 · 德蕾琪娜 / 菲歐妮 · Desktop Pet**
 
 [![最新正式版](https://img.shields.io/github/v/release/lamb-liver/desktop-pet?label=Release&color=41644a)](https://github.com/lamb-liver/desktop-pet/releases/latest)
 [![支援 macOS、Windows 和 Linux](https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-364152)](#install)
@@ -13,7 +13,7 @@
 
 </div>
 
-把《絕區零》的德蕾琪娜・挽晝（Dracaene Sunbringer）拖到視窗上緣，等導引線出現再放手，她就會坐在窗沿陪你。點點她的貝雷帽，或讓她在遊戲電量回滿時提醒你。
+讓《絕區零》的德蕾琪娜・挽晝（Dracaene Sunbringer）在桌面上走動、坐窗沿、休息和回應你的滑鼠。也能換成菲歐妮・空想症候群，或設定遊戲電量、喝水及休息提醒。不需要登入帳號即可使用核心功能。
 
 **[下載與安裝](#install)** · [自訂台詞](#dialogue) · [菲歐妮角色包](#pack) · [HoYoLAB 與隱私](#privacy) · [常見問題](#help) · [授權](#rights)
 
@@ -28,15 +28,15 @@ macOS 實錄 · 10 秒 · 使用 AppKit 測試視窗模擬拖曳 · [下載 MP4 
 <a id="install"></a>
 ## 下載與安裝
 
-**v0.10.2（目前正式版）** · [查看最新發行版與檔案校驗碼](https://github.com/lamb-liver/desktop-pet/releases/latest)
+**一般玩家：下載正式版 [v0.10.2](https://github.com/lamb-liver/desktop-pet/releases/tag/v0.10.2)。** 以下下載均固定為此版本，可在發行頁核對 SHA-256。若使用正式版，請以 [v0.10.2 的操作文件](https://github.com/lamb-liver/desktop-pet/tree/v0.10.2) 為準。
 
-目前原始碼為 v0.10.4，整合雙角色懸吊、風吹與窗沿放手銜接，以及 P2 互動和設定改善；待驗收。正式下載仍指向已發行的 v0.10.2。
+**開發者／測試玩家：主線 v0.10.4** 已整合雙角色 Rev3 動作、任意相位放手銜接與互動設定改善；[三平台 CI](https://github.com/lamb-liver/desktop-pet/actions/runs/52005033753) 通過。可從該次 CI 的 Artifacts 下載測試包（需登入 GitHub），尚未發布為正式 Release。Windows 為交叉編譯與自動測試，不能視為原生桌面全面驗收。[驗證紀錄](docs/0.10/results/C/v0.10.4-rev3-p2.md)
 
 | 系統需求 | 下載 | 解壓後啟動 |
 | --- | --- | --- |
 | macOS 13+ · Apple Silicon（[指南](macos/README.md)） | [ZIP][mac-download] | 將 `桌寵.app` 移至「應用程式」後開啟 |
 | Windows 10 1703+ 或 11 · x64（[指南](windows/README.md)） | [ZIP][win-download] | 完整解壓，保留 `pack`、`Extras`、`fonts` 與 `DesktopPet.exe` 在同一層，再執行程式 |
-| Linux · x86_64 · X11（[指南](linux/README.md)） | [tar.gz][linux-download] | 在解壓目錄執行 `./desktop-pet` |
+| Linux · x86_64 · X11（[指南](linux/README.md)） | [tar.gz][linux-download] | 在完整解壓的目錄執行 `./desktop-pet`；要加入應用程式選單可執行 `./install.sh` |
 
 <a id="macos"></a>
 
@@ -47,12 +47,12 @@ macOS 實錄 · 10 秒 · 使用 AppKit 測試視窗模擬拖曳 · [下載 MP4 
 
 若系統指出檔案已損毀、含惡意軟體或會傷害電腦，請停止開啟。請保留下載隔離保護。
 
-**Windows 與 Linux** 版本未簽章，Windows SmartScreen 可能顯示警告。Linux 需要 GTK 3、Cairo、Pango、Fontconfig、libX11、zlib、libcurl 和 libsecret。Wayland 工作階段需有 XWayland。
+**Windows 與 Linux** 版本未簽章，Windows SmartScreen 可能顯示警告。Linux 需要 GTK 3、Cairo、Pango、Fontconfig、libX11、zlib、libcurl 和 libsecret。必須有 X11 或 XWayland 工作階段，且需支援透明視窗的合成器（compositor）。部分桌面不顯示舊式系統匣；可直接右鍵點角色或再次啟動程式恢復控制。
 
 <details>
 <summary>核對 SHA-256、升級與完整移除</summary>
 
-解壓前可用 macOS 的 `shasum -a 256 "檔名"`、Linux 的 `sha256sum "檔名"` 或 PowerShell 的 `Get-FileHash "檔名" -Algorithm SHA256`，對照[發行頁](https://github.com/lamb-liver/desktop-pet/releases/latest)該檔案的 SHA-256。若不符請停止。雜湊只能確認檔案一致，仍須確認下載來源。
+解壓前可用 macOS 的 `shasum -a 256 "檔名"`、Linux 的 `sha256sum "檔名"` 或 PowerShell 的 `Get-FileHash "檔名" -Algorithm SHA256`，對照[對應版本發行頁](https://github.com/lamb-liver/desktop-pet/releases/tag/v0.10.2)該檔案的 SHA-256。若不符請停止。雜湊只能確認檔案一致，仍須確認下載來源。
 
 升級前先結束舊版，移除舊的 `德蕾琪娜3D.app` 或舊程式檔，保留偏好與使用者資料。
 
@@ -64,9 +64,11 @@ macOS 實錄 · 10 秒 · 使用 AppKit 測試視窗模擬拖曳 · [下載 MP4 
 
 <a id="updates"></a>
 
-**最近更新**　改善雙角色懸吊與風吹腿部動作、任意相位放手銜接及步態；跨平台同一版本。升級仍讀取原有設定和台詞，無須搬移檔案。[完整發行紀錄](https://github.com/lamb-liver/desktop-pet/releases)
+**v0.10.4 主線更新（尚未正式發行）**　改善雙角色懸吊與風吹腿部動作、任意相位放手銜接及步態；一般點觸提供短回饋、換包與設定流程改善。升級仍讀取原有設定和台詞，無須搬移檔案。[完整發行紀錄](https://github.com/lamb-liver/desktop-pet/releases)
 
 ## 第一次見面，試試這三個動作
+
+角色預設出現在桌面下方。**右鍵點角色 → 設定** 可調整外觀、行為及提醒；如果不想她打擾，選安靜陪伴或收起。滑鼠穿透後點不到角色時，再啟動一次程式選「恢復互動」，或用系統匣／選單列。
 
 | 試試看 | 她會怎麼回應 | 氣泡台詞範例 |
 | --- | --- | --- |
@@ -126,11 +128,11 @@ general|night|夜深了，早點休息吧。
 <a id="pack"></a>
 ### 菲歐妮・空想症候群
 
-程式內建德蕾琪娜。想換成菲歐妮，可以安裝倉庫裡的 [`phoenix-fantasy` 角色包](packs/phoenix-fantasy)。她有自己的台詞，試著把她拖到窗沿，等她坐下來聊兩句。
+程式內建德蕾琪娜。想換成菲歐妮，可以安裝倉庫裡的 [`phoenix-fantasy` 角色包](packs/phoenix-fantasy)。她有自己的台詞與動作素材。角色包目前沒有獨立的 Release 下載；下列步驟取得主線角色素材。完整的雙角色步態及 Rev3 放手銜接以 v0.10.4 測試包為準，不能只靠更換素材讓 v0.10.2 擁有新行為。
 
-1. 在本頁上方選 **Code → Download ZIP**，解壓後找到 `packs/phoenix-fantasy`。這會下載整個倉庫，Release 的三平台程式包未含菲歐妮。
+1. 在本頁上方選 **Code → Download ZIP**，解壓後找到 `packs/phoenix-fantasy`。這會下載整個倉庫（包含程式原始碼與兩位角色素材），不是安裝程式；三平台程式包未含菲歐妮。
 2. 右鍵點桌寵，選「角色包 → 打開角色包資料夾」，將整個 `phoenix-fantasy` 資料夾放進去。打開該資料夾就應看到 `manifest.json`、`character.json`、`dialogue.json`、`frames`、`masks` 和 `Extras`。
-3. 重新打開「角色包」，選「菲歐妮・空想症候群」。一次顯示一位，隨時可以切回德蕾琪娜。
+3. 重新打開「角色包」，選「菲歐妮・空想症候群」。等背景驗證完成，一次顯示一位，隨時可以切回德蕾琪娜。請勿覆蓋內建的 `pack` 與 `Extras`。
 
 <details>
 <summary>用 Git 只下載菲歐妮角色包</summary>
@@ -154,7 +156,7 @@ git sparse-checkout set packs/phoenix-fantasy
 
 驗證及同步透過 HTTPS 將角色 UID、伺服器及 Cookie 欄位 `ltuid_v2`、`ltoken_v2` 送至 `sg-act-public-api.hoyolab.com`。可選亞服、台港澳、美服及歐服。
 
-**macOS 更新後顯示同步暫停？** 在「設定 → 提醒」選「重試或重新驗證…」。桌寵會先靜默讀取，失敗才開啟同一角色的驗證表單。只在桌寵內填入兩個 Cookie，請勿輸入 Mac 密碼。這項修正已納入 v0.10.3。
+**macOS 更新後顯示同步暫停？** 在「設定 → 提醒」選「重試或重新驗證…」。桌寵會先靜默讀取，失敗才開啟同一角色的驗證表單。只在桌寵內填入兩個 Cookie，請勿輸入 Mac 密碼。此流程改善已納入 v0.10.3 及後續主線，v0.10.2 正式版尚未包含。
 
 連動與憑證保存方式見 [macOS 指南](macos/README.md#keychain) · [Windows 指南](windows/README.md#隱私與本機資料) · [Linux 指南](linux/README.md#隱私與本機資料)。
 
@@ -204,7 +206,7 @@ macOS 版不要求螢幕錄製權限。桌寵沒有遙測或自動上傳截圖�
 | 查看更新或下載舊版 | [發行紀錄](https://github.com/lamb-liver/desktop-pet/releases) · [版本變更與回退](docs/release.md) |
 | 自行建置與測試 | [macOS 建置](macos/README.md#建置與啟動) · [Windows 交叉編譯](windows/README.md#從原始碼重建) · [Linux 建置](linux/README.md#建置) · [CI](.github/workflows/ci.yml) |
 | 了解程式與動作設計 | [專案架構](docs/architecture.md) · [渲染規格](docs/render-spec.md) · [角色筆記](docs/character-notes.md) · [動作檢查](docs/audit-motion.md) |
-| 查閱歷史測試 | [Windows 效能量測與測試條件](docs/windows-performance.md) |
+| 查閱歷史測試 | [v0.10.4 整合驗證](docs/0.10/results/C/v0.10.4-rev3-p2.md) · [Windows 效能量測與測試條件](docs/windows-performance.md) |
 
 <a id="rights"></a>
 ## 授權與素材權利
