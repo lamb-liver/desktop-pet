@@ -283,6 +283,10 @@ void choosePackFolder(LinuxApp* app) {
     GtkWidget* chooser = gtk_file_chooser_dialog_new("選擇含 manifest.json 的角色包資料夾",
         app->settingsWindow ? GTK_WINDOW(app->settingsWindow) : nullptr, GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
         "取消", GTK_RESPONSE_CANCEL, "選擇並驗證", GTK_RESPONSE_ACCEPT, nullptr);
+    gtk_window_set_default_size(GTK_WINDOW(chooser), 720, 500);
+    auto root = app->pet.packsRoot();
+    g_mkdir_with_parents(root.c_str(), 0755);
+    gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(chooser), root.c_str());
     if (gtk_dialog_run(GTK_DIALOG(chooser)) == GTK_RESPONSE_ACCEPT) {
         char* folder = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(chooser));
         if (folder) {
@@ -295,6 +299,38 @@ void choosePackFolder(LinuxApp* app) {
     refreshSettingsStatus(app);
 }
 
+
+void choosePackPath(LinuxApp* app) {
+    GtkWidget* dialog = gtk_dialog_new_with_buttons("貼上角色包資料夾路徑",
+        app->settingsWindow ? GTK_WINDOW(app->settingsWindow) : nullptr, GTK_DIALOG_MODAL,
+        "取消", GTK_RESPONSE_CANCEL, "驗證並切換", GTK_RESPONSE_ACCEPT, nullptr);
+    gtk_window_set_default_size(GTK_WINDOW(dialog), 520, 160);
+    GtkWidget* box = gtk_dialog_get_content_area(GTK_DIALOG(dialog));
+    gtk_container_set_border_width(GTK_CONTAINER(box), 12);
+    GtkWidget* tip = gtk_label_new("貼上已解壓角色包的完整資料夾路徑（含 manifest.json）。程式不複製素材。");
+    gtk_label_set_line_wrap(GTK_LABEL(tip), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(tip), 0);
+    GtkWidget* entry = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(entry), "/home/…/phoenix-fantasy");
+    gtk_entry_set_activates_default(GTK_ENTRY(entry), TRUE);
+    gtk_dialog_set_default_response(GTK_DIALOG(dialog), GTK_RESPONSE_ACCEPT);
+    gtk_box_pack_start(GTK_BOX(box), tip, FALSE, FALSE, 5);
+    gtk_box_pack_start(GTK_BOX(box), entry, FALSE, FALSE, 5);
+    gtk_widget_show_all(dialog);
+    std::string folder;
+    while (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT) {
+        folder = gtk_entry_get_text(GTK_ENTRY(entry));
+        if (g_path_is_absolute(folder.c_str())) break;
+        folder.clear();
+        gtk_label_set_text(GTK_LABEL(tip), "請輸入完整的絕對資料夾路徑（以 / 開頭）。");
+    }
+    gtk_widget_destroy(dialog);
+    if (!folder.empty()) {
+        app->pet.requestExternalPack(folder);
+        app->watchPack();
+        refreshSettingsStatus(app);
+    }
+}
 
 void requestReminder(LinuxApp* app, const std::string& kind, double minutes) {
     if (!app->pet.reminderKind.empty()) {

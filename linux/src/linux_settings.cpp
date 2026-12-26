@@ -146,6 +146,7 @@ void showSettings(LinuxApp* app) {
     app->settingsPackStatus = label(character, "");
     label(character, "可直接選擇已解壓、含 manifest.json 的角色包。程式會先驗證，失敗時保留原角色；請保留所選資料夾。");
     action(character, "選擇角色包資料夾…", G_CALLBACK(+[](GtkWidget*, gpointer d) { choosePackFolder(static_cast<LinuxApp*>(d)); }));
+    action(character, "貼上角色包資料夾路徑…", G_CALLBACK(+[](GtkWidget*, gpointer d) { choosePackPath(static_cast<LinuxApp*>(d)); }));
     action(character, "打開角色包資料夾", G_CALLBACK(+[](GtkWidget*, gpointer d) { openPackFolder(static_cast<LinuxApp*>(d)); }));
     action(character, "回到德蕾琪娜（內建）", G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->selectBuiltin(); }));
     action(character, "編輯目前角色台詞…", G_CALLBACK(+[](GtkWidget*, gpointer d) { openDialogueFile(static_cast<LinuxApp*>(d)); }));

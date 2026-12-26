@@ -145,7 +145,7 @@ void LinuxHost::syncChrome() {
     bool toward = Product::towardToolbar(c.x, c.y, px + pw / 2.0, app->rootH - py, hx, app->rootH - (hy + hh), hx + hw, app->rootH - hy);
     Product::HoverSample sample;
     sample.now = app->pet.host ? app->pet.host->uptime() : 0;
-    sample.allowed = overlay.showHoverBar && !app->pet.dragged && !app->settingsOverlap;
+    sample.allowed = overlay.showHoverBar && !app->pet.dragged && !app->ownWindowOverlap;
     sample.nearCharacter = near;
     sample.onBar = onBar;
     sample.towardBar = toward;
@@ -172,21 +172,30 @@ void LinuxHost::syncChrome() {
 
 // A popup pet is override-redirect and can otherwise paint over its own
 // normal GTK settings window, even when the WM reports settings as active.
-// Lower only our pet when geometrically overlapping a mapped settings window.
-static void keepSettingsUsable(LinuxApp* app) {
+// Lower only our pet when geometrically overlapping a mapped own normal window.
+static void keepOwnWindowsUsable(LinuxApp* app) {
     bool overlap = false;
-    if (app->settingsWindow && gtk_widget_get_mapped(app->settingsWindow) && !app->pet.held) {
-        GdkWindow* settings = gtk_widget_get_window(app->settingsWindow);
-        if (settings && !(gdk_window_get_state(settings) & GDK_WINDOW_STATE_ICONIFIED)) {
+    if (!app->pet.held) {
+        // Settings, file picker and reminder dialogs are ordinary GtkWindows,
+        // unlike the transparent popup pet, menu and hint. Include transient
+        // dialogs too so the sprite cannot cover a confirmation button.
+        GList* windows = gtk_window_list_toplevels();
+        for (GList* it = windows; it && !overlap; it = it->next) {
+            GtkWidget* widget = GTK_WIDGET(it->data);
+            if (gtk_window_get_window_type(GTK_WINDOW(widget)) != GTK_WINDOW_TOPLEVEL ||
+                !gtk_widget_get_mapped(widget)) continue;
+            GdkWindow* window = gtk_widget_get_window(widget);
+            if (!window || (gdk_window_get_state(window) & GDK_WINDOW_STATE_ICONIFIED)) continue;
             int x, y, w, h;
-            gtk_window_get_position(GTK_WINDOW(app->settingsWindow), &x, &y);
-            gtk_window_get_size(GTK_WINDOW(app->settingsWindow), &w, &h);
+            gtk_window_get_position(GTK_WINDOW(widget), &x, &y);
+            gtk_window_get_size(GTK_WINDOW(widget), &w, &h);
             Rect frame{double(x), app->rootH - y - h, double(w), double(h)};
             overlap = app->pet.position.intersects(frame);
         }
+        g_list_free(windows);
     }
-    if (overlap == app->settingsOverlap) return;
-    app->settingsOverlap = overlap;
+    if (overlap == app->ownWindowOverlap) return;
+    app->ownWindowOverlap = overlap;
     GdkWindow* panel = app->panel ? gtk_widget_get_window(app->panel) : nullptr;
     if (overlap) {
         if (panel) gdk_window_lower(panel);
@@ -202,7 +211,7 @@ static void keepSettingsUsable(LinuxApp* app) {
 gboolean onTick(gpointer data) {
     auto* app = static_cast<LinuxApp*>(data);
     app->pet.tick();
-    keepSettingsUsable(app);
+    keepOwnWindowsUsable(app);
     // A reminder emitted while the menu owns the pointer must not cover the
     // menu. Its normal display duration begins once the menu is dismissed.
     if (app->hint && app->hintDeferredForMenu && !app->pet.menuOpen) {
@@ -223,7 +232,7 @@ gboolean onTick(gpointer data) {
                 gtk_window_move(GTK_WINDOW(app->hint), int(box->x), int(app->rootH - box->maxY()));
             else gtk_widget_hide(app->hint);
         }
-        if (app->settingsOverlap && gtk_widget_get_visible(app->hint))
+        if (app->ownWindowOverlap && gtk_widget_get_visible(app->hint))
             if (auto* hint = gtk_widget_get_window(app->hint)) gdk_window_lower(hint);
     }
     if (app->quitAfter > 0 && mono() - app->start >= app->quitAfter) gtk_main_quit();

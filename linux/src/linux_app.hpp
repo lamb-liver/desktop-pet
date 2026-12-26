@@ -102,7 +102,7 @@ struct LinuxApp {
     GtkWidget* settingsSizeStatus = nullptr;
     GtkWidget* settingsSizeSpin = nullptr;
     bool settingsUpdating = false;
-    bool settingsOverlap = false;
+    bool ownWindowOverlap = false;
     GtkWidget* settingsHoyoStatus = nullptr;
     GtkWidget* settingsHoyoButton = nullptr;
     GtkWidget* settingsHoyoUnlink = nullptr;
@@ -259,7 +259,7 @@ struct LinuxHost : Host {
             gtk_widget_show_all(app->panel);
             if (GdkWindow* gw = gtk_widget_get_window(app->panel)) {
                 gdk_window_show(gw);
-                if (app->settingsOverlap) gdk_window_lower(gw);
+                if (app->ownWindowOverlap) gdk_window_lower(gw);
                 else gdk_window_raise(gw);
             }
             place(app->pet.position);
@@ -367,6 +367,7 @@ void confirmQuit(LinuxApp* app);
 void openPackFolder(LinuxApp* app);
 void openDialogueFile(LinuxApp* app);
 void choosePackFolder(LinuxApp* app);
+void choosePackPath(LinuxApp* app);
 void requestReminder(LinuxApp* app, const std::string& kind, double minutes);
 void promptManualEnergy(LinuxApp* app);
 void promptHoYoLAB(LinuxApp* app);
