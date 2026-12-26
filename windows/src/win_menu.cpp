@@ -26,9 +26,9 @@ void showMenu(HWND hwnd) {
     AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(timed), L"計時選項");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     HMENU modes = CreatePopupMenu();
-    AppendMenuW(modes, MF_STRING, 10, L"自由活動");
-    AppendMenuW(modes, MF_STRING, 11, L"原地陪伴");
-    AppendMenuW(modes, MF_STRING, 12, L"安靜陪伴");
+    AppendMenuW(modes, MF_STRING | (gApp->pet.mode == CompanionMode::Free ? MF_CHECKED : 0), 10, L"自由活動");
+    AppendMenuW(modes, MF_STRING | (gApp->pet.mode == CompanionMode::Stay ? MF_CHECKED : 0), 11, L"原地陪伴");
+    AppendMenuW(modes, MF_STRING | (gApp->pet.mode == CompanionMode::Quiet ? MF_CHECKED : 0), 12, L"安靜陪伴");
     AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(modes), L"陪伴模式");
     HMENU interact = CreatePopupMenu();
     if (gApp->pet.seat) {
@@ -36,15 +36,15 @@ void showMenu(HWND hwnd) {
         AppendMenuW(interact, MF_STRING, 61, L"起身");
     }
     AppendMenuW(interact, MF_STRING, 1, L"打招呼");
-    AppendMenuW(interact, MF_STRING, 2, L"伸懶腰");
+    AppendMenuW(interact, MF_STRING | (gApp->pet.pack.stretchEnabled() ? 0 : MF_GRAYED), 2, L"伸懶腰");
     AppendMenuW(interact, MF_STRING, 3, L"整理頭髮");
     AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(interact), L"互動");
     HMENU place = CreatePopupMenu();
-    AppendMenuW(place, MF_STRING, 20, L"小 · 108 pt");
-    AppendMenuW(place, MF_STRING, 21, L"標準 · 144 pt");
-    AppendMenuW(place, MF_STRING, 22, L"中大 · 180 pt");
-    AppendMenuW(place, MF_STRING, 23, L"大 · 216 pt");
-    AppendMenuW(place, MF_STRING, 34, L"自由桌面漫步（不強制掉落）");
+    AppendMenuW(place, MF_STRING | (gApp->pet.widthPt == 108 ? MF_CHECKED : 0), 20, L"小 · 108 pt");
+    AppendMenuW(place, MF_STRING | (gApp->pet.widthPt == 144 ? MF_CHECKED : 0), 21, L"標準 · 144 pt");
+    AppendMenuW(place, MF_STRING | (gApp->pet.widthPt == 180 ? MF_CHECKED : 0), 22, L"中大 · 180 pt");
+    AppendMenuW(place, MF_STRING | (gApp->pet.widthPt == 216 ? MF_CHECKED : 0), 23, L"大 · 216 pt");
+    AppendMenuW(place, MF_STRING | (gApp->pet.freeRoamDesktop ? MF_CHECKED : 0), 34, L"自由桌面漫步（不強制掉落）");
     AppendMenuW(place, MF_STRING, 35, L"回到螢幕底部");
     AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(place), L"大小與位置");
     HMENU remind = CreatePopupMenu();
@@ -57,7 +57,10 @@ void showMenu(HWND hwnd) {
         AppendMenuW(remind, MF_STRING, 81, L"解除 HoYoLAB 連動");
     } else {
         AppendMenuW(remind, MF_STRING, 80, L"連動 HoYoLAB 即時電量…");
+        if (!gApp->pet.hoyolabError.empty()) AppendMenuW(remind, MF_STRING, 81, L"重試清除 HoYoLAB 憑證");
     }
+    if (!gApp->pet.hoyolabLinkStatus.empty()) AppendMenuW(remind, MF_STRING | MF_GRAYED, 0, W(gApp->pet.hoyolabLinkStatus).c_str());
+    if (gApp->pet.hoyolabLinkPending) AppendMenuW(remind, MF_STRING, 82, L"取消待驗證的 HoYoLAB 連動");
     if (!gApp->pet.reminderStatus().empty()) AppendMenuW(remind, MF_STRING | MF_GRAYED, 0, W(gApp->pet.reminderStatus()).c_str());
     if (gApp->pet.hoyolabLinked) AppendMenuW(remind, MF_STRING | MF_GRAYED, 0, W(gApp->pet.hoyolabStatus(true)).c_str());
     AppendMenuW(remind, MF_STRING, 38, L"選擇影格包…");
@@ -87,7 +90,11 @@ void showMenu(HWND hwnd) {
     AppendMenuW(packs, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(packs, MF_STRING, 181, L"打開角色包資料夾");
     AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(packs), L"角色包");
-    AppendMenuW(m, MF_STRING, 70, L"設定…");
+    HMENU settings = CreatePopupMenu();
+    AppendMenuW(settings, MF_STRING | (gApp->pet.approachCursor ? MF_CHECKED : 0), 83, L"靠近游標");
+    AppendMenuW(settings, MF_STRING | (gApp->pet.seekSill ? MF_CHECKED : 0), 84, L"自己找窗沿");
+    AppendMenuW(settings, MF_STRING | (gApp->pet.pinned ? MF_CHECKED : 0), 85, L"永遠置頂");
+    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(settings), L"設定");
     AppendMenuW(m, MF_STRING, 43, L"設定穿透快捷鍵…");
     AppendMenuW(m, MF_STRING, 44, L"設定收起快捷鍵…");
     AppendMenuW(m, MF_STRING, 45, L"清除快捷鍵");
@@ -148,6 +155,7 @@ void showMenu(HWND hwnd) {
     case 37: promptManualEnergy(hwnd); break;
     case 80: promptHoYoLAB(hwnd); break;
     case 81: unlinkHoYoLABFromUI(hwnd); break;
+    case 82: pet.cancelHoYoLABLink(); break;
     case 38: chooseExternalPack(hwnd); break;
     case 39: pet.requestPack(pet.builtinListing()); break;
     case 34: pet.toggleFreeRoam(); break;
@@ -182,7 +190,9 @@ void showMenu(HWND hwnd) {
         ShellExecuteW(hwnd, L"open", W(dir).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         break;
     }
-    case 70: showSettings(hwnd); break;
+    case 83: pet.toggleApproachCursor(); break;
+    case 84: pet.toggleSeekSill(); break;
+    case 85: pet.togglePinned(); break;
     case 71: pet.seenIntro = false; pet.introAt = 0; pet.maybeShowIntro(pet.host->uptime()); break;
     case 72:
         if (MessageBoxW(hwnd, W(Product::resetConfirmationText()).c_str(), L"重設為預設值？", MB_OKCANCEL | MB_ICONQUESTION) == IDOK)

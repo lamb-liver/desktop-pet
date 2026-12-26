@@ -67,7 +67,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     app.hintCheck = hintCheck;
     app.start = mono();
     if (!app.pet.loadPack(U(packW), U(extrasW))) {
-        MessageBoxW(nullptr, W(app.pet.pack.error).c_str(), L"無法開啟影格包", MB_ICONERROR);
+        MessageBoxW(nullptr, W(app.pet.packError).c_str(), L"無法開啟影格包", MB_ICONERROR);
         return 1;
     }
     app.pet.loadPrefs(app.host.configDir() + "\\settings.json");

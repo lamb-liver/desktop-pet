@@ -1,5 +1,6 @@
 #pragma once
 #include "physics.hpp"
+#include "clip_cache.hpp"
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -61,7 +62,7 @@ public:
     HitZones hitZones;
     std::vector<CharacterZone> characterZones;
     std::string packDialogue, dialogueWarning;
-    const int maxCachedClips = 4;
+    static constexpr int maxCachedClips = ClipCache::capacity;
     bool hasPoses = false;
     bool externalGrab = false;
     bool hasDragWind() const {
@@ -86,7 +87,9 @@ public:
 
     bool load(const std::string& packDir, const std::string& extrasDir);
     void adopt(PetPack& other);
-    LoadedClip& clip(const std::string& id);
+    ClipHandle acquire(const std::string& id);
+    // Short-lived borrowed view; use acquire across another lookup or trim.
+    const LoadedClip& clip(const std::string& id) { return *acquire(id); }
     void prefetch(const std::string& id);
     void setActiveClip(const std::string& id);
     void trimCache();
@@ -100,14 +103,10 @@ public:
 
 private:
     std::map<std::string, Snapshot> snapshots;
-    std::map<std::string, LoadedClip> cache;
-    std::vector<std::string> lruOrder;
-    std::vector<std::string> pinned{"idle"};
+    ClipCache cache;
     std::map<std::string, bool> failed;
     std::mutex mu;
     bool decodeInto(const std::string& id, LoadedClip& out);
-    void touchLocked(const std::string& id);
-    void evictLocked();
 };
 
 inline const CharacterZone* matchCharacterZone(double x, double y, bool seated, const std::vector<CharacterZone>& zones) {
@@ -127,6 +126,15 @@ inline PetTouch touchPack(double x, double y, bool seated, const PetPack& pack) 
         return PetTouch::Coat;
     }
     return touchZone(x, y, seated, pack.hitZones);
+}
+
+// Head gestures obey explicit pack actions, not the display name of a zone.
+inline bool headPatPack(double x, double y, bool seated, const PetPack& pack) {
+    if (!pack.characterZones.empty()) {
+        auto* zone = matchCharacterZone(x, y, seated, pack.characterZones);
+        return zone && zone->action == "headPat";
+    }
+    return headPatZone(touchZone(x, y, seated, pack.hitZones));
 }
 
 inline std::string touchDialogueKey(double x, double y, bool seated, const PetPack& pack) {

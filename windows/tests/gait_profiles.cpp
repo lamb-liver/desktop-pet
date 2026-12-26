@@ -8,6 +8,12 @@ int main(int argc, char** argv) {
     assert(pack.load(argv[1], argv[2]));
     assert(Gait::resolve(pack, true) == &Gait::dereqina);
     assert(!Gait::resolve(pack, false));
+    pack.characterId = "other";
+    assert(!Gait::resolve(pack, true));
+    pack.characterId = "dereqina";
+    pack.manifest.frameHeight = 346;
+    assert(!Gait::resolve(pack, true));
+    pack.manifest.frameHeight = 312;
     const std::string path = argv[3];
     PetPack imported;
     assert(imported.load(path, path + "/Extras"));

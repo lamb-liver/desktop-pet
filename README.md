@@ -28,7 +28,9 @@ macOS 實錄 · 10 秒 · 使用 AppKit 測試視窗模擬拖曳 · [下載 MP4 
 <a id="install"></a>
 ## 下載與安裝
 
-**v0.10.2** · [查看最新發行版與檔案校驗碼](https://github.com/lamb-liver/desktop-pet/releases/latest)
+**v0.10.2（目前正式版）** · [查看最新發行版與檔案校驗碼](https://github.com/lamb-liver/desktop-pet/releases/latest)
+
+目前原始碼為 v0.10.3 整合候選，待驗收；下載連結仍指向已發行的 v0.10.2。
 
 | 系統需求 | 下載 | 解壓後啟動 |
 | --- | --- | --- |

@@ -1,11 +1,13 @@
 #pragma once
 #include "contact_clock.hpp"
 #include "draw.hpp"
+#include "desktop_layout.hpp"
+#include "panel_frame.hpp"
 #include "energy.hpp"
 #include "geom.hpp"
 #include "motion.hpp"
 #include "pack.hpp"
-#include "pack_catalog.hpp"
+#include "pack_loader.hpp"
 #include "physics.hpp"
 #include "polish.hpp"
 #include "product.hpp"
@@ -51,18 +53,12 @@ struct Host {
     virtual bool secretDelete(const std::string& account, std::string& error) = 0;
     virtual void httpGetNote(const std::string& role, const std::string& server, const std::string& uid,
                              const std::string& token, std::function<void(bool, ZZZNote, std::string)> done) = 0;
-};
-
-struct Seat {
-    unsigned long long id = 0;
-    double fraction = 0.5;
-};
-
-struct Support {
-    unsigned long long id = 0;
-    Rect box;
-    double x = 0;
-    Rect line;
+    virtual void httpValidateNote(const std::string& role, const std::string& server, const std::string& uid,
+                                 const std::string& token, std::function<void(bool, ZZZNote, std::string)> done) {
+        httpGetNote(role, server, uid, token, std::move(done));
+    }
+    virtual void cancelNoteRefresh() {}
+    virtual void cancelNoteValidation() {}
 };
 
 struct Companion {
@@ -116,6 +112,8 @@ struct Companion {
     Curiosity curiosity;
     SocialState social;
     HeadStroke strokes;
+    bool grabMayStroke = false, grabMoved = false;
+    std::optional<std::string> grabStrokeReply;
     PetTouch grabbedZone = PetTouch::Coat;
     std::string grabbedDialogue = "coat";
     std::optional<std::pair<std::string, double>> anticipation;
@@ -160,25 +158,21 @@ struct Companion {
     double nextPoll = 0;
     bool fetching = false;
     int hoyolabEpoch = 0;
+    int hoyolabLinkEpoch = 0;
+    bool hoyolabLinkPending = false;
+    bool hoyolabBundledCredentials = false;
+    std::string hoyolabLinkStatus;
     std::optional<bool> wasFull;
     bool energyAnnouncedFull = false;
     bool energyOffline = false;
     bool energyAuthExpired = false;
     double lastEnergyOkAt = 0;
     std::string packError, packProgress, dialogueError;
-    struct PackRequest {
-        PackListing target;
-        std::string extras;
-        bool catalog = false;
-    };
-    // One worker owns one candidate. Replacing the waiting request never joins a busy worker.
-    std::future<std::unique_ptr<PetPack>> packWorker;
-    std::optional<PackRequest> checkingPack, waitingPack;
+    PackLoader packLoader;
     PackListing builtinListing() const;
     void requestPack(PackListing target, bool catalog = true);
     void requestExternalPack(const std::string& path);
     void pollPack();
-    void startPackWorker();
     bool commitPack(const PackRequest& request, PetPack& candidate, bool startup = false);
     bool rejectPack(const std::string& problem);
     bool manualPackPending = false;
@@ -193,8 +187,7 @@ struct Companion {
     const Gait::Profile* packGait = nullptr;
     bool useContactClock = false;
     const Gait::Profile* contactClock() const { return useContactClock ? packGait : nullptr; }
-    LoadedClip* shown = nullptr;
-    LoadedClip* prevShown = nullptr;
+    ClipHandle shown, prevShown;
     int shownIndex = 0, prevIndex = 0;
     bool shownFlip = false, prevFlip = false;
     double crossfade = 1, crossfadeElapsed = 1, crossfadeDuration = 0.18;
@@ -255,6 +248,7 @@ struct Companion {
     void refreshActivity(bool immediate = false);
     bool hitTest(Pt cursor) const;
     double visibleAlpha(Pt local) const;
+    PanelFrame panelFrame() const;
     void render(Canvas& canvas);
     std::string activityName() const;
     std::string statusTitle() const;
@@ -284,8 +278,9 @@ struct Companion {
     double floorOrigin(const Rect& area) const;
     Pt sitPoint() const;
     std::string selfTest();
-    void linkHoYoLAB(const std::string& role, const std::string& server, const std::string& id, const std::string& token);
+    bool linkHoYoLAB(const std::string& role, const std::string& server, const std::string& id, const std::string& token);
     bool unlinkHoYoLAB();
+    void cancelHoYoLABLink();
     void refreshHoYoLAB(bool force);
     std::string hoyolabStatus(bool compact) const;
     std::string energyFreshnessLine() const;
@@ -332,13 +327,15 @@ private:
     void updatePreview(double now);
     void applyProtection(bool hide, double now, bool immediate = false);
     void restOnDisplay(const ScreenInfo& display, double now);
-    std::vector<std::pair<unsigned long long, Rect>> windowRects();
-    double seatLevel(const Rect& box, const Rect& area) const;
-    void setSample(LoadedClip& clip, int index, bool flip);
+    DesktopLayout::Layout layout(Rect area) const;
+    void placeOnSill(const DesktopLayout::Placement& placement);
+    void activatePack(PetPack& next, std::string path, std::string id, std::string extras);
+    void setSample(const ClipHandle& clip, int index, bool flip);
     double strideSpeed() const;
     bool walking() const { return state == PetState::StartWalk || state == PetState::Walk || state == PetState::StopWalk; }
     ScreenInfo* screenFor(Pt p, std::vector<ScreenInfo>& screens);
     SpriteXform spriteXform() const;
+    SpritePose spritePose() const;
     LocalClock localClock() const;
     int localHour() const;
     int localMinute() const;

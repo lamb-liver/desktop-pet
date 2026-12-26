@@ -55,7 +55,7 @@ void unlinkHoYoLABFromUI(LinuxApp* app) {
 void promptHoYoLAB(LinuxApp* app) {
     GtkWidget* dlg = gtk_dialog_new_with_buttons(app->pet.hoyolabLinked ? "HoYoLAB 絕區零帳號連動" : "連動 HoYoLAB 即時電量",
                                                  nullptr, GTK_DIALOG_MODAL,
-                                                 "儲存並連動", GTK_RESPONSE_ACCEPT, "取消", GTK_RESPONSE_CANCEL, nullptr);
+                                                 "驗證並連動", GTK_RESPONSE_ACCEPT, "取消", GTK_RESPONSE_CANCEL, nullptr);
     gtk_window_set_default_size(GTK_WINDOW(dlg), 440, 280);
     GtkWidget* box = gtk_dialog_get_content_area(GTK_DIALOG(dlg));
     gtk_container_set_border_width(GTK_CONTAINER(box), 10);
@@ -114,9 +114,8 @@ void promptHoYoLAB(LinuxApp* app) {
             gtk_label_set_text(GTK_LABEL(status), "請填寫數字 UID、ltuid_v2 與 ltoken_v2。");
             continue;
         }
-        app->pet.linkHoYoLAB(role, code, id, token);
-        if (!app->pet.hoyolabLinked) {
-            gtk_label_set_text(GTK_LABEL(status), "無法寫入 Secret Service，請確認密鑰庫可用。");
+        if (!app->pet.linkHoYoLAB(role, code, id, token)) {
+            gtk_label_set_text(GTK_LABEL(status), "無法開始驗證，請檢查輸入。");
             continue;
         }
         gtk_widget_destroy(dlg);

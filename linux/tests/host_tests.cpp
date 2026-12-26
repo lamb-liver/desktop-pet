@@ -35,7 +35,7 @@ int main(int argc, char** argv) {
     std::string extras = argc > 2 ? argv[2] : "../macos/Extras";
     Companion pet;
     if (!pet.loadPack(pack, extras)) {
-        std::fprintf(stderr, "ERROR: %s\n", pet.pack.error.c_str());
+        std::fprintf(stderr, "ERROR: %s\n", pet.packError.c_str());
         return 1;
     }
     std::string report = pet.selfTest();
@@ -718,6 +718,10 @@ int main(int argc, char** argv) {
         }();
         bool visible = true;
         std::map<std::string, std::string> secrets;
+        bool rejectSecretWrite = false, holdNote = false;
+        int noteCalls = 0;
+        std::string requestedUid, requestedToken;
+        std::vector<std::function<void(bool, ZZZNote, std::string)>> noteCallbacks;
         std::vector<ActivityWindow> wins;
         std::vector<ScreenInfo> moreScreens;
         std::optional<int> front;
@@ -758,6 +762,7 @@ int main(int argc, char** argv) {
             return true;
         }
         bool secretWrite(const std::string& account, const std::string& value) override {
+            if (rejectSecretWrite) return false;
             secrets[account] = value;
             return true;
         }
@@ -766,9 +771,13 @@ int main(int argc, char** argv) {
             error.clear();
             return true;
         }
-        void httpGetNote(const std::string&, const std::string&, const std::string&, const std::string&,
+        void httpGetNote(const std::string&, const std::string&, const std::string& uid, const std::string& token,
                          std::function<void(bool, ZZZNote, std::string)> done) override {
-            done(false, {}, "offline");
+            ++noteCalls;
+            requestedUid = uid;
+            requestedToken = token;
+            if (holdNote) noteCallbacks.push_back(std::move(done));
+            else done(false, {}, "offline");
         }
     };
 
@@ -1147,14 +1156,77 @@ int main(int argc, char** argv) {
         Companion hoyo;
         StubHost host;
         hoyo.host = &host;
-        hoyo.linkHoYoLAB("1500123489", "prod_gf_eu", "123456", "token-value");
-        if (!hoyo.hoyolabLinked || hoyo.hoyolabServer != "prod_gf_eu") return fail("link keeps EU");
-        if (hoyo.maskedRole().find("1500123489") != std::string::npos) return fail("uid masked");
+        host.holdNote = true;
+        // A pre-upgrade account must remain usable through failed reauthorization.
+        host.secrets = {{"ltuid_v2", "111"}, {"ltoken_v2", "old-token"}};
+        hoyo.hoyolabLinked = true;
+        hoyo.hoyolabRole = "1500123489";
+        hoyo.hoyolabServer = "prod_gf_eu";
+        const auto old = host.secrets;
+        const ZZZNote good{80, 240, 57600};
+        if (!hoyo.linkHoYoLAB("1500123490", "prod_gf_jp", "222", "new-token") ||
+            !hoyo.hoyolabLinkPending || host.secrets != old) return fail("validate before storing");
+        host.noteCallbacks[0](false, {}, "offline");
+        if (hoyo.hoyolabLinkPending || hoyo.hoyolabRole != "1500123489" ||
+            host.secrets != old || hoyo.hoyolabLinkStatus.empty()) return fail("failed verification preserves account");
+        host.rejectSecretWrite = true;
+        hoyo.linkHoYoLAB("1500123490", "prod_gf_jp", "222", "new-token");
+        host.noteCallbacks[1](true, good, "");
+        if (hoyo.hoyolabRole != "1500123489" || host.secrets != old) return fail("vault failure preserves both secrets");
+        host.rejectSecretWrite = false;
+        hoyo.linkHoYoLAB("1500123491", "prod_gf_us", "333", "obsolete-token");
+        hoyo.linkHoYoLAB("1500123492", "prod_gf_sg", "444", "latest-token");
+        host.noteCallbacks[2](true, good, "");
+        if (!hoyo.hoyolabLinkPending || host.secrets != old) return fail("ignore stale link completion");
+        host.noteCallbacks[3](true, good, "");
+        if (!hoyo.hoyolabLinked || hoyo.hoyolabServer != "prod_gf_sg" ||
+            hoyo.hoyolabRole != "1500123492" || !hoyo.energy || hoyo.energy->current != 80 ||
+            host.secrets.size() != 1 || !host.secrets.count("credentials.v1"))
+            return fail("verified migration uses atomic bundle");
+        if (hoyo.maskedRole().find("1500123492") != std::string::npos) return fail("uid masked");
+        hoyo.refreshHoYoLAB(true);
+        if (host.requestedUid != "444" || host.requestedToken != "latest-token") return fail("refresh bundled pair");
+        host.noteCallbacks[4](true, good, "");
+        hoyo.hoyolabRole = "1500123493";
+        int before = host.noteCalls;
+        hoyo.refreshHoYoLAB(true);
+        if (host.noteCalls != before) return fail("bundle bound to account");
+        hoyo.linkHoYoLAB("1500123494", "prod_gf_eu", "555", "cancel-token");
+        hoyo.cancelHoYoLABLink();
+        host.noteCallbacks[5](true, good, "");
+        if (hoyo.hoyolabRole == "1500123494") return fail("cancel discards pending link");
+        hoyo.linkHoYoLAB("1500123495", "prod_gf_eu", "666", "unlink-token");
         if (!hoyo.unlinkHoYoLAB()) return fail("unlink");
-        if (hoyo.hoyolabLinked || !hoyo.hoyolabRole.empty()) return fail("unlink clears role");
-        std::string leftover;
-        if (host.secretRead("ltuid_v2", leftover) || host.secretRead("ltoken_v2", leftover))
-            return fail("unlink deletes secrets");
+        host.noteCallbacks[6](true, good, "");
+        if (hoyo.hoyolabLinked || !hoyo.hoyolabRole.empty() || !host.secrets.empty())
+            return fail("unlink deletes all secrets and invalidates requests");
+    }
+
+    {
+        Companion account;
+        StubHost host;
+        account.host = &host;
+        account.hoyolabLinked = true;
+        account.hoyolabRole = "1500123489";
+        account.hoyolabServer = "prod_gf_jp";
+        host.secrets = {{"ltuid_v2", "111"}, {"ltoken_v2", "old-token"}};
+        host.holdNote = true;
+        account.refreshHoYoLAB(true);
+        account.linkHoYoLAB("1500123490", "prod_gf_eu", "222", "new-token");
+        if (!account.fetching || !account.hoyolabLinkPending || host.noteCallbacks.size() != 2)
+            return fail("refresh and validation independent");
+        // A timed-out candidate leaves the current request intact.
+        host.noteCallbacks[1](false, {}, "timeout");
+        if (!account.fetching || account.hoyolabLinkPending) return fail("failed candidate does not cancel refresh");
+        host.noteCallbacks[0](true, ZZZNote{80,240,57600}, "");
+        if (account.fetching || !account.energy || account.energy->current != 80)
+            return fail("old refresh completes after candidate fails");
+        account.refreshHoYoLAB(true);
+        account.linkHoYoLAB("1500123490", "prod_gf_eu", "222", "new-token");
+        host.noteCallbacks[3](true, ZZZNote{99,240,57600}, "");
+        host.noteCallbacks[2](true, ZZZNote{10,240,57600}, "");
+        if (account.fetching || account.hoyolabRole != "1500123490" || !account.energy || account.energy->current != 99)
+            return fail("old refresh cannot replace verified candidate");
     }
 
     {
@@ -1193,8 +1265,7 @@ int main(int argc, char** argv) {
         sill.onScreen = true;
         sill.layer = 0;
         host.wins = {sill};
-        LoadedClip& perch = fall.pack.clip("perch");
-        fall.shown = &perch;
+        fall.shown = fall.pack.acquire("perch");
         fall.shownIndex = 0;
         fall.activeClipID = "perch";
         fall.state = PetState::Perched;
@@ -1220,8 +1291,7 @@ int main(int argc, char** argv) {
         StubHost host;
         lift.host = &host;
         lift.start(host.now);
-        LoadedClip& perch = lift.pack.clip("perch");
-        lift.shown = &perch;
+        lift.shown = lift.pack.acquire("perch");
         lift.shownIndex = 0;
         lift.activeClipID = "perch";
         lift.state = PetState::Perched;
@@ -1542,6 +1612,35 @@ int main(int argc, char** argv) {
         if (loaded.manifest.frameWidth != 24 || loaded.manifest.frameHeight != 32) return fail("manifest size kept");
         if (loaded.characterId != "squarecat" || loaded.characterName != "方塊貓") return fail("character metadata");
         if (loaded.characterZones.size() != 3) return fail("data driven zones");
+        if (!headPatPack(0.5, 0.65, false, loaded) || headPatPack(0.5, 0.4, false, loaded))
+            return fail("pack-specific head band");
+        {
+            Companion gesture;
+            StubHost gestureHost;
+            gesture.host = &gestureHost;
+            if (!gesture.loadPack(square.u8string(), "")) return fail("gesture pack");
+            gesture.start(gestureHost.now);
+            Pt start{gesture.position.x + gesture.panelW() * 0.50,
+                     gesture.position.y + gesture.panelH() * 0.65};
+            gesture.grab(start);
+            if (!gesture.grabMayStroke) return fail("custom head press");
+            gestureHost.now += 0.15;
+            gesture.drag({start.x + gesture.panelW() * 0.08, start.y});
+            if (gesture.dragged) return fail("small horizontal head movement is not a drag");
+            gestureHost.now += 0.15;
+            gesture.drag(start);
+            if (!gesture.grabStrokeReply || gesture.dragged) return fail("head return stroke wins");
+            gesture.release(1, start);
+            if (gesture.state != PetState::Action || gesture.activeClipID != "look" || gesture.singleTapUntil != 0)
+                return fail("stroke releases into reaction without tap");
+            gesture.start(gestureHost.now);
+            gesture.grab(start);
+            gestureHost.now += 0.2;
+            gesture.drag({start.x, start.y + 40});
+            if (!gesture.dragged) return fail("vertical head motion still drags");
+            gesture.release(1, {start.x, start.y + 40});
+        }
+
         if (touchPack(0.5, 0.90, false, loaded) != PetTouch::Head) return fail("headPat maps to head");
         if (touchDialogueKey(0.5, 0.90, false, loaded) != "hat") return fail("custom hat dialogue key");
         if (touchDialogueKey(0.5, 0.70, false, loaded) != "head") return fail("custom head dialogue key");
@@ -1611,8 +1710,8 @@ int main(int argc, char** argv) {
         pet2.host = &host2;
         pet2.loadPrefs((root / "settings.json").u8string());
         auto finishSelection = [&] {
-            while (pet2.packWorker.valid()) {
-                if (pet2.packWorker.wait_for(std::chrono::seconds(12)) != std::future_status::ready) return false;
+            while (pet2.packLoader.busy()) {
+                if (!pet2.packLoader.ready(std::chrono::seconds(12))) return false;
                 pet2.pollPack();
             }
             return pet2.packProgress.empty();
@@ -1653,7 +1752,7 @@ int main(int argc, char** argv) {
             pet2.dialogue.candidate("hat",12,10,0) != "帽子專用句") return fail("custom issue and fallback");
         std::filesystem::remove(customPath);
         pet2.requestExternalPack(brokenDialogue.u8string());
-        pet2.packWorker.wait();
+        if (!pet2.packLoader.ready(std::chrono::seconds(12))) return fail("pack worker timeout");
         std::filesystem::rename(brokenDialogue, root / "removed");
         if (!finishSelection() || pet2.packError.empty() || pet2.currentPackId != "squarecat" ||
             pet2.activePackId() != "squarecat") return fail("removed before commit");
@@ -1697,6 +1796,15 @@ int main(int argc, char** argv) {
         one.replace(7,4,"wriggle");
         std::ofstream(ext / "manifest.json") << raw.substr(0,first) << one << "]}";
         mf.close();
+        if (!pet2.switchCharacterPack("squarecat")) return fail("load valid extras");
+        auto previousSpecs = pet2.pack.specCount();
+        std::ofstream(ext / "manifest.json") << "{not-json";
+        if (pet2.switchCharacterPack("squarecat") || pet2.pack.specCount() != previousSpecs ||
+            pet2.packError.find("Extras") == std::string::npos) return fail("malformed extras preserves active pack");
+        std::filesystem::remove(ext / "manifest.json");
+        if (pet2.switchCharacterPack("squarecat") || pet2.packError.find("Extras") == std::string::npos)
+            return fail("present extras directory requires manifest");
+        std::ofstream(ext / "manifest.json") << raw.substr(0,first) << one << "]}";
         if (!pet2.switchCharacterPack("squarecat") || !pet2.pack.hasClip("wriggle") ||
             pet2.pack.hasRightGait()) return fail("partial extras fixture");
         pet2.facingLeft = false;

@@ -1,9 +1,20 @@
 #include "win_app.hpp"
+#include <chrono>
 
 void WinHost::httpGetNote(const std::string& role, const std::string& server, const std::string& uid,
                           const std::string& token, std::function<void(bool, ZZZNote, std::string)> done) {
+    startNote(NoteLane::Refresh, role, server, uid, token, std::move(done));
+}
+void WinHost::httpValidateNote(const std::string& role, const std::string& server, const std::string& uid,
+                               const std::string& token, NoteRequests::Done done) {
+    startNote(NoteLane::Validate, role, server, uid, token, std::move(done));
+}
+void WinHost::cancelNoteRefresh() { app->notes.cancel(NoteLane::Refresh); }
+void WinHost::cancelNoteValidation() { app->notes.cancel(NoteLane::Validate); }
+void WinHost::startNote(NoteLane lane, const std::string& role, const std::string& server,
+                        const std::string& uid, const std::string& token, NoteRequests::Done done) {
     const HWND target = app->trayWnd;
-    app->notes.start([role, server, uid, token](const std::atomic<bool>& cancelled) {
+    app->notes.start(lane, [role, server, uid, token](const std::atomic<bool>& cancelled) {
         struct Close { void operator()(HINTERNET h) const { WinHttpCloseHandle(h); } };
         using Handle = std::unique_ptr<void, Close>;
         auto failure = [] { return NoteRequests::Result{false, {}, "網路連線失敗"}; };
@@ -21,11 +32,14 @@ void WinHost::httpGetNote(const std::string& role, const std::string& server, co
             !WinHttpSendRequest(req.get(), headers.c_str(), DWORD(-1), nullptr, 0, 0, 0) ||
             cancelled || !WinHttpReceiveResponse(req.get(), nullptr)) return failure();
         std::string body;
+        constexpr size_t limit = 1024 * 1024;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
         char chunk[8192];
         while (!cancelled) {
             DWORD got = 0;
             if (!WinHttpReadData(req.get(), chunk, sizeof(chunk), &got)) return failure();
             if (!got) break;
+            if (std::chrono::steady_clock::now() >= deadline || got > limit - body.size()) return failure();
             body.append(chunk, got);
         }
         if (cancelled) return failure();

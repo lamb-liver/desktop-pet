@@ -21,12 +21,12 @@ inline constexpr Profile phoenix{
 inline const Profile* resolve(const PetPack& pack, bool builtin) {
     const auto& m = pack.manifest;
     if (m.frameWidth != 288 || m.fps != fps || !pack.hasRightGait()) return nullptr;
-    if (builtin) return m.frameHeight == 312 ? &dereqina : nullptr;
-    if (pack.characterId != "phoenix-fantasy" || pack.characterVersion != "0.10.0" ||
-        m.frameHeight != 346 || pack.specCount() != 26) return nullptr;
     if (!pack.matchesGait("start",24,false) || !pack.matchesGait("rightstart",24,false) ||
         !pack.matchesGait("walk",18,true) || !pack.matchesGait("rightwalk",18,true) ||
         !pack.matchesGait("stop",18,false) || !pack.matchesGait("rightstop",18,false)) return nullptr;
+    if (builtin) return m.frameHeight == 312 && pack.characterId == "dereqina" ? &dereqina : nullptr;
+    if (pack.characterId != "phoenix-fantasy" || pack.characterVersion != "0.10.0" ||
+        m.frameHeight != 346 || pack.specCount() != 26) return nullptr;
     return &phoenix;
 }
 } // namespace Gait

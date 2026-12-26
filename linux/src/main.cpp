@@ -1,4 +1,5 @@
 #include "linux_app.hpp"
+#include <curl/curl.h>
 
 int main(int argc, char** argv) {
     std::string packOverride, extrasOverride;
@@ -21,7 +22,7 @@ int main(int argc, char** argv) {
     if (selfTest || checkMasks) {
         Companion pet;
         if (!pet.loadPack(pack, extras)) {
-            std::fprintf(stderr, "ERROR: %s\n", pet.pack.error.c_str());
+            std::fprintf(stderr, "ERROR: %s\n", pet.packError.c_str());
             return 1;
         }
         std::string report = pet.selfTest();
@@ -33,7 +34,10 @@ int main(int argc, char** argv) {
     gdk_set_allowed_backends("x11");
     g_set_application_name(DEREQINA_PRODUCT);
     gtk_init(&argc, &argv);
-    curl_global_init(CURL_GLOBAL_DEFAULT);
+    if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
+        std::fprintf(stderr, "ERROR: libcurl 初始化失敗\n");
+        return 1;
+    }
 
     std::string lockPath = std::string(getenv("XDG_RUNTIME_DIR") ? getenv("XDG_RUNTIME_DIR") : "/tmp") + "/dereqina-pet.lock";
     int lockfd = open(lockPath.c_str(), O_CREAT | O_RDWR, 0644);
@@ -55,7 +59,7 @@ int main(int argc, char** argv) {
     if (!verify.empty()) app.audit = std::fopen(verify.c_str(), "w");
 
     if (!app.pet.loadPack(pack, extras)) {
-        std::fprintf(stderr, "ERROR: %s\n", app.pet.pack.error.c_str());
+        std::fprintf(stderr, "ERROR: %s\n", app.pet.packError.c_str());
         return 1;
     }
     app.pet.platform = Safety::Platform::Linux;
@@ -131,6 +135,7 @@ int main(int argc, char** argv) {
     app.tickId = g_timeout_add(33, onTick, &app);
     app.scanId = g_timeout_add(1000, onScan, &app);
     gtk_main();
+    app.notes.close();
     if (app.tickId) g_source_remove(app.tickId);
     if (app.scanId) g_source_remove(app.scanId);
     ungrabHotkeys(&app);

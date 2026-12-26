@@ -4,25 +4,93 @@
 #include "safety.hpp"
 #include <sstream>
 
-void Companion::linkHoYoLAB(const std::string& role, const std::string& server, const std::string& id, const std::string& token) {
+namespace {
+constexpr const char* credentialBundle = "credentials.v1";
+
+std::string encodeCredentials(const std::string& role, const std::string& server,
+                              const std::string& uid, const std::string& token) {
+    return "{\"role\":" + jsonEscape(role) + ",\"server\":" + jsonEscape(server) +
+        ",\"uid\":" + jsonEscape(uid) + ",\"token\":" + jsonEscape(token) + "}";
+}
+
+bool readCredentials(Companion& pet, std::string& uid, std::string& token) {
+    auto* host = pet.host;
+    if (!pet.hoyolabBundledCredentials)
+        return host->secretRead("ltuid_v2", uid) && host->secretRead("ltoken_v2", token);
+    std::string raw;
+    if (!host->secretRead(credentialBundle, raw)) return false;
+    try {
+        auto j = parseJson(raw);
+        // Never send credentials belonging to a different saved account.
+        if (j.str("role") != pet.hoyolabRole || j.str("server") != pet.hoyolabServer) return false;
+        uid = j.str("uid");
+        token = j.str("token");
+        return !uid.empty() && !token.empty();
+    } catch (...) { return false; }
+}
+}
+
+bool Companion::linkHoYoLAB(const std::string& role, const std::string& server, const std::string& id, const std::string& token) {
     std::string uid, secret;
-    if (role.empty() || !hoyolabCredentials(id, token, uid, secret)) return;
-    if (!host->secretWrite("ltuid_v2", uid) || !host->secretWrite("ltoken_v2", secret)) return;
-    hoyolabEpoch += 1;
-    fetching = false;
-    hoyolabRole = role;
-    hoyolabServer = zzzSavedServer(server);
-    hoyolabLinked = true;
-    energy.reset();
-    wasFull.reset();
-    savePrefs();
-    refreshHoYoLAB(true);
+    if (!host || role.empty() || role.find_first_not_of("0123456789") != std::string::npos ||
+        !hoyolabCredentials(id, token, uid, secret)) return false;
+    auto selectedServer = zzzSavedServer(server);
+    int ticket = ++hoyolabLinkEpoch;
+    hoyolabLinkPending = true;
+    hoyolabLinkStatus = "正在驗證新的 HoYoLAB 連動…";
+    // No saved credentials, account preferences or live snapshot are changed until
+    // this particular request is verified. A later attempt or unlink supersedes it.
+    host->httpValidateNote(role, selectedServer, uid, secret,
+        [this, ticket, role, selectedServer, uid, secret](bool ok, ZZZNote note, std::string) {
+            if (ticket != hoyolabLinkEpoch) return;
+            hoyolabLinkPending = false;
+            if (!ok) {
+                hoyolabLinkStatus = "HoYoLAB 驗證失敗；請檢查 UID、伺服器、憑證與網路。原連動未變更。";
+            } else if (!host->secretWrite(credentialBundle, encodeCredentials(role, selectedServer, uid, secret))) {
+                hoyolabLinkStatus = "無法儲存 HoYoLAB 憑證；原連動未變更。";
+            } else {
+                ++hoyolabEpoch;
+                host->cancelNoteRefresh();
+                fetching = false;
+                hoyolabLinked = true;
+                hoyolabBundledCredentials = true;
+                hoyolabRole = role;
+                hoyolabServer = selectedServer;
+                hoyolabError.clear();
+                energyOffline = energyAuthExpired = false;
+                lastEnergyOkAt = host->unixNow();
+                nextPoll = lastEnergyOkAt + 600;
+                energy = EnergySnapshot{role, selectedServer, note.current, note.max, note.restore, lastEnergyOkAt};
+                wasFull.reset();
+                energyAnnouncedFull = false;
+                savePrefs();
+                // Migration: the new record replaces the two old entries in one
+                // vault write. Old clients can still relink using their own forms.
+                std::string ignored;
+                bool removedUid = host->secretDelete("ltuid_v2", ignored);
+                bool removedToken = host->secretDelete("ltoken_v2", ignored);
+                hoyolabLinkStatus = removedUid && removedToken ? "HoYoLAB 連動已驗證並儲存。"
+                    : "HoYoLAB 連動已更新，但舊憑證未完全移除；解除連動時會再試。";
+            }
+            host->showHint(hoyolabLinkStatus, "info", 5, false, 1);
+        });
+    return true;
 }
 
 std::string Companion::maskedRole() const { return Safety::maskUID(hoyolabRole); }
 
+void Companion::cancelHoYoLABLink() {
+    ++hoyolabLinkEpoch;
+    hoyolabLinkPending = false;
+    hoyolabLinkStatus.clear();
+    if (host) host->cancelNoteValidation();
+}
+
 bool Companion::unlinkHoYoLAB() {
     hoyolabEpoch += 1;
+    cancelHoYoLABLink();
+    if (host) host->cancelNoteRefresh();
+    hoyolabBundledCredentials = false;
     fetching = false;
     nextPoll = 0;
     hoyolabLinked = false;
@@ -30,17 +98,22 @@ bool Companion::unlinkHoYoLAB() {
     energy.reset();
     wasFull.reset();
     hoyolabError.clear();
-    std::string errA, errB;
-    bool okA = host && host->secretDelete("ltuid_v2", errA);
-    bool okB = host && host->secretDelete("ltoken_v2", errB);
-    std::string leftover;
-    bool stillA = host && host->secretRead("ltuid_v2", leftover);
-    leftover.clear();
-    bool stillB = host && host->secretRead("ltoken_v2", leftover);
+    std::string deletionError;
+    bool allDeleted = true;
+    for (const char* key : {"ltuid_v2", "ltoken_v2", credentialBundle}) {
+        std::string err, leftover;
+        bool removed = host && host->secretDelete(key, err);
+        bool stillPresent = host && host->secretRead(key, leftover);
+        if (!removed || stillPresent) {
+            allDeleted = false;
+            if (deletionError.empty()) deletionError = err;
+        }
+    }
     prefs.remove("pet.hoyolab.snapshot.v2");
     savePrefs();
-    if (!okA || !okB || stillA || stillB) {
-        hoyolabError = !errA.empty() ? errA : (!errB.empty() ? errB : "無法刪除登入憑證，請稍後再試。");
+    if (!allDeleted) {
+        hoyolabError = deletionError.empty() ? "無法刪除登入憑證，請稍後再試。" : deletionError;
+        hoyolabLinkStatus = hoyolabError;
         return false;
     }
     return true;
@@ -52,7 +125,7 @@ void Companion::refreshHoYoLAB(bool force) {
     if (!force && now < nextPoll) return;
     nextPoll = now + 600;
     std::string uid, token;
-    if (!host->secretRead("ltuid_v2", uid) || !host->secretRead("ltoken_v2", token)) {
+    if (!readCredentials(*this, uid, token)) {
         hoyolabError = "找不到有效的登入憑證，請重新連動 HoYoLAB。";
         return;
     }

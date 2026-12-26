@@ -176,7 +176,9 @@ gboolean onTick(gpointer data) {
 }
 
 gboolean onScan(gpointer data) {
-    static_cast<LinuxApp*>(data)->pet.refreshActivity();
+    auto* app = static_cast<LinuxApp*>(data);
+    app->notes.poll();
+    app->pet.refreshActivity();
     return TRUE;
 }
 

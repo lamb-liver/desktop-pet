@@ -11,7 +11,7 @@ std::string Companion::selfTest() {
     o << (pack.stretchLimit() < 0 ? "stretch: 完整播放" : pack.stretchNote()) << "\n";
     if (pack.specCount() < 12) return "ERROR: Expected >= 12 clip specs\n";
     if (pack.cachedClipCount() != 1) return "ERROR: Expected lazy init with only idle cached\n";
-    LoadedClip& idle = pack.clip("idle");
+    const LoadedClip& idle = pack.clip("idle");
     if (idle.images.empty()) return "ERROR: idle frames empty\n";
     if (idle.opaque(0, 0.01, 0.99, false, pack.manifest.alphaThreshold)) return "ERROR: Top-left corner should be transparent\n";
     if (!idle.opaque(0, 0.50, 0.50, false, pack.manifest.alphaThreshold)) return "ERROR: Center should be opaque\n";

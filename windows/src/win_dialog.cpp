@@ -53,9 +53,9 @@ bool promptText(HWND owner, const wchar_t* title, const wchar_t* hint) {
                                WS_POPUP | WS_CAPTION | WS_SYSMENU, 240, 240, 360, 160,
                                owner, nullptr, wc.hInstance, nullptr);
     CreateWindowW(L"STATIC", hint, WS_CHILD | WS_VISIBLE, 12, 12, 320, 36, dlg, nullptr, wc.hInstance, nullptr);
-    HWND edit = CreateWindowW(L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL, 12, 52, 320, 24, dlg, (HMENU)101, wc.hInstance, nullptr);
-    CreateWindowW(L"BUTTON", L"確定", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON, 160, 88, 80, 26, dlg, (HMENU)IDOK, wc.hInstance, nullptr);
-    CreateWindowW(L"BUTTON", L"取消", WS_CHILD | WS_VISIBLE, 250, 88, 80, 26, dlg, (HMENU)IDCANCEL, wc.hInstance, nullptr);
+    HWND edit = CreateWindowW(L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL, 12, 52, 320, 24, dlg, (HMENU)101, wc.hInstance, nullptr);
+    CreateWindowW(L"BUTTON", L"確定", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, 160, 88, 80, 26, dlg, (HMENU)IDOK, wc.hInstance, nullptr);
+    CreateWindowW(L"BUTTON", L"取消", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 250, 88, 80, 26, dlg, (HMENU)IDCANCEL, wc.hInstance, nullptr);
     ShowWindow(dlg, SW_SHOW);
     SetFocus(edit);
     MSG msg;
@@ -100,26 +100,10 @@ void chooseExternalPack(HWND hwnd) {
     if (!folder.empty()) gApp->pet.requestExternalPack(folder);
 }
 
-void showSettings(HWND hwnd) {
-    auto& pet = gApp->pet;
-    std::wstring text = L"設定會立即套用。\n\n";
-    text += L"靠近游標："; text += pet.approachCursor ? L"開" : L"關";
-    text += L"\n自己找窗沿："; text += pet.seekSill ? L"開" : L"關";
-    text += L"\n永遠置頂："; text += pet.pinned ? L"開" : L"關";
-    text += L"\nHoYoLAB："; text += pet.hoyolabLinked ? (L"已連動 · UID " + W(pet.maskedRole()) + L" · " + W(zzzServerTitle(pet.hoyolabServer))) : L"尚未連動";
-    text += L"\n\n是：切換靠近游標\n否：切換自己找窗沿\n取消：關閉";
-    int cmd = MessageBoxW(hwnd, text.c_str(), L"桌寵 設定", MB_YESNOCANCEL | MB_ICONINFORMATION);
-    if (cmd == IDYES) pet.toggleApproachCursor();
-    else if (cmd == IDNO) pet.toggleSeekSill();
-}
-
 struct HoYoLABWinForm {
     HWND uid = nullptr, server = nullptr, ltuid = nullptr, ltoken = nullptr, status = nullptr;
     bool userPicked = false;
     bool filling = false;
-    int result = IDCANCEL;
-    std::wstring role, id, token;
-    std::string serverCode = "prod_gf_jp";
 };
 
 std::wstring gHoYoText(HWND h) {
@@ -156,23 +140,20 @@ LRESULT CALLBACK hoyolabProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             std::string uid = U(gHoYoText(form->uid));
             hoyolabWinSelect(form, zzzSuggestedServer(uid, hoyolabWinServer(form->server), false));
         }
-        if (id == IDOK || id == IDCANCEL) {
-            form->result = id;
-            if (id == IDOK) {
-                form->role = gHoYoText(form->uid);
-                form->id = gHoYoText(form->ltuid);
-                form->token = gHoYoText(form->ltoken);
-                form->serverCode = hoyolabWinServer(form->server);
+        if (id == IDOK) {
+            auto role = U(gHoYoText(form->uid));
+            auto account = U(gHoYoText(form->ltuid));
+            auto token = U(gHoYoText(form->ltoken));
+            if (!gApp->pet.linkHoYoLAB(role, hoyolabWinServer(form->server), account, token)) {
+                SetWindowTextW(form->status, L"請填寫數字 UID、ltuid_v2 與 ltoken_v2。");
+                return 0;
             }
             DestroyWindow(hwnd);
             return 0;
         }
+        if (id == IDCANCEL) { DestroyWindow(hwnd); return 0; }
     }
-    if (msg == WM_CLOSE) {
-        if (form) form->result = IDCANCEL;
-        DestroyWindow(hwnd);
-        return 0;
-    }
+    if (msg == WM_CLOSE) { DestroyWindow(hwnd); return 0; }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
@@ -202,23 +183,23 @@ void promptHoYoLAB(HWND owner) {
     CreateWindowW(L"STATIC", L"非官方連動。會送出 UID 與兩個 Cookie。可改手動估算。請勿輸入密碼。已存憑證不會填回。",
                   WS_CHILD | WS_VISIBLE, 12, 10, 420, 36, dlg, nullptr, wc.hInstance, nullptr);
     CreateWindowW(L"STATIC", L"UID", WS_CHILD | WS_VISIBLE, 12, 52, 80, 20, dlg, nullptr, wc.hInstance, nullptr);
-    form.uid = CreateWindowW(L"EDIT", W(gApp->pet.hoyolabRole).c_str(), WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
+    form.uid = CreateWindowW(L"EDIT", W(gApp->pet.hoyolabRole).c_str(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL,
                              100, 50, 330, 24, dlg, (HMENU)101, wc.hInstance, nullptr);
     CreateWindowW(L"STATIC", L"伺服器", WS_CHILD | WS_VISIBLE, 12, 84, 80, 20, dlg, nullptr, wc.hInstance, nullptr);
-    form.server = CreateWindowW(L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL,
+    form.server = CreateWindowW(L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL,
                                 100, 82, 330, 140, dlg, (HMENU)102, wc.hInstance, nullptr);
     for (auto& s : kZZZServers)
         SendMessageW(form.server, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(W(zzzServerMenuTitle(s.code)).c_str()));
     CreateWindowW(L"STATIC", L"ltuid_v2", WS_CHILD | WS_VISIBLE, 12, 116, 80, 20, dlg, nullptr, wc.hInstance, nullptr);
-    form.ltuid = CreateWindowW(L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
+    form.ltuid = CreateWindowW(L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL,
                                100, 114, 330, 24, dlg, (HMENU)103, wc.hInstance, nullptr);
     CreateWindowW(L"STATIC", L"ltoken_v2", WS_CHILD | WS_VISIBLE, 12, 148, 80, 20, dlg, nullptr, wc.hInstance, nullptr);
-    form.ltoken = CreateWindowW(L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL | ES_PASSWORD,
+    form.ltoken = CreateWindowW(L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL | ES_PASSWORD,
                                 100, 146, 330, 24, dlg, (HMENU)104, wc.hInstance, nullptr);
     form.status = CreateWindowW(L"STATIC", gApp->pet.hoyolabLinked ? W("目前 UID " + gApp->pet.maskedRole()).c_str() : L"",
                                 WS_CHILD | WS_VISIBLE, 12, 180, 420, 36, dlg, nullptr, wc.hInstance, nullptr);
-    CreateWindowW(L"BUTTON", L"儲存並連動", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON, 230, 230, 100, 28, dlg, (HMENU)IDOK, wc.hInstance, nullptr);
-    CreateWindowW(L"BUTTON", L"取消", WS_CHILD | WS_VISIBLE, 340, 230, 90, 28, dlg, (HMENU)IDCANCEL, wc.hInstance, nullptr);
+    CreateWindowW(L"BUTTON", L"驗證並連動", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, 230, 230, 100, 28, dlg, (HMENU)IDOK, wc.hInstance, nullptr);
+    CreateWindowW(L"BUTTON", L"取消", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 340, 230, 90, 28, dlg, (HMENU)IDCANCEL, wc.hInstance, nullptr);
     // Do not refill saved cookies into the form.
     form.filling = true;
     hoyolabWinSelect(&form, zzzSavedServer(gApp->pet.hoyolabServer));
@@ -232,20 +213,4 @@ void promptHoYoLAB(HWND owner) {
             DispatchMessageW(&msg);
         }
     }
-    if (form.result != IDOK) return;
-    std::string role = U(form.role);
-    std::string id = U(form.id);
-    std::string token = U(form.token);
-    std::string server = zzzSavedServer(form.serverCode);
-    bool digits = !role.empty();
-    for (char c : role) if (c < '0' || c > '9') digits = false;
-    std::string parsedUid, parsedToken;
-    if (!digits || !hoyolabCredentials(id, token, parsedUid, parsedToken)) {
-        MessageBoxW(owner, L"請填寫數字 UID、ltuid_v2 與 ltoken_v2。", L"HoYoLAB", MB_OK | MB_ICONWARNING);
-        promptHoYoLAB(owner);
-        return;
-    }
-    gApp->pet.linkHoYoLAB(role, server, id, token);
-    if (!gApp->pet.hoyolabLinked)
-        MessageBoxW(owner, L"無法寫入認證管理員，請稍後再試。", L"HoYoLAB", MB_OK | MB_ICONWARNING);
 }

@@ -1,6 +1,41 @@
 import AppKit
 
 extension Companion3D {
+    func installPack(_ loaded: PetPack, persist: Bool = true) {
+        cancelTap()
+        tapRepeat.reset()
+        if talking {
+            hintPanel?.orderOut(nil)
+            hintHideAt = 0
+            talking = false
+        }
+        if persist { rememberPack(loaded.rootURL) }
+        pack = loaded
+        PetSizes.adopt(loaded.manifest)
+        applyPackDialogue()
+        panel.colorSpace = loaded.hasPoses ? .sRGB : nil
+        let now = PetRuntime.uptime()
+        clearTravel()
+        held = nil; dragged = false; grabSpeech.end(); queuedAction = nil
+        interaction = CompanionInteraction(); facingLeft = false
+        view.emote = nil
+        view.clearDetail()
+        view.dragTiltDeg = 0; view.currentImage = nil; view.sample = nil; view.endBlend()
+        view.flipX = false; view.prevFlipX = false
+        previousTime = now; nextVisitAt = now + 18; nextLifeAt = now + 14
+        if let area = screen?.visibleFrame, refuge == nil {
+            panel.setFrame(NSRect(origin: position, size: panelSize), display: true)
+            position.x = max(area.minX, min(area.maxX - panel.frame.width, position.x))
+            position.y = floorOrigin(in:area)
+            panel.setFrame(NSRect(origin: position, size: panelSize), display: true)
+            stateTimeLeft = PetRuntime.random(2.2...5.2)
+        }
+        if refuge != nil { enterState(.idle, clip: "idle", now: now) }
+        else { enterState(.idle, clip: "idle", now: now) }
+        panel.ignoresMouseEvents = true
+        syncMenu()
+    }
+
     func rememberPack(_ url: URL) {
         let defaults = PetRuntime.defaults
         if let current = pack?.rootURL.path, current != url.path {
