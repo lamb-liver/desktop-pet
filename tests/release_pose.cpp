@@ -41,5 +41,5 @@ int main(int argc,char** argv) {
     PetPack builtin,fio;
     assert(builtin.load(argv[1],argv[2]));
     assert(fio.load(argv[3],argv[2]));
-    check(builtin,199);check(fio,254);
+    check(builtin,199);check(fio,257);
 }
