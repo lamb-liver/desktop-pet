@@ -139,7 +139,7 @@ LRESULT CALLBACK trayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         } else {
             if (gApp->quitAfter > 0 && lastTick > 0) tickMs.push_back((now - lastTick) * 1000.0);
             lastTick = now;
-            gApp->pet.tick();
+            gApp->host.animationTick();
         }
         if (gApp->talking && IsWindowVisible(gApp->hint)) {
             auto& surface = gApp->hintSurf;

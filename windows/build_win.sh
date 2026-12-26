@@ -24,6 +24,11 @@ g++ -std=c++17 -O2 -Wall -Wextra ../tests/desktop_layout.cpp -o tests/desktop_la
 ./tests/desktop_layout
 g++ -std=c++17 -O2 -Wall -Wextra ../tests/pose_cache.cpp ../shared/pack.cpp ../shared/draw.cpp -pthread -o tests/pose_cache
 ./tests/pose_cache ../macos/pack ../macos/Extras ../packs/phoenix-fantasy
+g++ -std=c++17 -O2 -Wall -Wextra ../tests/release_pose.cpp ../shared/pack.cpp ../shared/draw.cpp -pthread -o tests/release_pose
+./tests/release_pose ../macos/pack ../macos/Extras ../packs/phoenix-fantasy
+g++ -std=c++17 -O2 -fno-access-control -I../shared ../tests/release_phase.cpp $SRC -pthread -o tests/release_phase
+./tests/release_phase ../macos/pack ../macos/Extras
+./tests/release_phase ../packs/phoenix-fantasy ../macos/Extras
 g++ -std=c++17 -O2 -Wall -Wextra -I../shared -o tests/host_tests tests/host_tests.cpp $SRC -lm -lpthread
 ./tests/host_tests "$PACK" "$EXTRAS"
 

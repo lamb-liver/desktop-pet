@@ -1,9 +1,12 @@
 #pragma once
 #include "pack.hpp"
 #include "motion.hpp"
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
+
+ReleasePoseOffset fitReleasePose(const RgbaImage& outgoing, const std::vector<RgbaImage>& settle);
 
 struct Canvas {
     int w = 0, h = 0;
@@ -16,7 +19,8 @@ struct Canvas {
     void strokeRoundRect(double x, double y, double rw, double rh, double radius, double lw, uint8_t r, uint8_t g, uint8_t b, uint8_t a);
     void fillEllipse(double cx, double cy, double rx, double ry, uint8_t r, uint8_t g, uint8_t b, uint8_t a);
     void blitScaled(const RgbaImage& img, bool flipX, double alpha, bool plusLighter);
-    void blitSprite(const RgbaImage& img, bool flipX, double alpha, bool plusLighter, const SpriteXform& xf);
+    void blitSprite(const RgbaImage& img, bool flipX, double alpha, bool plusLighter, const SpriteXform& xf,
+                    const ReleasePoseOffset* release = nullptr, double strength = 0);
 };
 
 void drawContactShadow(Canvas& c, double yFrac, double alpha, double widthScale = 1, double heightScale = 1);

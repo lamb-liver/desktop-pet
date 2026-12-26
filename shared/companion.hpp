@@ -109,6 +109,8 @@ struct Companion {
     int walkCycles = 0;
     double walkElapsed = 0, walkSpan = 0, walkOrigin = 0, gaitClipTime = 0;
     std::optional<std::string> releaseBridge;
+    ReleasePoseOffset releasePose;
+    double releasePoseStrength() const;
     Curiosity curiosity;
     SocialState social;
     HeadStroke strokes;
@@ -191,6 +193,7 @@ struct Companion {
     int shownIndex = 0, prevIndex = 0;
     bool shownFlip = false, prevFlip = false;
     double crossfade = 1, crossfadeElapsed = 1, crossfadeDuration = 0.18;
+    int lastDrawnReleaseWarp = 0;
     int lastDrawnIndex = -1, lastDrawnFade = -1, lastDrawnTilt = 0, lastDrawnSquash = -1;
     bool lastDrawnFlip = false;
     std::optional<Rect> sillGuide;

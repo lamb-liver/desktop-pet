@@ -132,6 +132,7 @@ void Companion::trigger(const std::string& clipID) {
 }
 
 void Companion::grab(Pt p) {
+    releasePose={};
     if (deferredWalk) {
         cancelPendingTurn();
         visit.reset();

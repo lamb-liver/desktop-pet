@@ -44,6 +44,8 @@ struct DisplaySample {
 
 final class Pet3DView: NSView {
     var currentImage: NSImage? { didSet { invalidateFrame() } }
+    var releasePose: ReleasePoseOffset? { didSet { invalidateFrame() } }
+    var releaseStrength: Double = 0 { didSet { if oldValue != releaseStrength { invalidateFrame() } } }
     var prevImage: NSImage?
     var prevFlipX = false
     var crossfadeAlpha: CGFloat = 1.0 { didSet { if abs(oldValue - crossfadeAlpha) > 0.005 { invalidateFrame() } } }
@@ -181,8 +183,9 @@ final class Pet3DView: NSView {
         xf.pivotY = Double(shadowYFrac)
         xf.grip = grip
         if xf.grip != nil { xf.aspect = bounds.width / bounds.height }
-        let mapped = inverseSprite(nx: Double((point.x - bounds.minX)/bounds.width),
+        var mapped = inverseSprite(nx: Double((point.x - bounds.minX)/bounds.width),
                                    ny: Double((point.y - bounds.minY)/bounds.height), xf: xf)
+        if let releasePose, releaseStrength>0 { mapped=releasePose.inverse(mapped.0,mapped.1,releaseStrength) }
         if mapped.0 < 0 || mapped.1 < 0 || mapped.0 >= 1 || mapped.1 >= 1 { return 0 }
         let x = CGFloat(mapped.0), y = CGFloat(mapped.1)
         let weight = blend
@@ -211,7 +214,7 @@ final class Pet3DView: NSView {
     private var canvas: FrameCanvas?
 
     var uprightSample: (DisplaySample, PetPack)? {
-        guard prevImage == nil, emote == nil, sillGuide == nil, !insideShelf,
+        guard releaseStrength<=0, prevImage == nil, emote == nil, sillGuide == nil, !insideShelf,
               !hasPoseTransform, let sample, let pack = companion?.pack, pack.hasPoses,
               sample.clip.images[sample.index] === currentImage else { return nil }
         return (sample, pack)
@@ -434,6 +437,9 @@ final class Pet3DView: NSView {
             drawFramed(prev, flipped:prevFlipX, alpha:1-a)
             drawFramed(img, flipped:flipX, alpha:a, operation:.plusLighter)
             cg?.endTransparencyLayer()
+        } else if let releasePose, releaseStrength>0, !flipX,
+                  let warped=releasePose.warped(img,strength:releaseStrength) {
+            warped.draw(in:bounds,from:.zero,operation:.sourceOver,fraction:1)
         } else {
             drawFramed(img, flipped: flipX, alpha: 1.0)
         }

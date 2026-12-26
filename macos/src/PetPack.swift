@@ -302,6 +302,8 @@ final class PetPack {
     }
 
     private let snapshots: [String: ClipSnapshot]
+    private var releaseProfile: ReleasePoseProfile?
+    func releasePose(_ clip: String, _ phase: Int) -> ReleasePoseOffset? { releaseProfile?.pose(clip,phase) }
     private let lock = NSCondition()
     private let idle: LoadedClip
     private let prefetchQueue = DispatchQueue(label: "local.dereqina.pet3d.prefetch", qos: .utility)
@@ -460,6 +462,7 @@ final class PetPack {
         let missing = required.subtracting(ids).sorted()
         guard missing.isEmpty else { throw PackIssue("缺少片段 · " + missing.joined(separator: "、")) }
         var checked = try reader.validateAll(m.clips, manifest: m)
+        var releaseRoot: URL?
         // Only mix poses rendered against this exact base manifest. Alternate
         // packs keep their own appearance and the original gesture set.
         let key = SHA256.hash(data:data).map { String(format:"%02x",$0) }.joined()
@@ -468,6 +471,7 @@ final class PetPack {
             let reader = PackReader(root:resources.appendingPathComponent("Extras").resolvingSymlinksInPath().standardizedFileURL)
             let extra = try JSONDecoder().decode(PackManifest.self,from:reader.read("manifest.json", as: .extras))
             hasPoses = true
+            releaseRoot = resources.appendingPathComponent("Extras")
             builtInPoses = rootURL.resolvingSymlinksInPath().standardizedFileURL.path ==
                 resources.appendingPathComponent("pack").resolvingSymlinksInPath().standardizedFileURL.path
             let counts = ["gaze":90,"wriggle":24,"nuzzle":32,"breath":90,
@@ -518,8 +522,21 @@ final class PetPack {
                     checked.merge(poses) { current, _ in current }
                     externalGrab = checked["wriggle"] != nil
                     hasPoses = externalGrab || checked["nuzzle"] != nil
+                    releaseRoot = extraRoot
                 }
             }
+        }
+        if let root=releaseRoot,
+           let bytes=try? PackReader(root:root.resolvingSymlinksInPath().standardizedFileURL).read("release-pose.json",as:.extras),
+           let profile=try? JSONDecoder().decode(ReleasePoseProfile.self,from:bytes), profile.valid {
+            var digest=SHA256()
+            var exact=true
+            for (id,count) in [("wriggle",24),("wind",240),("settle",9)] {
+                guard let clip=checked[id],clip.spec.frames==count,clip.spec.fps==15 else { exact=false;break }
+                for data in clip.frames { digest.update(data:data) }
+                digest.update(data:clip.compressedMask)
+            }
+            if exact && digest.finalize().map({String(format:"%02x",$0)}).joined()==profile.sourceDigest { releaseProfile=profile }
         }
         snapshots = checked
         idle = try checked["idle"]!.decode()
