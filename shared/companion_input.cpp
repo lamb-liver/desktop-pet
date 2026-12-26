@@ -243,7 +243,8 @@ void Companion::updateHeldPose(double now) {
     if (t >= 0 && canRespond() && pack.hasPoses) {
         if (!pack.hasDragWind()) level.reset();
         std::string name = level ? "wind" : "wriggle";
-        LoadedClip& c = pack.clip(name);
+        auto cHandle = pack.acquire(name);
+        const auto& c = *cHandle;
         if (c.spec.id == name) {
             const double f = pack.externalGrab ? t + 0.003 : std::min(t, 2.4) + std::max(0.0, t - 2.4) * 0.36;
             const int period = level ? 24 : c.spec.frames;
@@ -265,7 +266,7 @@ void Companion::updateHeldPose(double now) {
                     crossfadeDuration = motionReduced() ? 0 : 0.12;
                 }
             }
-            setSample(c, index, false);
+            setSample(cHandle, index, false);
         }
     }
     const bool suspended = pack.externalGrab || contactClock();

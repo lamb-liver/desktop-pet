@@ -20,6 +20,8 @@ g++ -std=c++17 -O2 -Wall -Wextra tests/note_requests.cpp -pthread -o tests/note_
 ./tests/note_requests
 g++ -std=c++17 -O2 -Wall -Wextra tests/gait_profiles.cpp ../shared/pack.cpp -pthread -o tests/gait_profiles
 ./tests/gait_profiles ../macos/pack ../macos/Extras ../packs/phoenix-fantasy
+g++ -std=c++17 -O2 -Wall -Wextra ../tests/pose_cache.cpp ../shared/pack.cpp ../shared/draw.cpp -pthread -o tests/pose_cache
+./tests/pose_cache ../macos/pack ../macos/Extras ../packs/phoenix-fantasy
 g++ -std=c++17 -O2 -Wall -Wextra -I../shared -o tests/host_tests tests/host_tests.cpp $SRC -lm -lpthread
 ./tests/host_tests "$PACK" "$EXTRAS"
 

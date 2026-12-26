@@ -45,7 +45,7 @@ void Companion::dropToFloor(double now, DropCause cause, double downward, double
                   std::max(area.minX(), area.maxX() - panelW()));
     drop = plan;
     facingLeft = false;
-    LoadedClip& rise = pack.clip("rise");
+    const LoadedClip& rise = pack.clip("rise");
     bool valid = rise.spec.id == "rise" && rise.spec.frames >= 12;
     enterState(PetState::Falling, valid ? "rise" : "idle", now, valid ? plan.index(0, rise.spec.frames) : 0);
 }
@@ -254,7 +254,7 @@ void Companion::launch(const Rect& area, double now) {
         if (!tryPerch(visit->second, visit->first, nullptr, std::nullopt)) rest(now);
         return;
     }
-    LoadedClip& rise = pack.clip("rise");
+    const LoadedClip& rise = pack.clip("rise");
     if (rise.spec.id != "rise") { rest(now); return; }
     facingLeft = false;
     checkedLaunch = checkedCrest = false;
@@ -347,7 +347,7 @@ void Companion::rest(double now) {
 }
 
 void Companion::advanceGait(const std::string& clip, const Rect& area) {
-    LoadedClip& specClip = shown ? *shown : pack.clip(clip);
+    const LoadedClip& specClip = shown ? *shown : pack.clip(clip);
     double f = std::min(clipTime, double(specClip.spec.frames) / specClip.spec.fps) * 30.0;
     const auto* profile = contactClock();
     double d = Gait::displacement(profile, clip, f, facingLeft) -

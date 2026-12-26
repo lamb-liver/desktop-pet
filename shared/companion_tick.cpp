@@ -49,15 +49,17 @@ void Companion::tick() {
     if (held) {
         if (dragged) updateHeldPose(now);
         else if (canClick() && pack.hasPoses && !seat) {
-            LoadedClip& look = pack.clip("look");
-            if (look.spec.id == "look") setSample(look, std::min(look.spec.frames - 1, 2), false);
+            auto lookHandle = pack.acquire("look");
+            const auto& look = *lookHandle;
+            if (look.spec.id == "look") setSample(lookHandle, std::min(look.spec.frames - 1, 2), false);
         }
         host->setPassThrough(false);
         host->requestRedraw();
         return;
     }
     std::string asset = playbackID(activeClipID);
-    LoadedClip& clip = pack.clip(asset);
+    auto clipHandle = pack.acquire(asset);
+    const auto& clip = *clipHandle;
     const bool sync = state == PetState::Walk && walkGoal && contactClock();
     Gait::Step step{};
     if (sync) {
@@ -99,12 +101,13 @@ void Companion::tick() {
         }
     }
     bool flip = !pack.hasRightGait() && !facingLeft && (activeClipID == "start" || activeClipID == "walk" || activeClipID == "stop");
-    setSample(clip, frameIndex, flip);
+    setSample(clipHandle, frameIndex, flip);
     if (releaseBridge) {
         double progress = *releaseBridge == "settle" ? clipTime * 15 / 9 : clipTime / std::max(0.01, drop ? drop->contactTime() : 0.01);
         if (progress < 1) {
-            LoadedClip& b = pack.clip(*releaseBridge);
-            if (b.spec.id == *releaseBridge) setSample(b, std::min(b.spec.frames - 1, int(progress * b.spec.frames)), false);
+            auto bHandle = pack.acquire(*releaseBridge);
+            const auto& b = *bHandle;
+            if (b.spec.id == *releaseBridge) setSample(bHandle, std::min(b.spec.frames - 1, int(progress * b.spec.frames)), false);
         } else releaseBridge.reset();
     }
     Pt cursor = host->cursor();
@@ -124,14 +127,16 @@ void Companion::tick() {
             bool inhale = index < 45 && breath >= 0.5;
             std::string name = inhale ? "breath" : "gaze";
             int pose = inhale && breath > 1.5 ? index + 45 : index;
-            LoadedClip& gaze = pack.clip(name);
-            if (gaze.spec.id == name) setSample(gaze, pose, false);
+            auto gazeHandle = pack.acquire(name);
+            const auto& gaze = *gazeHandle;
+            if (gaze.spec.id == name) setSample(gazeHandle, pose, false);
         } else social.watching = 0;
         // Leaving gaze keeps clipTime so idle breathing does not restart.
     }
     if (anticipation && state == PetState::Idle && canClick()) {
-        LoadedClip& c = pack.clip("look");
-        if (c.spec.id == "look") setSample(c, std::min(c.spec.frames - 1, 3), false);
+        auto cHandle = pack.acquire("look");
+        const auto& c = *cHandle;
+        if (c.spec.id == "look") setSample(cHandle, std::min(c.spec.frames - 1, 3), false);
     }
     if (!emoteGlyph.empty()) {
         emoteAge += playback;
@@ -222,7 +227,7 @@ void Companion::tick() {
                 if (complete) nextSwing = companionRnd(5.5, 11);
                 if (complete && activeClipID == "seattilt") nextSeattilt = now + 22;
                 int phase = 0;
-                LoadedClip& perch = pack.clip("perch");
+                const auto& perch = pack.clip("perch");
                 if (complete && activeClipID == "seatpat" && pack.hasPoses && perch.spec.frames > 24) phase = 24;
                 enterState(PetState::Perched, "perch", now, phase);
             }

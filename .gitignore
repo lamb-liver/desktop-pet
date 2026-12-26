@@ -13,6 +13,7 @@ linux/tests/xprobe
 windows/tests/host_tests
 windows/tests/note_requests
 windows/tests/gait_profiles
+windows/tests/pose_cache
 *.icns
 
 # 封裝與系統垃圾

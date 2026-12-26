@@ -1,6 +1,7 @@
 #pragma once
 #include "contact_clock.hpp"
 #include "draw.hpp"
+#include "sprite_pose.hpp"
 #include "energy.hpp"
 #include "geom.hpp"
 #include "motion.hpp"
@@ -193,8 +194,7 @@ struct Companion {
     const Gait::Profile* packGait = nullptr;
     bool useContactClock = false;
     const Gait::Profile* contactClock() const { return useContactClock ? packGait : nullptr; }
-    LoadedClip* shown = nullptr;
-    LoadedClip* prevShown = nullptr;
+    ClipHandle shown, prevShown;
     int shownIndex = 0, prevIndex = 0;
     bool shownFlip = false, prevFlip = false;
     double crossfade = 1, crossfadeElapsed = 1, crossfadeDuration = 0.18;
@@ -334,11 +334,12 @@ private:
     void restOnDisplay(const ScreenInfo& display, double now);
     std::vector<std::pair<unsigned long long, Rect>> windowRects();
     double seatLevel(const Rect& box, const Rect& area) const;
-    void setSample(LoadedClip& clip, int index, bool flip);
+    void setSample(const ClipHandle& clip, int index, bool flip);
     double strideSpeed() const;
     bool walking() const { return state == PetState::StartWalk || state == PetState::Walk || state == PetState::StopWalk; }
     ScreenInfo* screenFor(Pt p, std::vector<ScreenInfo>& screens);
     SpriteXform spriteXform() const;
+    SpritePose spritePose() const;
     LocalClock localClock() const;
     int localHour() const;
     int localMinute() const;

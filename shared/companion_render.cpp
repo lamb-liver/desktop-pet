@@ -12,21 +12,13 @@
 
 #include "companion_rng.hpp"
 
+SpritePose Companion::spritePose() const {
+    return {shown, prevShown, shownIndex, prevIndex, shownFlip, prevFlip, crossfade, spriteXform()};
+}
+
 double Companion::visibleAlpha(Pt local) const {
     if (!shown || position.w <= 0 || position.h <= 0) return 0;
-    double x = local.x / position.w, y = local.y / position.h;
-    if (x < 0 || y < 0 || x >= 1 || y >= 1) return 0;
-    SpriteXform xf = spriteXform();
-    if (!xf.identity()) {
-        double ox = x, oy = y;
-        inverseSprite(x, y, xf, ox, oy);
-        x = ox;
-        y = oy;
-        if (x < 0 || y < 0 || x >= 1 || y >= 1) return 0;
-    }
-    double current = shown->alpha(shownIndex, x, y, shownFlip) * (prevShown && crossfade < 0.99 ? crossfade : 1);
-    if (prevShown && crossfade < 0.99) current += prevShown->alpha(prevIndex, x, y, prevFlip) * (1 - crossfade);
-    return current;
+    return spritePose().alpha(local.x / position.w, local.y / position.h);
 }
 
 SpriteXform Companion::spriteXform() const {
@@ -69,12 +61,7 @@ void Companion::render(Canvas& canvas) {
     double yFrac = seat ? pack.manifest.seatYFrac : pack.manifest.footYFrac;
     if (sillGuide || insideShelf) drawSillGuide(canvas, yFrac, sillGuide.has_value());
     drawContactShadow(canvas, yFrac, shadow.alpha, shadow.width, shadow.height);
-    SpriteXform xf = spriteXform();
-    if (prevShown && crossfade < 0.99 && prevIndex < int(prevShown->images.size()))
-        canvas.blitSprite(prevShown->images[prevIndex], prevFlip, 1 - crossfade, false, xf);
-    if (shown && shownIndex < int(shown->images.size()))
-        canvas.blitSprite(shown->images[shownIndex], shownFlip, prevShown && crossfade < 0.99 ? crossfade : 1,
-                          prevShown && crossfade < 0.99, xf);
+    spritePose().draw(canvas);
     if (!emoteGlyph.empty())
         drawEmoteBadge(canvas, emoteGlyph, emoteAge, emoteDuration, emoteX, emoteY, emoteDrift, batteryFrac);
 }

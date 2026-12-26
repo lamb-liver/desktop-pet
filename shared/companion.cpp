@@ -51,9 +51,9 @@ double Companion::strideSpeed() const {
     return (profile ? profile->speed : Gait::defaultSpeed) * panelW() / 288.;
 }
 
-void Companion::setSample(LoadedClip& clip, int index, bool flip) {
-    shown = &clip;
-    shownIndex = std::max(0, std::min(clip.spec.frames - 1, index));
+void Companion::setSample(const ClipHandle& clip, int index, bool flip) {
+    shown = clip;
+    shownIndex = std::max(0, std::min(clip->spec.frames - 1, index));
     shownFlip = flip;
 }
 
@@ -63,7 +63,8 @@ void Companion::enterState(PetState next, const std::string& clip, double now, i
     if (next != PetState::Walk && next != PetState::StartWalk && next != PetState::StopWalk) walkGoal.reset();
     if (next != PetState::Hopping) hop.reset();
     std::string asset = playbackID(clip);
-    LoadedClip& c = pack.clip(asset);
+    auto cHandle = pack.acquire(asset);
+    const auto& c = *cHandle;
     if (c.spec.id != asset) {
         if (!refuge) dropToFloor(now);
         else enterState(PetState::Idle, "idle", now);
@@ -167,10 +168,11 @@ void Companion::enterState(PetState next, const std::string& clip, double now, i
     frameIndex = phaseOffset;
     pack.setActiveClip(asset);
     if (releaseBridge) {
-        LoadedClip& tr = pack.clip(*releaseBridge);
-        if (tr.spec.id == *releaseBridge) setSample(tr, 0, false);
-        else setSample(c, target, flip);
-    } else setSample(c, target, flip);
+        auto trHandle = pack.acquire(*releaseBridge);
+        const auto& tr = *trHandle;
+        if (tr.spec.id == *releaseBridge) setSample(trHandle, 0, false);
+        else setSample(cHandle, target, flip);
+    } else setSample(cHandle, target, flip);
     if (host) host->requestRedraw();
 }
 

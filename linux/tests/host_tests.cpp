@@ -1193,8 +1193,7 @@ int main(int argc, char** argv) {
         sill.onScreen = true;
         sill.layer = 0;
         host.wins = {sill};
-        LoadedClip& perch = fall.pack.clip("perch");
-        fall.shown = &perch;
+        fall.shown = fall.pack.acquire("perch");
         fall.shownIndex = 0;
         fall.activeClipID = "perch";
         fall.state = PetState::Perched;
@@ -1220,8 +1219,7 @@ int main(int argc, char** argv) {
         StubHost host;
         lift.host = &host;
         lift.start(host.now);
-        LoadedClip& perch = lift.pack.clip("perch");
-        lift.shown = &perch;
+        lift.shown = lift.pack.acquire("perch");
         lift.shownIndex = 0;
         lift.activeClipID = "perch";
         lift.state = PetState::Perched;

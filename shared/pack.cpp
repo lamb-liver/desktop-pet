@@ -231,16 +231,13 @@ void PetPack::adopt(PetPack& other) {
     croppedFrames = std::move(other.croppedFrames);
     snapshots = std::move(other.snapshots);
     cache = std::move(other.cache);
-    lruOrder = std::move(other.lruOrder);
-    pinned = std::move(other.pinned);
     failed = std::move(other.failed);
 }
 
 bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
     error.clear();
     snapshots.clear();
-    cache.clear();
-    lruOrder.clear();
+    cache = ClipCache{};
     failed.clear();
     hasPoses = false;
     externalGrab = false;
@@ -499,8 +496,7 @@ bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
     croppedFrames = snapshots["stretch"].cropped;
     LoadedClip idle;
     if (!decodeInto("idle", idle)) { error = "無法解碼 idle"; return false; }
-    cache["idle"] = std::move(idle);
-    lruOrder = {"idle"};
+    cache.insert("idle", std::make_shared<LoadedClip>(std::move(idle)));
     return true;
 }
 
@@ -519,60 +515,34 @@ bool PetPack::decodeInto(const std::string& id, LoadedClip& out) {
     return true;
 }
 
-void PetPack::touchLocked(const std::string& id) {
-    lruOrder.erase(std::remove(lruOrder.begin(), lruOrder.end(), id), lruOrder.end());
-    lruOrder.push_back(id);
-}
-
-void PetPack::evictLocked() {
-    while (int(cache.size()) > maxCachedClips) {
-        auto it = std::find_if(lruOrder.begin(), lruOrder.end(), [&](const std::string& id) {
-            return std::find(pinned.begin(), pinned.end(), id) == pinned.end();
-        });
-        if (it == lruOrder.end()) break;
-        cache.erase(*it);
-        lruOrder.erase(it);
-    }
-}
-
-LoadedClip& PetPack::clip(const std::string& id) {
+ClipHandle PetPack::acquire(const std::string& id) {
     std::lock_guard<std::mutex> lock(mu);
-    auto hit = cache.find(id);
-    if (hit != cache.end()) {
-        if (lruOrder.empty() || lruOrder.back() != id) touchLocked(id);
-        return hit->second;
-    }
-    if (failed[id] || !snapshots.count(id)) return cache["idle"];
-    LoadedClip decoded;
-    if (!decodeInto(id, decoded)) {
+    if (auto hit = cache.find(id)) return hit;
+    if (snapshots.count(id) && !failed.count(id)) {
+        auto decoded = std::make_shared<LoadedClip>();
+        if (decodeInto(id, *decoded)) {
+            cache.insert(id, decoded);
+            return decoded;
+        }
         failed[id] = true;
-        return cache["idle"];
     }
-    cache[id] = std::move(decoded);
-    touchLocked(id);
-    evictLocked();
-    return cache[id];
+    if (auto idle = cache.find("idle")) return idle;
+    static const auto empty = std::make_shared<const LoadedClip>();
+    return empty;
 }
 
 void PetPack::prefetch(const std::string& id) {
-    clip(id);
+    acquire(id);
 }
 
 void PetPack::setActiveClip(const std::string& id) {
     std::lock_guard<std::mutex> lock(mu);
-    pinned = {"idle", id};
-    evictLocked();
+    cache.activate(id);
 }
 
 void PetPack::trimCache() {
     std::lock_guard<std::mutex> lock(mu);
-    for (auto it = cache.begin(); it != cache.end();) {
-        if (std::find(pinned.begin(), pinned.end(), it->first) == pinned.end()) it = cache.erase(it);
-        else ++it;
-    }
-    lruOrder.erase(std::remove_if(lruOrder.begin(), lruOrder.end(), [&](const std::string& id) {
-        return std::find(pinned.begin(), pinned.end(), id) == pinned.end();
-    }), lruOrder.end());
+    cache.trim();
 }
 
 int PetPack::cachedClipCount() {
