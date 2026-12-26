@@ -54,5 +54,53 @@ int main() {
     release.set_value();
     finished.get_future().wait();
     assert(calls==2);
+    // Refresh and reauthorization must not supersede one another.
+    {
+        NoteRequestManager manager;
+        int refreshed = 0, validated = 0;
+        std::promise<void> refreshReady, validationReady;
+        manager.start(NoteLane::Refresh, success, [&]{ refreshReady.set_value(); },
+                      [&](bool ok, ZZZNote, std::string) { assert(ok); ++refreshed; });
+        refreshReady.get_future().wait();
+        manager.start(NoteLane::Validate, [](Flag) { return R{false, {}, "invalid"}; },
+                      [&]{ validationReady.set_value(); },
+                      [&](bool ok, ZZZNote, std::string) { assert(!ok); ++validated; });
+        validationReady.get_future().wait();
+        manager.poll();
+        assert(refreshed == 1 && validated == 1);
+        std::promise<void> refresh2, validation2;
+        manager.start(NoteLane::Refresh, success, [&]{ refresh2.set_value(); },
+                      [&](bool ok, ZZZNote, std::string) { assert(ok); ++refreshed; });
+        manager.start(NoteLane::Validate, success, [&]{ validation2.set_value(); },
+                      [&](bool, ZZZNote, std::string) { std::abort(); });
+        refresh2.get_future().wait(); validation2.get_future().wait();
+        manager.cancel(NoteLane::Validate);
+        manager.poll();
+        assert(refreshed == 2 && validated == 1);
+        manager.close();
+    }
+    // Bound outstanding cancelled transports; third request gets a clear
+    // UI-thread failure rather than creating an unbounded number of workers.
+    {
+        NoteRequests lane;
+        std::promise<void> enteredA, enteredB, finishA, finishB;
+        std::promise<void> unblock;
+        auto wait = unblock.get_future().share();
+        auto run = [&](std::promise<void>& entered, std::promise<void>& finished) {
+            auto sentinel = std::shared_ptr<int>(new int, [&](int* p){ delete p; finished.set_value(); });
+            lane.start([&, wait, sentinel](Flag cancelled) {
+                entered.set_value(); wait.wait(); assert(cancelled); return R{};
+            }, []{ std::abort(); }, [](bool, ZZZNote, std::string) { std::abort(); });
+        };
+        run(enteredA, finishA); enteredA.get_future().wait();
+        run(enteredB, finishB); enteredB.get_future().wait();
+        int rejected = 0;
+        lane.start(success, []{ std::abort(); }, [&](bool ok, ZZZNote, std::string) {
+            assert(!ok && std::this_thread::get_id() == ui); ++rejected;
+        });
+        assert(rejected == 1);
+        lane.close(); unblock.set_value();
+        finishA.get_future().wait(); finishB.get_future().wait();
+    }
     puts("PASS note lifecycle");
 }

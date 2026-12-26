@@ -1203,6 +1203,33 @@ int main(int argc, char** argv) {
     }
 
     {
+        Companion account;
+        StubHost host;
+        account.host = &host;
+        account.hoyolabLinked = true;
+        account.hoyolabRole = "1500123489";
+        account.hoyolabServer = "prod_gf_jp";
+        host.secrets = {{"ltuid_v2", "111"}, {"ltoken_v2", "old-token"}};
+        host.holdNote = true;
+        account.refreshHoYoLAB(true);
+        account.linkHoYoLAB("1500123490", "prod_gf_eu", "222", "new-token");
+        if (!account.fetching || !account.hoyolabLinkPending || host.noteCallbacks.size() != 2)
+            return fail("refresh and validation independent");
+        // A timed-out candidate leaves the current request intact.
+        host.noteCallbacks[1](false, {}, "timeout");
+        if (!account.fetching || account.hoyolabLinkPending) return fail("failed candidate does not cancel refresh");
+        host.noteCallbacks[0](true, ZZZNote{80,240,57600}, "");
+        if (account.fetching || !account.energy || account.energy->current != 80)
+            return fail("old refresh completes after candidate fails");
+        account.refreshHoYoLAB(true);
+        account.linkHoYoLAB("1500123490", "prod_gf_eu", "222", "new-token");
+        host.noteCallbacks[3](true, ZZZNote{99,240,57600}, "");
+        host.noteCallbacks[2](true, ZZZNote{10,240,57600}, "");
+        if (account.fetching || account.hoyolabRole != "1500123490" || !account.energy || account.energy->current != 99)
+            return fail("old refresh cannot replace verified candidate");
+    }
+
+    {
         Companion rest;
         if (!rest.loadPack(pack, extras)) return fail("rest pack");
         StubHost host;
@@ -1238,8 +1265,7 @@ int main(int argc, char** argv) {
         sill.onScreen = true;
         sill.layer = 0;
         host.wins = {sill};
-        LoadedClip& perch = fall.pack.clip("perch");
-        fall.shown = &perch;
+        fall.shown = fall.pack.acquire("perch");
         fall.shownIndex = 0;
         fall.activeClipID = "perch";
         fall.state = PetState::Perched;
@@ -1265,8 +1291,7 @@ int main(int argc, char** argv) {
         StubHost host;
         lift.host = &host;
         lift.start(host.now);
-        LoadedClip& perch = lift.pack.clip("perch");
-        lift.shown = &perch;
+        lift.shown = lift.pack.acquire("perch");
         lift.shownIndex = 0;
         lift.activeClipID = "perch";
         lift.state = PetState::Perched;
@@ -1685,8 +1710,8 @@ int main(int argc, char** argv) {
         pet2.host = &host2;
         pet2.loadPrefs((root / "settings.json").u8string());
         auto finishSelection = [&] {
-            while (pet2.packWorker.valid()) {
-                if (pet2.packWorker.wait_for(std::chrono::seconds(12)) != std::future_status::ready) return false;
+            while (pet2.packLoader.busy()) {
+                if (!pet2.packLoader.ready(std::chrono::seconds(12))) return false;
                 pet2.pollPack();
             }
             return pet2.packProgress.empty();
@@ -1727,7 +1752,7 @@ int main(int argc, char** argv) {
             pet2.dialogue.candidate("hat",12,10,0) != "帽子專用句") return fail("custom issue and fallback");
         std::filesystem::remove(customPath);
         pet2.requestExternalPack(brokenDialogue.u8string());
-        pet2.packWorker.wait();
+        if (!pet2.packLoader.ready(std::chrono::seconds(12))) return fail("pack worker timeout");
         std::filesystem::rename(brokenDialogue, root / "removed");
         if (!finishSelection() || pet2.packError.empty() || pet2.currentPackId != "squarecat" ||
             pet2.activePackId() != "squarecat") return fail("removed before commit");

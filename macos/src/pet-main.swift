@@ -554,66 +554,9 @@ final class Companion3D: NSObject, NSApplicationDelegate {
         )
     }
 
-    func installPack(_ loaded: PetPack, persist: Bool = true) {
-        cancelTap()
-        tapRepeat.reset()
-        if talking {
-            hintPanel?.orderOut(nil)
-            hintHideAt = 0
-            talking = false
-        }
-        if persist { rememberPack(loaded.rootURL) }
-        pack = loaded
-        PetSizes.adopt(loaded.manifest)
-        applyPackDialogue()
-        panel.colorSpace = loaded.hasPoses ? .sRGB : nil
-        let now = PetRuntime.uptime()
-        clearTravel()
-        held = nil; dragged = false; grabSpeech.end(); queuedAction = nil
-        interaction = CompanionInteraction(); facingLeft = false
-        view.emote = nil
-        view.clearDetail()
-        view.dragTiltDeg = 0; view.currentImage = nil; view.sample = nil; view.endBlend()
-        view.flipX = false; view.prevFlipX = false
-        previousTime = now; nextVisitAt = now + 18; nextLifeAt = now + 14
-        if let area = screen?.visibleFrame, refuge == nil {
-            panel.setFrame(NSRect(origin: position, size: panelSize), display: true)
-            position.x = max(area.minX, min(area.maxX - panel.frame.width, position.x))
-            position.y = floorOrigin(in:area)
-            panel.setFrame(NSRect(origin: position, size: panelSize), display: true)
-            stateTimeLeft = PetRuntime.random(2.2...5.2)
-        }
-        if refuge != nil { enterState(.idle, clip: "idle", now: now) }
-        else { enterState(.idle, clip: "idle", now: now) }
-        panel.ignoresMouseEvents = true
-        syncMenu()
-    }
-
     // Optional session-only constraint. Never fall back to the main display.
 
     // MARK: - Lifecycle
-
-    func loadPreferences(_ defaults: UserDefaults) {
-        sizing = PetSizes.load(defaults)
-        widthPt = sizing.fallback
-        mode = CompanionMode.load(defaults)
-        companionOnly = DesktopFlag.companionOnly.read(defaults)
-        appRules = AppRule.load(defaults)
-        extraGames = Set(appRules.filter { $0.value == .rest }.keys)
-        showCloseButton = DesktopFlag.showCloseButton.read(defaults)
-        emotesEnabled = DesktopFlag.emotesEnabled.read(defaults)
-        lifeEnabled = DesktopFlag.lifeEnabled.read(defaults)
-        strokesEnabled = DesktopFlag.strokesEnabled.read(defaults)
-        lockClickThrough = DesktopFlag.lockClickThrough.read(defaults)
-        followAllSpaces = DesktopFlag.followAllSpaces.read(defaults)
-        pinned = DesktopFlag.pinned.read(defaults)
-        approachCursor = DesktopFlag.approachCursor.read(defaults)
-        seekSill = DesktopFlag.seekSill.read(defaults)
-        exploreEnabled = approachCursor || seekSill
-        responsive = DesktopFlag.responses.read(defaults)
-        hoverChromeEnabled = DesktopFlag.hoverChrome.read(defaults)
-        reduceMotionPreference = DesktopFlag.reduceMotion.stored(in: defaults)
-    }
 
     @objc private func invalidatePackRequest(_ note: Notification) {
         packCheck = nil
@@ -624,114 +567,10 @@ final class Companion3D: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ note: Notification) {
         NotificationCenter.default.addObserver(self, selector: #selector(invalidatePackRequest(_:)),
             name: NSApplication.willTerminateNotification, object: nil)
-        let args = CommandLine.arguments
-        if let i = args.firstIndex(of:"--secondary-only") {
-            guard args.indices.contains(i+1) else { exit(4) }
-            secondaryKey = args[i+1]
-            guard PetRuntime.screens().dropFirst().contains(where: allowed) else { exit(4) }
-        }
-        if !testing { loadHotkeys() }
-        loadPreferences(PetRuntime.defaults)
-        if args.contains("--start-pass-through") { lockClickThrough = true }
-        refreshLoginItemStatus()
-        if #available(macOS 12.0, *) {
-            lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
-        }
-        onBatteryPower = isRunningOnBatteryPower()
-        activeReminder = LocalReminder.load(PetRuntime.defaults)
-
-        DispatchQueue.global(qos: .userInitiated).async { [self] in
-            let candidate = loadStartupPack()
-            DispatchQueue.main.async { [self] in finishLaunching(candidate) }
-        }
+        beginLaunching()
     }
 
-    func finishLaunching(_ candidate: PetPack?) {
-        guard let loaded = candidate ?? (testing ? nil : requestStartupPack()) else {
-            fputs("ERROR: No valid pack available.\n", stderr)
-            exit(testing ? 1 : 0)
-        }
-        pack = loaded
-        PetSizes.adopt(loaded.manifest)
-
-        if testing {
-            runSelfTest()
-            exit(0)
-        }
-
-        applySavedCharacterPack()
-        applyPackDialogue()
-        checkSessionScreen()
-        loadPlacement(PetRuntime.defaults)
-        panel = PetChromePanel(size: panelSize, hasShadow: false)
-        panel.colorSpace = pack.hasPoses ? .sRGB : nil
-        applyPinnedLevels()
-        panel.ignoresMouseEvents = true
-        applyCollectionBehavior()
-        view.companion = self
-        panel.contentView = view
-
-        // Floating top-right Close Pill (matching 2D 1.9.17)
-        let btn = PetCloseButton(title: "關閉桌寵", target: self, action: #selector(quitApp))
-        btn.image = PetIcons.glyph(.power, size: 14, color: .labelColor, template: true)
-        btn.toolTip = "結束桌寵（也可從狀態列選單或懸停工具列的 × 操作）"
-        btn.imagePosition = .imageLeading
-        btn.bezelStyle = .rounded
-        btn.font = .systemFont(ofSize: 13, weight: .medium)
-        let btnSize = NSSize(width: max(108, btn.fittingSize.width + 12), height: 32)
-        closePanel = PetChromePanel(size: btnSize)
-        applyPinnedLevels()
-        applyCollectionBehavior()
-        closePanel.contentView = btn
-
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        let menu = NSMenu()
-        populate(menu, context: false)
-        menu.delegate = self
-        statusItem.menu = menu
-
-        let now = PetRuntime.uptime()
-        previousTime = now
-        nextLifeAt = now + PetRuntime.random(14...28)
-        nextVisitAt = now + PetRuntime.random(12...24)
-        restoreLastPlacement()
-        enterState(.idle, clip: "idle", now: now)
-        positionCloseButton()
-
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(displayChanged),
-            name: NSApplication.didChangeScreenParametersNotification, object: nil
-        )
-        let ws = NSWorkspace.shared.notificationCenter
-        observeMotionChanges(in: ws)
-        updateAppObservers()
-        for name in [
-            NSWorkspace.activeSpaceDidChangeNotification,
-            NSWorkspace.screensDidSleepNotification,
-            NSWorkspace.screensDidWakeNotification,
-            NSWorkspace.didWakeNotification
-        ] {
-            ws.addObserver(self, selector: #selector(applicationsChanged(_:)), name: name, object: nil)
-        }
-
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(powerStateChanged),
-            name: Notification.Name.NSProcessInfoPowerStateDidChange, object: nil
-        )
-        let pressure = DispatchSource.makeMemoryPressureSource(eventMask:[.warning,.critical],queue:.main)
-        pressure.setEventHandler { [weak self] in
-            self?.view.clearDetail()
-            self?.pack?.trimCache()
-        }
-        self.pressure = pressure
-        pressure.resume()
-        registerGlobalHotkeys()
-        refreshActivity()
-        setupDiscoverabilityChrome()
-        startHoYoLABIfLinked()
-        if !hotkeyNotice.isEmpty {
-            showHint(hotkeyNotice, glyph: .info, seconds: 6)
-        }
+    func completeStartupRecovery() {
         if recoveryPending { handleRelaunchRecovery() }
     }
 

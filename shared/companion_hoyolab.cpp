@@ -40,7 +40,7 @@ bool Companion::linkHoYoLAB(const std::string& role, const std::string& server, 
     hoyolabLinkStatus = "正在驗證新的 HoYoLAB 連動…";
     // No saved credentials, account preferences or live snapshot are changed until
     // this particular request is verified. A later attempt or unlink supersedes it.
-    host->httpGetNote(role, selectedServer, uid, secret,
+    host->httpValidateNote(role, selectedServer, uid, secret,
         [this, ticket, role, selectedServer, uid, secret](bool ok, ZZZNote note, std::string) {
             if (ticket != hoyolabLinkEpoch) return;
             hoyolabLinkPending = false;
@@ -50,6 +50,7 @@ bool Companion::linkHoYoLAB(const std::string& role, const std::string& server, 
                 hoyolabLinkStatus = "無法儲存 HoYoLAB 憑證；原連動未變更。";
             } else {
                 ++hoyolabEpoch;
+                host->cancelNoteRefresh();
                 fetching = false;
                 hoyolabLinked = true;
                 hoyolabBundledCredentials = true;
@@ -78,11 +79,17 @@ bool Companion::linkHoYoLAB(const std::string& role, const std::string& server, 
 
 std::string Companion::maskedRole() const { return Safety::maskUID(hoyolabRole); }
 
-bool Companion::unlinkHoYoLAB() {
-    hoyolabEpoch += 1;
+void Companion::cancelHoYoLABLink() {
     ++hoyolabLinkEpoch;
     hoyolabLinkPending = false;
     hoyolabLinkStatus.clear();
+    if (host) host->cancelNoteValidation();
+}
+
+bool Companion::unlinkHoYoLAB() {
+    hoyolabEpoch += 1;
+    cancelHoYoLABLink();
+    if (host) host->cancelNoteRefresh();
     hoyolabBundledCredentials = false;
     fetching = false;
     nextPoll = 0;

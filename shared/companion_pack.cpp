@@ -73,49 +73,9 @@ bool Companion::loadPack(const std::string& packPath, const std::string& extras)
         packError = next.error.empty() ? "路徑不合法或資料夾無法讀取" : next.error;
         return false;
     }
-    // Cached frames belong to the old pack, including both blend endpoints.
-    shown = prevShown = nullptr;
-    anticipation.reset();
-    pack.adopt(next);
-    packDir = packPath;
-    packGait = Gait::resolve(pack, packDir == builtinPackDir);
-    extrasDir = extras;
-    packError.clear();
-    currentPackId = (packPath == builtinPackDir || pack.characterId.empty()) ? "dereqina" : sanitizePackId(pack.characterId);
-    if (currentPackId.empty()) currentPackId = "dereqina";
-    applyPackDialogue();
+    auto id = packPath == builtinPackDir ? "dereqina" : sanitizePackId(next.characterId);
+    activatePack(next, packPath, id.empty() ? "dereqina" : id, extras);
     return true;
-}
-
-namespace {
-namespace fs = std::filesystem;
-
-PackListing manualListing(const std::string& path) {
-    auto dir = fs::u8path(path);
-    return describePack(dir, catalogMetadata(dir / "character.json", 20000));
-}
-
-std::unique_ptr<PetPack> validateCandidate(const Companion::PackRequest& request,
-                                           const std::string& builtinDir) {
-    auto next = std::make_unique<PetPack>();
-    const auto& path = request.target.path;
-    // Only the original host-supplied pack may contain parent components.
-    // A listing flag alone must never grant that exception to an external path.
-    const bool allowed = request.target.builtin
-        ? request.target.id == "dereqina" && path == builtinDir && !path.empty() && path.find('\0') == std::string::npos
-        : Polish::packPathSafe(path);
-    if (!allowed) {
-        next->error = "路徑不合法或資料夾無法讀取";
-        return next;
-    }
-    auto local = fs::u8path(path) / "Extras";
-    std::error_code ec;
-    auto extras = !request.target.builtin && fs::is_directory(local, ec) ? local.u8string() : request.extras;
-    if (!next->load(path, extras)) {
-        if (next->error.empty()) next->error = "路徑不合法或資料夾無法讀取";
-    }
-    return next;
-}
 }
 
 PackListing Companion::builtinListing() const {
@@ -135,14 +95,13 @@ bool Companion::rejectPack(const std::string& problem) {
 }
 
 void Companion::requestExternalPack(const std::string& path) {
-    requestPack(path == builtinPackDir ? builtinListing() : manualListing(path), false);
+    requestPack(path == builtinPackDir ? builtinListing() : PackLoader::describe(path), false);
 }
 
 void Companion::requestPack(PackListing target, bool catalog) {
     // Invalidate before any early return, including an invalid or built-in selection.
     manualPackPending = !catalog && !target.builtin;
-    waitingPack.reset();
-    checkingPack.reset();
+    packLoader.invalidate();
     if (!target.problem.empty() || target.id.empty()) {
         rejectPack(target.problem.empty() ? "無效的角色 ID" : target.problem);
         return;
@@ -150,78 +109,58 @@ void Companion::requestPack(PackListing target, bool catalog) {
     packError.clear();
     packProgress = "正在檢查 " + target.name;
     if (host) host->showHint(packProgress, "info", 2, false, 1);
-    waitingPack = PackRequest{std::move(target), builtinExtrasDir, catalog};
-    startPackWorker();
-}
-
-void Companion::startPackWorker() {
-    if (packWorker.valid() || !waitingPack) return;
-    checkingPack = std::move(waitingPack);
-    waitingPack.reset();
-    try {
-        // No UI objects or references to Companion escape to the worker.
-        packWorker = std::async(std::launch::async, validateCandidate, *checkingPack, builtinPackDir);
-    } catch (const std::exception&) {
-        checkingPack.reset();
+    if (!packLoader.submit({std::move(target), builtinExtrasDir, catalog}, builtinPackDir))
         rejectPack("無法啟動角色包檢查");
-    }
 }
 
 void Companion::pollPack() {
-    if (!packWorker.valid() || packWorker.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
-    auto request = std::move(checkingPack);
-    checkingPack.reset();
-    std::unique_ptr<PetPack> result;
-    try { result = packWorker.get(); }
-    catch (const std::exception&) {
-        if (request) rejectPack("角色包檢查失敗");
+    auto result = packLoader.poll(builtinPackDir);
+    if (!result) return;
+    if (!result->candidate) {
+        rejectPack("角色包檢查失敗");
+        return;
     }
-    if (request && result) commitPack(*request, *result);
-    result.reset();
-    startPackWorker();
+    commitPack(result->request, *result->candidate);
 }
 
-bool Companion::commitPack(const PackRequest& request, PetPack& next, bool startup) {
-    const auto& item = request.target;
+// Both startup and live switching install a fully validated candidate here.
+// No window calls or preference writes during adoption.
+void Companion::activatePack(PetPack& next, std::string path, std::string id, std::string extras) {
+    packLoader.invalidate();
     packProgress.clear();
-    if (!item.problem.empty()) return rejectPack(item.problem);
-    if (!next.error.empty()) return rejectPack(item.name + " · " + next.error);
-    if (!packFolderReady(fs::u8path(item.path))) return rejectPack(item.name + " · 角色包已移除");
-    if (!item.builtin) {
-        auto now = manualListing(item.path);
-        if (!now.problem.empty()) return rejectPack(now.problem);
-        if (now.id != item.id || (next.characterId != "dereqina" && next.characterId != item.id))
-            return rejectPack(item.name + " · ID 已變更，請重新選擇");
-        bool found = false;
-        for (const auto& other : listCharacterPacks()) {
-            if (packIdKey(other.id) != packIdKey(item.id)) continue;
-            if (!other.problem.empty()) return rejectPack(other.problem);
-            std::error_code error;
-            if (!fs::equivalent(fs::u8path(other.path), fs::u8path(item.path), error))
-                return rejectPack(fs::u8path(other.path).filename().u8string() + " / " +
-                                  fs::u8path(item.path).filename().u8string() + " · ID 重複 " + item.id);
-            found = true;
-        }
-        if (request.catalog && !found) return rejectPack(item.name + " · 清單已變更");
-    }
-
-    shown = prevShown = nullptr;
+    shown.reset();
+    prevShown.reset();
+    releaseBridge.reset();
     anticipation.reset();
     queuedAction.reset();
     visit.reset(); seat.reset(); walkGoal.reset(); deferredWalk.reset();
     drop.reset(); hop.reset(); stayOnSill = false;
-    preview.reset(); grabSpeech.end(); midWalkPaused = false;
+    preview.reset(); sillGuide.reset(); insideShelf = false;
+    grabSpeech.end(); midWalkPaused = false;
     held.reset(); dragged = false; pendingClicks = 0; emoteGlyph.clear();
+    sway = DragSway{};
+    dragTilt = 0;
+    lastDrawnIndex = -1;
     pack.adopt(next);
-    packDir = item.path;
+    packDir = std::move(path);
     packGait = Gait::resolve(pack, packDir == builtinPackDir);
-    extrasDir = pack.extrasURL;
-    currentPackId = item.id;
+    extrasDir = std::move(extras);
+    currentPackId = std::move(id);
     packError.clear();
     packFallbackNotice = false;
     position.w = panelW();
     position.h = panelH();
     applyPackDialogue();
+}
+
+bool Companion::commitPack(const PackRequest& request, PetPack& next, bool startup) {
+    const auto& item = request.target;
+    packProgress.clear();
+    const auto catalog = item.builtin || !next.error.empty() ? std::vector<PackListing>{} : listCharacterPacks();
+    auto problem = PackLoader::recheck(request, next, catalog);
+    if (!problem.empty()) return rejectPack(problem);
+
+    activatePack(next, item.path, item.id, next.extrasURL);
     if (!startup && host) {
         if (!screen.visible.empty() && !refuge) {
             position.x = clampd(position.x, screen.visible.minX(), std::max(screen.visible.minX(),screen.visible.maxX()-position.w));
@@ -239,16 +178,15 @@ bool Companion::commitPack(const PackRequest& request, PetPack& next, bool start
 
 // Synchronous entry points are reserved for startup and isolated controller tests.
 bool Companion::tryExternalPack(const std::string& path, const std::string& extras) {
-    PackRequest request{manualListing(path), extras, false};
-    auto candidate = validateCandidate(request, builtinPackDir);
+    PackRequest request{PackLoader::describe(path), extras, false};
+    auto candidate = PackLoader::validate(request, builtinPackDir);
     return commitPack(request, *candidate, true);
 }
 
 bool Companion::restoreBuiltinPack() {
-    checkingPack.reset();
-    waitingPack.reset();
+    packLoader.invalidate();
     PackRequest request{builtinListing(), builtinExtrasDir, false};
-    auto candidate = validateCandidate(request, builtinPackDir);
+    auto candidate = PackLoader::validate(request, builtinPackDir);
     return commitPack(request, *candidate);
 }
 
@@ -258,7 +196,7 @@ bool Companion::switchCharacterPack(const std::string& id) {
         if (id.empty() || item.id != id) continue;
         if (!item.problem.empty()) return rejectPack(item.problem);
         PackRequest request{item, builtinExtrasDir, true};
-        auto candidate = validateCandidate(request, builtinPackDir);
+        auto candidate = PackLoader::validate(request, builtinPackDir);
         return commitPack(request, *candidate);
     }
     return rejectPack("找不到角色包");
@@ -270,7 +208,7 @@ bool Companion::applySavedCharacterPack() {
     if (saved.empty() && id == "dereqina") return true;
     if (saved == builtinPackDir && id == "dereqina") return true;
     if (!saved.empty()) {
-        auto item = manualListing(saved);
+        auto item = PackLoader::describe(saved);
         if (id == "dereqina" || item.id == id) {
             if (tryExternalPack(saved, builtinExtrasDir)) return true;
         } else packError = "角色 ID 已變更";

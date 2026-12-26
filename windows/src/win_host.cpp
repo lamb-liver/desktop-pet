@@ -161,13 +161,17 @@ void ensureSurface(Surface& s, int w, int h) {
 }
 
 void present(WinApp* app, HWND hwnd, const Canvas& c, int x, int y) {
+    if (hwnd == app->panel) app->panelStamp.reset();
     Surface& s = *surfaceFor(app, hwnd);
     bool samePx = s.w == c.w && s.h == c.h && s.pixels.size() == c.px.size()
         && std::memcmp(s.pixels.data(), c.px.data(), c.px.size()) == 0;
     switch (presentKind(samePx, s.placed, s.x == x && s.y == y, s.w == c.w && s.h == c.h)) {
     case PresentKind::Skip: skipPresents++; return;
     case PresentKind::Move:
-        SetWindowPos(hwnd, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        if (!SetWindowPos(hwnd, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)) {
+            s.placed = false;
+            return;
+        }
         s.x = x; s.y = y;
         movePresents++;
         return;
@@ -180,7 +184,10 @@ void present(WinApp* app, HWND hwnd, const Canvas& c, int x, int y) {
     SIZE sz{ c.w, c.h };
     POINT src{0, 0};
     BLENDFUNCTION bf{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
-    UpdateLayeredWindow(hwnd, s.screen, &pt, &sz, s.mem, &src, 0, &bf, ULW_ALPHA);
+    if (!UpdateLayeredWindow(hwnd, s.screen, &pt, &sz, s.mem, &src, 0, &bf, ULW_ALPHA)) {
+        s.placed = false;
+        return;
+    }
     s.x = x; s.y = y; s.placed = true;
     fullPresents++;
 }
@@ -209,11 +216,13 @@ void WinApp::syncAnimationTimer() {
     // Never advance a motion by the time spent hidden. The activity timer retries on failure.
     pet.previousTime = host.uptime();
     pet.lastDrawnIndex = -1;
+    panelStamp.reset();
     animationTimer = SetTimer(trayWnd, animationId, 33, nullptr) != 0;
 }
 
 void WinHost::setVisible(bool visible) {
     app->syncAnimationTimer();
+    app->panelStamp.reset();
     if (app->panel) ShowWindow(app->panel, visible ? SW_SHOWNOACTIVATE : SW_HIDE);
     if (!visible) hideChrome();
 }
@@ -231,11 +240,22 @@ void WinHost::setPassThrough(bool pass) {
     // toolbar hit testing, including explicit and timed pass-through.
 }
 void WinHost::requestRedraw() {
-    if (!app->panel || !IsWindowVisible(app->panel)) return;
-    app->pet.render(app->canvas);
-    Canvas& c = app->canvas;
-    RECT r; GetWindowRect(app->panel, &r);
-    present(app, app->panel, c, r.left, r.top);
+    if (!app->panel || !IsWindowVisible(app->panel)) { app->panelStamp.reset(); return; }
+    auto frame = app->pet.panelFrame();
+    auto next = frame.stamp();
+    RECT r{};
+    if (!GetWindowRect(app->panel, &r)) return;
+    const auto& surface = app->panelSurf;
+    if (next && app->panelStamp && next->matches(*app->panelStamp) && surface.placed &&
+        surface.x == r.left && surface.y == r.top && surface.w == r.right-r.left &&
+        surface.h == r.bottom-r.top) {
+        ++app->reusedFrames;
+        ++skipPresents;
+        return;
+    }
+    frame.draw(app->canvas);
+    present(app, app->panel, app->canvas, r.left, r.top);
+    app->panelStamp = std::move(next);
 }
 void paintHintText(Canvas& c, HFONT font, const std::wstring& text, int left) {
     if (!font || text.empty() || c.w < 8 || c.h < 8) return;

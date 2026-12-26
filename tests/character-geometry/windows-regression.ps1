@@ -15,6 +15,15 @@ $OutputDir = (Resolve-Path -LiteralPath $OutputDir).Path
 if ($BaselineDir) { $BaselineDir = (Resolve-Path -LiteralPath $BaselineDir).Path }
 Push-Location $root
 try {
+    $switchLog = Join-Path $OutputDir 'switch.txt'
+    if (!$VerifyOnly) {
+        & $probe pack-switch --no-paint | Set-Content -LiteralPath $switchLog -Encoding utf8
+        if ($LASTEXITCODE) { throw 'Pack switch probe failed' }
+    }
+    if ((Get-Content -LiteralPath $switchLog -Encoding utf8 -Tail 1) -ne 'PASS') {
+        throw 'Incomplete pack switch regression'
+    }
+    Write-Output 'PASS switch.txt'
     foreach ($role in 'D','F') {
         foreach ($mode in 'gait-runtime','gait-runtime-live','drag-live','seat') {
             $fixed = $mode -eq 'gait-runtime'

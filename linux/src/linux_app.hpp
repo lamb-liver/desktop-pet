@@ -4,8 +4,6 @@
 #include <gdk/gdkx.h>
 #include <X11/Xlib.h>
 #include <X11/keysym.h>
-#include <curl/curl.h>
-#include <libsecret/secret.h>
 #include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -20,10 +18,9 @@
 #include <fstream>
 #include <optional>
 #include <string>
-#include <thread>
-#include <tuple>
 #include <vector>
 #include "../../shared/companion.hpp"
+#include "../../shared/note_requests.hpp"
 #include "../../shared/draw.hpp"
 #include "../../shared/product.hpp"
 #include "../../shared/safety.hpp"
@@ -87,16 +84,12 @@ inline std::string packsDir() {
     return dir;
 }
 
-inline const SecretSchema kSchema = {
-    "local.dereqina3d.hoyolab", SECRET_SCHEMA_NONE,
-    {{"account", SECRET_SCHEMA_ATTRIBUTE_STRING}, {nullptr, SECRET_SCHEMA_ATTRIBUTE_STRING}},
-    0, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
-
 struct LinuxHost;
 
 struct LinuxApp {
     LinuxHost* host = nullptr;
     Companion pet;
+    NoteRequestManager notes;
     GtkWidget* panel = nullptr;
     GtkWidget* hover = nullptr;
     GtkWidget* hint = nullptr;
@@ -130,7 +123,7 @@ struct LinuxApp {
         packTimer = g_timeout_add(33, +[](gpointer data) -> gboolean {
             auto* app = static_cast<LinuxApp*>(data);
             app->pet.pollPack();
-            if (app->pet.packWorker.valid()) return G_SOURCE_CONTINUE;
+            if (app->pet.packLoader.busy()) return G_SOURCE_CONTINUE;
             app->packTimer = 0;
             if (app->pet.manualPackPending) {
                 app->pet.manualPackPending = false;
@@ -339,89 +332,17 @@ struct LinuxHost : Host {
     void syncChrome() override;
     std::string configDir() override { return ::configDir(); }
     std::string packsDir() override { return ::packsDir(); }
-    bool secretRead(const std::string& account, std::string& value) override {
-        GError* err = nullptr;
-        gchar* pw = secret_password_lookup_sync(&kSchema, nullptr, &err, "account", account.c_str(), nullptr);
-        if (err) { g_error_free(err); return false; }
-        if (!pw) return false;
-        value = pw;
-        secret_password_free(pw);
-        return true;
-    }
-    bool secretWrite(const std::string& account, const std::string& value) override {
-        GError* err = nullptr;
-        gboolean ok = secret_password_store_sync(&kSchema, SECRET_COLLECTION_DEFAULT, "Dereqina HoYoLAB",
-                                                 value.c_str(), nullptr, &err, "account", account.c_str(), nullptr);
-        if (err) { g_error_free(err); return false; }
-        return ok;
-    }
-    bool secretDelete(const std::string& account, std::string& error) override {
-        GError* err = nullptr;
-        gboolean ok = secret_password_clear_sync(&kSchema, nullptr, &err, "account", account.c_str(), nullptr);
-        if (err) {
-            error = err->message ? err->message : "無法刪除登入憑證，請稍後再試。";
-            if (Safety::looksSensitive(error)) error = "無法刪除登入憑證，請稍後再試。";
-            g_error_free(err);
-            return false;
-        }
-        (void)ok;  // Secret Service treats a missing item as a successful clear.
-        GError* verifyErr = nullptr;
-        gchar* leftover = secret_password_lookup_sync(&kSchema, nullptr, &verifyErr, "account", account.c_str(), nullptr);
-        if (verifyErr) {
-            error = verifyErr->message ? verifyErr->message : "無法確認登入憑證已刪除，請稍後再試。";
-            if (Safety::looksSensitive(error)) error = "無法確認登入憑證已刪除，請稍後再試。";
-            g_error_free(verifyErr);
-            if (leftover) secret_password_free(leftover);
-            return false;
-        }
-        if (leftover) {
-            secret_password_free(leftover);
-            error = "登入憑證仍在密鑰庫中，請稍後再試。";
-            return false;
-        }
-        error.clear();
-        return true;
-    }
+    bool secretRead(const std::string& account, std::string& value) override;
+    bool secretWrite(const std::string& account, const std::string& value) override;
+    bool secretDelete(const std::string& account, std::string& error) override;
     void httpGetNote(const std::string& role, const std::string& server, const std::string& uid,
-                     const std::string& token, std::function<void(bool, ZZZNote, std::string)> done) override {
-        std::thread([=] {
-            std::string url = "https://sg-act-public-api.hoyolab.com/event/game_record_zzz/api/zzz/note?server=" + server + "&role_id=" + role;
-            CURL* c = curl_easy_init();
-            std::string body;
-            auto write = [](char* p, size_t s, size_t n, void* u) {
-                static_cast<std::string*>(u)->append(p, s * n);
-                return s * n;
-            };
-            struct curl_slist* hdr = nullptr;
-            std::string cookie = "Cookie: ltuid_v2=" + uid + "; ltoken_v2=" + token;
-            std::string ds = "DS: " + hoyolabDS();
-            hdr = curl_slist_append(hdr, cookie.c_str());
-            hdr = curl_slist_append(hdr, "x-rpc-client_type: 5");
-            hdr = curl_slist_append(hdr, "x-rpc-app_version: 1.5.0");
-            hdr = curl_slist_append(hdr, "x-rpc-language: zh-tw");
-            hdr = curl_slist_append(hdr, ds.c_str());
-            hdr = curl_slist_append(hdr, "Origin: https://act.hoyolab.com");
-            hdr = curl_slist_append(hdr, "Referer: https://act.hoyolab.com/");
-            curl_easy_setopt(c, CURLOPT_URL, url.c_str());
-            curl_easy_setopt(c, CURLOPT_HTTPHEADER, hdr);
-            curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, +write);
-            curl_easy_setopt(c, CURLOPT_WRITEDATA, &body);
-            curl_easy_setopt(c, CURLOPT_TIMEOUT, 15L);
-            CURLcode rc = curl_easy_perform(c);
-            curl_slist_free_all(hdr);
-            curl_easy_cleanup(c);
-            ZZZNote note;
-            std::string err;
-            bool ok = rc == CURLE_OK && parseZZZNote(body, note, err);
-            if (rc != CURLE_OK) err = std::string("網路連線失敗：") + curl_easy_strerror(rc);
-            g_idle_add_full(G_PRIORITY_DEFAULT, [](gpointer data) -> gboolean {
-                auto* pack = static_cast<std::tuple<std::function<void(bool, ZZZNote, std::string)>, bool, ZZZNote, std::string>*>(data);
-                std::get<0>(*pack)(std::get<1>(*pack), std::get<2>(*pack), std::get<3>(*pack));
-                delete pack;
-                return G_SOURCE_REMOVE;
-            }, new std::tuple<std::function<void(bool, ZZZNote, std::string)>, bool, ZZZNote, std::string>(done, ok, note, err), nullptr);
-        }).detach();
-    }
+                     const std::string& token, NoteRequests::Done done) override;
+    void httpValidateNote(const std::string& role, const std::string& server, const std::string& uid,
+                          const std::string& token, NoteRequests::Done done) override;
+    void cancelNoteRefresh() override;
+    void cancelNoteValidation() override;
+    void startNote(NoteLane lane, const std::string& role, const std::string& server, const std::string& uid,
+                   const std::string& token, NoteRequests::Done done);
 };
 
 void canvasToSurface(const Canvas& c, cairo_surface_t*& surf);

@@ -22,10 +22,26 @@ struct Probe : WinHost {
     double clock=100;
     bool batch=false, dirty=false;
     void place(Rect r) override { if(!batch) WinHost::place(r); }
+    unsigned long long requests=0;
     void requestRedraw() override {
         if(batch) dirty=true;
-        else WinHost::requestRedraw();
+        else {
+#ifndef C_PREVIEW
+            ++requests;
+            auto before=app->reusedFrames;
+#endif
+            WinHost::requestRedraw();
+#ifndef C_PREVIEW
+            if(before!=app->reusedFrames) {
+                Canvas ref;
+                app->pet.render(ref);
+                const auto& s=app->panelSurf;
+                require(ref.w==s.w && ref.h==s.h && ref.px==s.pixels,"stale panel pixels");
+            }
+#endif
+        }
     }
+    void showHint(const std::string&,const std::string&,double,bool,double) override {}
     int buttons() override {return 0;}
     std::vector<ScreenInfo> simulated;
     std::vector<ScreenInfo> screens() override {
@@ -285,7 +301,7 @@ int main(int argc,char** argv) try {
         --argc; ++argv;
     }
     double started=mono();
-    bool calibrated=argc>=2 && (std::string(argv[1]).find("gait-runtime")==0 ||
+    bool calibrated=argc>=2 && (std::string(argv[1])=="pack-switch" || std::string(argv[1]).find("gait-runtime")==0 ||
         std::string(argv[1]).find("drag")==0 || std::string(argv[1])=="seat");
     double fraction=calibrated ? 0 : margin(p);
     if(argc==2 && std::string(argv[1])=="--measure-margin") {
@@ -316,7 +332,30 @@ int main(int argc,char** argv) try {
     ShowWindow(app.panel,SW_SHOWNOACTIVATE);
     Rect area=p.screen.visible;
     printf("screens=%zu scale=%.3f work=%.0fx%.0f right=%d\n",h.screens().size(),p.screen.scale,area.w,area.h,p.pack.hasRightGait());
-    if(argc==2 && std::string(argv[1]).find("drag")==0) {
+    if(argc==2 && std::string(argv[1])=="pack-switch") {
+        const auto path=U(exeDir()+L"\\phoenix-fantasy");
+        auto finish=[&](const char* expected) {
+            double end=mono()+60;
+            while(p.packLoader.busy() && mono()<end) { p.pollPack(); Sleep(5); }
+            require(!p.packLoader.busy() && p.currentPackId==expected,"pack selection");
+        };
+        p.requestExternalPack(path);
+        p.requestExternalPack(path+"/missing");
+        finish("dereqina");
+        require(!p.packError.empty(),"invalid pack accepted");
+        p.requestExternalPack(path);
+        finish("phoenix-fantasy");
+        p.requestPack(p.builtinListing(),false);
+        p.requestExternalPack(path);
+        finish("phoenix-fantasy");
+        require(p.packError.empty(),"queued selection failed");
+        p.requestPack(p.builtinListing(),false);
+        finish("dereqina");
+        h.requestRedraw();
+        auto start=app.reusedFrames;
+        for(int i=0;i<20;++i) h.requestRedraw();
+        require(app.reusedFrames==start+20,"stable panel cache");
+    } else if(argc==2 && std::string(argv[1]).find("drag")==0) {
         p.useContactClock=true;
         dragTest(h,std::string(argv[1])=="drag-live");
     } else if(argc==2 && std::string(argv[1]).find("gait")==0) {
@@ -340,6 +379,7 @@ int main(int argc,char** argv) try {
         }
         perch(h,area,live);
     }
+    printf("redraw requests=%llu reused=%llu\n",h.requests,app.reusedFrames);
     DestroyWindow(app.hover);
     DestroyWindow(app.panel);
     puts("PASS");

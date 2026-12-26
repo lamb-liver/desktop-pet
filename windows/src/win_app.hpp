@@ -102,6 +102,12 @@ struct WinHost : Host {
     void hideChrome() override;
     void httpGetNote(const std::string& role, const std::string& server, const std::string& uid,
                      const std::string& token, std::function<void(bool, ZZZNote, std::string)> done) override;
+    void httpValidateNote(const std::string& role, const std::string& server, const std::string& uid,
+                          const std::string& token, std::function<void(bool, ZZZNote, std::string)> done) override;
+    void cancelNoteRefresh() override;
+    void cancelNoteValidation() override;
+    void startNote(NoteLane lane, const std::string& role, const std::string& server, const std::string& uid,
+                   const std::string& token, NoteRequests::Done done);
 };
 
 struct Surface {
@@ -118,9 +124,11 @@ struct Surface {
 struct WinApp {
     WinHost host;
     Companion pet;
-    NoteRequests notes;
+    NoteRequestManager notes;
     HWND panel = nullptr, hover = nullptr, hint = nullptr, trayWnd = nullptr;
     Canvas canvas;
+    std::optional<PanelStamp> panelStamp;
+    unsigned long long reusedFrames = 0;
     Surface panelSurf, hoverSurf, hintSurf;
     std::vector<ActivityWindow> cachedWins;
     double winsAt = -1;
