@@ -118,6 +118,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+    app.notes.close();
     KillTimer(app.trayWnd, animationId);
     KillTimer(app.trayWnd, activityId);
     if (app.quitAfter <= 0) app.pet.savePrefs();
