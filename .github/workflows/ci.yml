@@ -113,11 +113,45 @@ jobs:
           path: DesktopPet-windows-0.10.5.zip
           if-no-files-found: error
 
-  release:
-    name: GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v')
+  release-candidate:
+    name: Verify release payloads
     needs: [macos, linux, windows]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Regression tests for release validation
+        run: python3 .github/scripts/test_release_bundle.py
+      - name: Package matching optional character
+        run: python3 .github/scripts/release_bundle.py pack artifacts/phoenix-fantasy-0.10.5
+      - name: Check all release payloads and compute SHA-256
+        run: |
+          set -eu
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            python3 .github/scripts/release_bundle.py collect artifacts release-stage --tag "$GITHUB_REF_NAME"
+          else
+            python3 .github/scripts/release_bundle.py collect artifacts release-stage
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phoenix-fantasy-0.10.5
+          path: release-stage/phoenix-fantasy-0.10.5.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-pet-checksums-0.10.5
+          path: release-stage/SHA256SUMS.txt
+          if-no-files-found: error
+
+  release:
+    name: Prepare GitHub Release draft
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [release-candidate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
@@ -125,86 +159,32 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
-      - name: Attach build artifacts to the release
+      - name: Verify same-build payloads before drafting
+        run: |
+          set -eu
+          python3 .github/scripts/release_bundle.py collect artifacts release-stage --tag "$GITHUB_REF_NAME"
+          cmp release-stage/SHA256SUMS.txt "artifacts/desktop-pet-checksums-${GITHUB_REF_NAME#v}/SHA256SUMS.txt"
+      - name: Create release draft (never publish automatically)
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -eu
-          tag="${GITHUB_REF_NAME}"
-          mapfile -d '' files < <(find artifacts -type f -print0)
-          test "${#files[@]}" -gt 0
+          tag="$GITHUB_REF_NAME"
           if gh release view "$tag" --repo "$GH_REPO" >/dev/null 2>&1; then
-            gh release upload "$tag" "${files[@]}" --clobber --repo "$GH_REPO"
-          else
-            gh release create "$tag" "${files[@]}" \
-              --repo "$GH_REPO" \
-              --title "$tag" \
-              --notes "桌寵 ${tag} 提供 macOS、Linux 與 Windows 版本。"
+            echo "Release already exists; inspect it manually. No files were overwritten." >&2
+            exit 1
           fi
-
-  republish:
-    name: Publish missing tag releases
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    needs: [macos, linux, windows]
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: write
-      actions: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Publish tags that have CI artifacts but no GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -eu
-          git fetch --tags --force
-          published=0
-          for tag in $(git tag -l 'v*' | sort -V); do
-            if gh release view "$tag" --repo "$GH_REPO" >/dev/null 2>&1; then
-              echo "already published: $tag"
-              continue
-            fi
-            sha=$(git rev-list -n 1 "$tag")
-            echo "looking for artifacts of $tag ($sha)"
-            run_id=""
-            deadline=$((SECONDS + 480))
-            while [ "$SECONDS" -lt "$deadline" ]; do
-              mapfile -t candidates < <(gh run list --repo "$GH_REPO" --commit "$sha" --limit 20 --json databaseId --jq '.[].databaseId')
-              for id in "${candidates[@]+"${candidates[@]}"}"; do
-                jobs=$(gh run view "$id" --repo "$GH_REPO" --json jobs)
-                mac=$(printf '%s' "$jobs" | jq -r '.jobs[] | select(.name=="macOS") | .conclusion // empty')
-                lin=$(printf '%s' "$jobs" | jq -r '.jobs[] | select(.name=="Linux") | .conclusion // empty')
-                win=$(printf '%s' "$jobs" | jq -r '.jobs[] | select(.name=="Windows (mingw-w64)") | .conclusion // empty')
-                if [ "$mac" = success ] && [ "$lin" = success ] && [ "$win" = success ]; then
-                  run_id=$id
-                  break
-                fi
-              done
-              if [ -n "$run_id" ]; then
-                break
-              fi
-              echo "waiting for successful build jobs of $tag"
-              sleep 20
-            done
-            if [ -z "$run_id" ]; then
-              echo "no successful three-platform artifacts yet for $tag" >&2
-              exit 1
-            fi
-            dest="artifacts-$tag"
-            rm -rf "$dest"
-            mkdir -p "$dest"
-            gh run download "$run_id" --repo "$GH_REPO" -D "$dest"
-            mapfile -d '' files < <(find "$dest" -type f -print0)
-            test "${#files[@]}" -gt 0
-            gh release create "$tag" "${files[@]}" \
-              --repo "$GH_REPO" \
-              --title "$tag" \
-              --notes "桌寵 ${tag} 提供 macOS、Linux 與 Windows 版本。"
-            published=$((published + 1))
-          done
-          echo "published $published missing releases"
+          gh release create "$tag" release-stage/* \
+            --repo "$GH_REPO" --verify-tag --draft \
+            --title "桌寵 $tag" --notes-file "docs/releases/$tag.md"
+          gh release view "$tag" --repo "$GH_REPO" --json isDraft,assets,url > release-draft.json
+          python3 - <<'PYTHON'
+          import json
+          from pathlib import Path
+          draft = json.loads(Path("release-draft.json").read_text())
+          expected = {f.name for f in Path("release-stage").iterdir()}
+          assert draft["isDraft"] is True
+          assert {a["name"] for a in draft["assets"]} == expected
+          print("Draft assets verified:", draft["url"])
+          PYTHON

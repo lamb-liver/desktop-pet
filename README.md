@@ -28,17 +28,17 @@ macOS 實錄 · 10 秒 · 使用 AppKit 測試視窗模擬拖曳 · [下載 MP4 
 <a id="install"></a>
 ## 下載與安裝
 
-**一般玩家：下載正式版 [v0.10.2](https://github.com/lamb-liver/desktop-pet/releases/tag/v0.10.2)。** 以下下載均固定為此版本，可在發行頁核對 SHA-256。若使用正式版，請以 [v0.10.2 的操作文件](https://github.com/lamb-liver/desktop-pet/tree/v0.10.2) 為準。
+**一般玩家：[下載最新正式發行版](https://github.com/lamb-liver/desktop-pet/releases/latest)。** 在發行頁的 Assets 選對應平台壓縮檔；不要把 Code → Download ZIP 當成安裝程式。若最新正式版仍為 v0.10.2，請依 [v0.10.2 操作文件](https://github.com/lamb-liver/desktop-pet/tree/v0.10.2)，舊版沒有後續修正。
 
-**開發者／測試玩家：v0.10.5 候選版** 在 v0.10.4 的雙角色 Rev3 動作、放手銜接及互動改善基礎上，修正 Linux X11 視窗生命週期、右鍵選單與設定提醒操作，清除放手後殘留的窗沿導引線。尚未正式發行。可在 [CI](https://github.com/lamb-liver/desktop-pet/actions/workflows/ci.yml) 對應成功的建置下載測試包（需登入 GitHub）。[v0.10.4 自動化驗證紀錄](docs/0.10/results/C/v0.10.4-rev3-p2.md) · [新玩家操作驗收](docs/0.10/results/C/v0.10.4-fresh-player.md)
+**本頁操作以 v0.10.5 為準。** v0.10.5 只有在發行頁正式出現時才算公開；此前是待驗收候選版。測試玩家可從 [CI](https://github.com/lamb-liver/desktop-pet/actions/workflows/ci.yml) 選指定成功 run 下載同版測試包（需登入 GitHub），解開外層 ZIP 後核對內部壓縮檔。[發行驗收清單](docs/releases/v0.10.5-acceptance.md) · [本版更新](docs/releases/v0.10.5.md)
 
-**Linux 舊版已知問題：** v0.10.2 與 v0.10.4 在 X11/Openbox 驗收中曾重現關閉一般視窗導致桌寵退出。v0.10.5 候選版已針對失效 XID 加上保護與回歸測試，仍需檢視對應驗證結果。
+**Linux 舊版已知問題：** v0.10.2 與 v0.10.4 在 X11/Openbox 曾重現關閉一般視窗導致桌寵退出；v0.10.5 已加入失效 XID 保護與回歸測試。[Linux 實際驗收](docs/0.10/results/C/v0.10.5-player.md)
 
-| 系統需求 | 下載 | 解壓後啟動 |
+| 系統需求 | 發行頁的檔名（`VERSION` 為版本號） | 解壓後啟動 |
 | --- | --- | --- |
-| macOS 13+ · Apple Silicon（[指南](macos/README.md)） | [ZIP][mac-download] | 將 `桌寵.app` 移至「應用程式」後開啟 |
-| Windows 10 1703+ 或 11 · x64（[指南](windows/README.md)） | [ZIP][win-download] | 完整解壓，保留 `pack`、`Extras`、`fonts` 與 `DesktopPet.exe` 在同一層，再執行程式 |
-| Linux · x86_64 · X11（[指南](linux/README.md)） | [tar.gz][linux-download] | 在完整解壓的目錄執行 `./desktop-pet`；要加入應用程式選單可執行 `./install.sh` |
+| macOS 13+ · Apple Silicon（[指南](macos/README.md)） | `DesktopPet-macOS-arm64-VERSION.zip` | 將 `桌寵.app` 移至「應用程式」後開啟 |
+| Windows 10 1703+ 或 11 · x64（[指南](windows/README.md)） | `DesktopPet-windows-VERSION.zip` | 完整解壓，保留 `pack`、`Extras`、`fonts` 與 `DesktopPet.exe` 在同一層，再執行程式 |
+| Linux · x86_64 · X11（[指南](linux/README.md)） | `desktop-pet-linux-VERSION.tar.gz` | 在完整解壓的目錄執行 `./desktop-pet`；要加入應用程式選單可執行 `./install.sh` |
 
 <a id="macos"></a>
 
@@ -54,7 +54,7 @@ macOS 實錄 · 10 秒 · 使用 AppKit 測試視窗模擬拖曳 · [下載 MP4 
 <details>
 <summary>核對 SHA-256、升級與完整移除</summary>
 
-解壓前可用 macOS 的 `shasum -a 256 "檔名"`、Linux 的 `sha256sum "檔名"` 或 PowerShell 的 `Get-FileHash "檔名" -Algorithm SHA256`，對照[對應版本發行頁](https://github.com/lamb-liver/desktop-pet/releases/tag/v0.10.2)該檔案的 SHA-256。若不符請停止。雜湊只能確認檔案一致，仍須確認下載來源。
+解壓前可用 macOS 的 `shasum -a 256 "檔名"`、Linux 的 `sha256sum "檔名"` 或 PowerShell 的 `Get-FileHash "檔名" -Algorithm SHA256`，對照[對應版本發行頁](https://github.com/lamb-liver/desktop-pet/releases) 的 SHA-256；v0.10.5 另附 `SHA256SUMS.txt`。若不符請停止。雜湊只能確認檔案一致，仍須確認下載來源。
 
 升級前先結束舊版，移除舊的 `德蕾琪娜3D.app` 或舊程式檔，保留偏好與使用者資料。
 
@@ -66,7 +66,7 @@ macOS 實錄 · 10 秒 · 使用 AppKit 測試視窗模擬拖曳 · [下載 MP4 
 
 <a id="updates"></a>
 
-**v0.10.5 候選版更新（尚未正式發行）**　Linux 修正視窗關閉時的失效視窗查詢、選單遮擋、即時提醒狀態與角色設定；保留雙角色 Rev3 動作與既有步態。升級仍讀取原有設定和台詞，無須搬移檔案。[完整發行紀錄](https://github.com/lamb-liver/desktop-pet/releases)
+**v0.10.5 更新**　整合雙角色步態、懸吊與十組風吹的手部 C 版、200 ms 放手銜接，以及 Linux 關窗穩定性和提醒操作。升級保留原有設定與台詞。[本版更新](docs/releases/v0.10.5.md) · [完整發行紀錄](https://github.com/lamb-liver/desktop-pet/releases)
 
 ## 第一次見面，試試這三個動作
 
@@ -130,22 +130,22 @@ general|night|夜深了，早點休息吧。
 <a id="pack"></a>
 ### 菲歐妮・空想症候群
 
-程式內建德蕾琪娜。想換成菲歐妮，可以安裝倉庫裡的 [`phoenix-fantasy` 角色包](packs/phoenix-fantasy)。她有自己的台詞與動作素材。角色包目前沒有獨立的 Release 下載；下列步驟取得主線角色素材。完整的雙角色步態及 Rev3 放手銜接以 v0.10.4 及後續測試包為準，不能只靠更換素材讓 v0.10.2 擁有新行為。
+程式內建德蕾琪娜。菲歐妮・空想症候群有獨立角色包（程式不需同時顯示兩人）。
 
-1. 在本頁上方選 **Code → Download ZIP**，解壓後找到 `packs/phoenix-fantasy`。這會下載整個倉庫（包含程式原始碼與兩位角色素材），不是安裝程式；三平台程式包未含菲歐妮。
-2. 右鍵點桌寵，選「角色包 → 打開角色包資料夾」，將整個 `phoenix-fantasy` 資料夾放進去。打開該資料夾就應看到 `manifest.json`、`character.json`、`dialogue.json`、`frames`、`masks` 和 `Extras`。
-3. 重新打開「角色包」，選「菲歐妮・空想症候群」。Linux v0.10.5 也可在「設定 → 角色與台詞」直接選擇已解壓的角色包資料夾或貼上資料夾路徑，不需先複製到指定位置，但程式會記住所選路徑，請保留資料夾。等背景驗證完成，一次顯示一位，隨時可以切回德蕾琪娜。請勿覆蓋內建的 `pack` 與 `Extras`。
+1. 在[同版本發行頁](https://github.com/lamb-liver/desktop-pet/releases)取得 `phoenix-fantasy-0.10.5.zip`（v0.10.5 發行資產；候選版可從同一次 [CI](https://github.com/lamb-liver/desktop-pet/actions/workflows/ci.yml) 下載）。若版本未提供獨立 ZIP，可從該版 GitHub 標籤下載整個來源 ZIP，取出 `packs/phoenix-fantasy`；不要讓舊程式混用新素材。
+2. 完整解壓。右鍵點桌寵，選「角色包 → 打開角色包資料夾」，將整個 `phoenix-fantasy` 資料夾放進去，內含 `manifest.json`、`character.json`、`dialogue.json`、`frames`、`masks` 和 `Extras`。已裝同 ID 舊包時，先正常結束再備份、移出舊包，整包替換；不可把不同版本素材混合。
+3. 重開桌寵，選「角色包 → 菲歐妮・空想症候群」，等待背景驗證。Linux v0.10.5 也可在「設定 → 角色與台詞」直接選擇已解壓的角色包資料夾或貼上路徑（程式記住路徑，請保留資料夾）。隨時可以切回德蕾琪娜；不要覆蓋內建的 `pack` 與 `Extras`。
 
 <details>
 <summary>用 Git 只下載菲歐妮角色包</summary>
 
 ```sh
-git clone --filter=blob:none --sparse https://github.com/lamb-liver/desktop-pet.git
+git clone --branch v0.10.5 --depth 1 --filter=blob:none --sparse https://github.com/lamb-liver/desktop-pet.git
 cd desktop-pet
 git sparse-checkout set packs/phoenix-fantasy
 ```
 
-完成後從上方第 2 步繼續。其他角色包需自備。[各平台路徑與格式](docs/character-pack.md)
+標籤公開後可用上述指令；候選版請改用已驗收 commit 的 CI ZIP。完成後從上方第 2 步繼續。其他角色包需自備。[各平台路徑與格式](docs/character-pack.md)
 
 </details>
 
@@ -158,7 +158,7 @@ git sparse-checkout set packs/phoenix-fantasy
 
 驗證及同步透過 HTTPS 將角色 UID、伺服器及 Cookie 欄位 `ltuid_v2`、`ltoken_v2` 送至 `sg-act-public-api.hoyolab.com`。可選亞服、台港澳、美服及歐服。
 
-**macOS 更新後顯示同步暫停？** 在「設定 → 提醒」選「重試或重新驗證…」。桌寵會先靜默讀取，失敗才開啟同一角色的驗證表單。只在桌寵內填入兩個 Cookie，請勿輸入 Mac 密碼。此流程改善已納入 v0.10.3 及後續主線，v0.10.2 正式版尚未包含。
+**macOS 更新後顯示同步暫停？** 在「設定 → 提醒」選「重試或重新驗證…」。桌寵會先靜默讀取，失敗才開啟同一角色的驗證表單。只在桌寵內填入兩個 Cookie，請勿輸入 Mac 密碼。此流程改善已納入 v0.10.3 及後續版本，v0.10.2 尚未包含。
 
 連動與憑證保存方式見 [macOS 指南](macos/README.md#keychain) · [Windows 指南](windows/README.md#隱私與本機資料) · [Linux 指南](linux/README.md#隱私與本機資料)。
 
@@ -208,7 +208,7 @@ macOS 版不要求螢幕錄製權限。桌寵沒有遙測或自動上傳截圖�
 | 查看更新或下載舊版 | [發行紀錄](https://github.com/lamb-liver/desktop-pet/releases) · [版本變更與回退](docs/release.md) |
 | 自行建置與測試 | [macOS 建置](macos/README.md#建置與啟動) · [Windows 交叉編譯](windows/README.md#從原始碼重建) · [Linux 建置](linux/README.md#建置) · [CI](.github/workflows/ci.yml) |
 | 了解程式與動作設計 | [專案架構](docs/architecture.md) · [渲染規格](docs/render-spec.md) · [角色筆記](docs/character-notes.md) · [動作檢查](docs/audit-motion.md) |
-| 查閱歷史測試 | [v0.10.4 整合驗證](docs/0.10/results/C/v0.10.4-rev3-p2.md) · [Windows 效能量測與測試條件](docs/windows-performance.md) |
+| 查閱測試 | [v0.10.5 發行驗收](docs/releases/v0.10.5-acceptance.md) · [Linux 操作驗收](docs/0.10/results/C/v0.10.5-player.md) · [雙角色手部 C 版](docs/0.10/results/C/hand-C/README.md) · [v0.10.4 整合驗證](docs/0.10/results/C/v0.10.4-rev3-p2.md) · [Windows 效能量測與測試條件](docs/windows-performance.md) |
 
 <a id="rights"></a>
 ## 授權與素材權利
@@ -216,7 +216,3 @@ macOS 版不要求螢幕錄製權限。桌寵沒有遙測或自動上傳截圖�
 本專案為免費、非商業的《絕區零》同人創作，與官方無關。<br>
 [MIT 授權](LICENSE)僅涵蓋有權授權的原創程式碼，角色、模型及美術等素材除外。[完整權利聲明](docs/rights.md)<br>
 權利人可透過 [GitHub Issues](https://github.com/lamb-liver/desktop-pet/issues/new) 聯絡，作者收到通知後會立即下架相關內容。請勿公開私人資料。
-
-[mac-download]: https://github.com/lamb-liver/desktop-pet/releases/download/v0.10.2/DesktopPet-macOS-arm64-0.10.2.zip
-[win-download]: https://github.com/lamb-liver/desktop-pet/releases/download/v0.10.2/DesktopPet-windows-0.10.2.zip
-[linux-download]: https://github.com/lamb-liver/desktop-pet/releases/download/v0.10.2/desktop-pet-linux-0.10.2.tar.gz

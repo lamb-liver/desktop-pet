@@ -1,0 +1,11 @@
+菲歐妮・空想症候群（phoenix-fantasy）角色包
+適用於桌寵 v0.10.5 程式，與同版發行包配對。角色包的內部版本仍為 0.10.0，並非程式版號。
+
+1. 完整解壓 ZIP，保留 phoenix-fantasy 資料夾（內含 manifest.json、character.json、dialogue.json、frames、masks、Extras）。
+2. 桌寵右鍵「角色包 → 打開角色包資料夾」，將整個 phoenix-fantasy 資料夾放入。
+   若已裝舊版同 ID，先退出桌寵並備份／移出舊資料夾，不可保留兩份同 ID，也不要將不同版影格混合覆蓋。
+3. 重開桌寵，選「角色包 → 菲歐妮・空想症候群」，等驗證完成。Linux 也可直接指定資料夾。
+4. 內建德蕾琪娜的 pack 和 Extras 不需更動。
+
+本專案是免費非官方同人創作，未獲官方授權或背書。素材不在程式碼 MIT 授權範圍內，請閱讀隨附的 NOTICE.txt。
+原權利人可透過 https://github.com/lamb-liver/desktop-pet/issues 聯絡。
