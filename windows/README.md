@@ -86,10 +86,11 @@ HoYoLAB 連動入口在系統匣「提醒與電量」。需填 UID、伺服器�
 先在系統匣「提醒與電量」選「解除 HoYoLAB 連動」，確認沒有錯誤提示。若認證管理員或設定檔仍有舊資料：
 
 1. 從系統匣結束桌寵。
-2. 開啟「認證管理員 → Windows 認證」，刪除 `local.dereqina3d.hoyolab/ltuid_v2` 與 `local.dereqina3d.hoyolab/ltoken_v2`。或在命令提示字元：
+2. 開啟「認證管理員 → Windows 認證」，刪除桌寵專用的 `local.dereqina3d.hoyolab/credentials.v1`（v0.10.3 及後續主線）及舊版的 `local.dereqina3d.hoyolab/ltuid_v2`、`local.dereqina3d.hoyolab/ltoken_v2`。或在命令提示字元：
 
 ```bat
 cmdkey /list | findstr dereqina
+cmdkey /delete:local.dereqina3d.hoyolab/credentials.v1
 cmdkey /delete:local.dereqina3d.hoyolab/ltuid_v2
 cmdkey /delete:local.dereqina3d.hoyolab/ltoken_v2
 ```
