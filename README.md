@@ -30,7 +30,9 @@ macOS 實錄 · 10 秒 · 使用 AppKit 測試視窗模擬拖曳 · [下載 MP4 
 
 **一般玩家：下載正式版 [v0.10.2](https://github.com/lamb-liver/desktop-pet/releases/tag/v0.10.2)。** 以下下載均固定為此版本，可在發行頁核對 SHA-256。若使用正式版，請以 [v0.10.2 的操作文件](https://github.com/lamb-liver/desktop-pet/tree/v0.10.2) 為準。
 
-**開發者／測試玩家：主線 v0.10.4** 已整合雙角色 Rev3 動作、任意相位放手銜接與互動設定改善；[三平台 CI](https://github.com/lamb-liver/desktop-pet/actions/runs/52005033753) 通過。可從該次 CI 的 Artifacts 下載測試包（需登入 GitHub），尚未發布為正式 Release。Windows 為交叉編譯與自動測試，不能視為原生桌面全面驗收。[驗證紀錄](docs/0.10/results/C/v0.10.4-rev3-p2.md)
+**開發者／測試玩家：主線 v0.10.4** 已整合雙角色 Rev3 動作、任意相位放手銜接與互動設定改善；[三平台 CI](https://github.com/lamb-liver/desktop-pet/actions/runs/52005033753) 通過。可從該次 CI 的 Artifacts 下載測試包（需登入 GitHub），尚未發布為正式 Release。Windows 為交叉編譯與自動測試，不能視為原生桌面全面驗收。[自動化驗證紀錄](docs/0.10/results/C/v0.10.4-rev3-p2.md) · [新玩家操作驗收](docs/0.10/results/C/v0.10.4-fresh-player.md)
+
+**Linux 已知問題：** 在 X11/Openbox 驗收中，關閉一般視窗可能造成桌寵退出，正式版 v0.10.2 與主線測試版 v0.10.4 均有重現。尚待修復。Windows/macOS 行為未由這次 Linux 測試確認。
 
 | 系統需求 | 下載 | 解壓後啟動 |
 | --- | --- | --- |
