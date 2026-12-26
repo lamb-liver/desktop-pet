@@ -124,14 +124,7 @@ HoYoLAB 連動入口在「設定 → 提醒」與「提醒與電量」選單。�
 先在「設定 → 提醒」或「提醒與電量」選「解除 HoYoLAB 連動」，確認沒有錯誤提示。若密鑰庫或設定檔仍有舊資料：
 
 1. 結束 `desktop-pet`。
-2. 在「密碼與金鑰」或發行版的密鑰庫工具中，刪除標籤為 `Dereqina HoYoLAB` 的項目。若已安裝 `secret-tool`：
-
-```sh
-secret-tool clear account ltuid_v2
-secret-tool clear account ltoken_v2
-secret-tool search account ltuid_v2
-secret-tool search account ltoken_v2
-```
+2. 在「密碼與金鑰」或發行版的密鑰庫工具中，刪除桌寵專用的 `Dereqina HoYoLAB` 項目（schema `local.dereqina3d.hoyolab`）。v0.10.3 及後續主線使用合併憑證 `credentials.v1`，舊版可能另有 `ltuid_v2`、`ltoken_v2`。請核對服務名稱與標籤後再刪除，不要清除其他程式的同名帳號項目。
 
 3. 若曾用 `--autostart`，刪除自動啟動項目。
 4. 刪除程式、設定與桌面項目：
@@ -142,7 +135,11 @@ rm -f "$HOME/.local/share/applications/dereqina-pet.desktop"
 rm -f "$HOME/.config/autostart/dereqina-pet.desktop"
 rm -f "$HOME/.local/share/icons/hicolor/256x256/apps/dereqina-pet.png"
 rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/dereqina-pet"
+# 以下會刪除外部角色包與其他使用者資料，需保留時先備份。
+rm -rf "${XDG_DATA_HOME:-$HOME/.local/share}/dereqina-pet"
 ```
+
+若下載檔與解壓目錄仍保留，可自行刪除；重新安裝時不必保留舊的程式資料夾。
 
 ## 授權
 
