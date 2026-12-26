@@ -102,14 +102,25 @@ void placeChrome(LinuxApp* app) {
     int px, py, pw, ph;
     gtk_window_get_position(GTK_WINDOW(app->panel), &px, &py);
     gtk_window_get_size(GTK_WINDOW(app->panel), &pw, &ph);
-    int hx = px + pw / 2 - Product::kHoverBarWidth / 2, hy = py - Product::kHoverBarHeight - 6;
-    if (hy < 2) { hx = px + pw + 8; hy = py + ph / 2; }
-    if (hx + Product::kHoverBarWidth > int(app->rootH) + 4000) hx = px - Product::kHoverBarWidth - 8;
+    const auto& work = app->pet.screen.visible;
+    const int left = int(std::ceil(work.minX())), right = int(std::floor(work.maxX()));
+    const int top = int(std::ceil(app->rootH - work.maxY())), bottom = int(std::floor(app->rootH - work.minY()));
+    const int hw = Product::kHoverBarWidth, hh = Product::kHoverBarHeight;
+    int hx = px + pw / 2 - hw / 2, hy = py - hh - 6;
+    if (hy < top + 2) {
+        // Keep the bar near the upper part of the character, not over the
+        // window controls underneath a seated character.
+        if (px + pw + 8 + hw <= right) { hx = px + pw + 8; hy = py + 6; }
+        else if (px - hw - 8 >= left) { hx = px - hw - 8; hy = py + 6; }
+        else { hx = px + pw / 2 - hw / 2; hy = py + ph + 6; }
+    }
+    hx = std::clamp(hx, left, std::max(left, right - hw));
+    hy = std::clamp(hy, top, std::max(top, bottom - hh));
     gtk_window_move(GTK_WINDOW(app->hover), hx, hy);
     if (app->hint && !app->talking && gtk_widget_get_visible(app->hint)) {
         const auto& area = app->pet.screen.visible;
         int x = int(clampd(px + (pw - app->hintWidth) / 2, area.minX(), area.maxX() - app->hintWidth));
-        gtk_window_move(GTK_WINDOW(app->hint), x, std::max(2, hy - 34));
+        gtk_window_move(GTK_WINDOW(app->hint), x, std::clamp(hy - 34, top, std::max(top, bottom - 30)));
     }
 }
 
@@ -179,6 +190,7 @@ gboolean onScan(gpointer data) {
     auto* app = static_cast<LinuxApp*>(data);
     app->notes.poll();
     app->pet.refreshActivity();
+    refreshSettingsStatus(app);
     return TRUE;
 }
 
@@ -195,10 +207,7 @@ gboolean onButton(GtkWidget*, GdkEventButton* e, gpointer data) {
     else if (e->type == GDK_BUTTON_RELEASE && e->button == 1) app->pet.release(e->type == GDK_2BUTTON_PRESS ? 2 : 1, p);
     else if (e->type == GDK_2BUTTON_PRESS && e->button == 1) app->pet.release(2, p);
     else if (e->type == GDK_BUTTON_PRESS && e->button == 3 && app->menu) {
-        app->pet.menuOpen = true;
-        rebuildMenu(app);
-        gtk_menu_popup_at_pointer(GTK_MENU(app->menu), (GdkEvent*)e);
-        app->pet.menuOpen = false;
+        openMenu(app, (GdkEvent*)e);
     }
     return TRUE;
 }
@@ -225,22 +234,10 @@ gboolean onHoverButton(GtkWidget*, GdkEventButton* e, gpointer data) {
     if (e->type != GDK_BUTTON_RELEASE) return TRUE;
     int activated = Product::hoverRelease(app->pet.hoverMachine, i, i >= 0 && i == app->hoverPressed);
     app->hoverPressed = -1;
-    if (activated == 0 && app->menu) {
-        rebuildMenu(app);
-        gtk_menu_popup_at_pointer(GTK_MENU(app->menu), (GdkEvent*)e);
-    } else if (activated == 1) app->pet.togglePass();
+    if (activated == 0 && app->menu) openMenu(app, (GdkEvent*)e);
+    else if (activated == 1) app->pet.togglePass();
     else if (activated == 2) app->pet.toggleHide();
-    else if (activated == 3) {
-        GtkWidget* confirm = gtk_message_dialog_new(nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION,
-            GTK_BUTTONS_NONE, "結束桌寵將停止提醒。若只是暫時隱藏，請使用「收起」。");
-        gtk_window_set_title(GTK_WINDOW(confirm), "結束桌寵？");
-        gtk_dialog_add_button(GTK_DIALOG(confirm), "取消", GTK_RESPONSE_CANCEL);
-        gtk_dialog_add_button(GTK_DIALOG(confirm), "結束桌寵", GTK_RESPONSE_ACCEPT);
-        gtk_dialog_set_default_response(GTK_DIALOG(confirm), GTK_RESPONSE_CANCEL);
-        const bool quit = gtk_dialog_run(GTK_DIALOG(confirm)) == GTK_RESPONSE_ACCEPT;
-        gtk_widget_destroy(confirm);
-        if (quit) gtk_main_quit();
-    }
+    else if (activated == 3) confirmQuit(app);
     return TRUE;
 }
 

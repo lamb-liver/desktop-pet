@@ -47,6 +47,14 @@ void addDisabled(GtkWidget* menu, const std::string& title) {
 void rebuildMenu(LinuxApp* app) {
     if (app->menu) gtk_widget_destroy(app->menu);
     app->menu = gtk_menu_new();
+    auto end = +[](GtkWidget* menu, gpointer data) {
+        auto* app = static_cast<LinuxApp*>(data);
+        if (menu == app->menu) app->pet.menuOpen = false;
+    };
+    g_signal_connect(app->menu, "deactivate", G_CALLBACK(end), app);
+    g_signal_connect(app->menu, "selection-done", G_CALLBACK(end), app);
+    g_signal_connect(app->menu, "hide", G_CALLBACK(end), app);
+    g_signal_connect(app->menu, "destroy", G_CALLBACK(end), app);
     auto status = linuxStatus(app);
     addDisabled(app->menu, Product::statusSummary(status));
     std::string recovery = Product::recoveryAction(status);
@@ -129,6 +137,12 @@ void rebuildMenu(LinuxApp* app) {
     if (app->pet.hoyolabLinkPending)
         addItem(remindMenu, "取消待驗證的 HoYoLAB 連動", G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->pet.cancelHoYoLABLink(); }), app);
     if (!app->pet.reminderStatus().empty()) addDisabled(remindMenu, app->pet.reminderStatus());
+    if (!app->pet.reminderKind.empty() || app->pet.reminderDue)
+        addItem(remindMenu, "取消目前提醒", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+            auto* app = static_cast<LinuxApp*>(d);
+            app->pet.cancelReminder();
+            refreshSettingsStatus(app);
+        }), app);
     if (app->pet.hoyolabLinked) addDisabled(remindMenu, app->pet.hoyolabStatus(true));
     if (app->pet.packFallbackNotice) {
         addItem(remindMenu, "回到內建素材", G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->selectBuiltin(); }), app);
@@ -138,14 +152,7 @@ void rebuildMenu(LinuxApp* app) {
     GtkWidget* dialogueItem = gtk_menu_item_new_with_label("對話台詞");
     GtkWidget* lines = gtk_menu_new();
     addItem(lines, "開啟台詞檔…", G_CALLBACK(+[](GtkWidget*, gpointer d) {
-        auto* app = static_cast<LinuxApp*>(d);
-        if (app->pet.prepareDialogueFile()) {
-            gchar* uri = g_filename_to_uri(app->pet.dialogueFilePath().c_str(), nullptr, nullptr);
-            bool ok = uri && gtk_show_uri_on_window(nullptr, uri, GDK_CURRENT_TIME, nullptr);
-            g_free(uri);
-            if (ok) return;
-        }
-        app->pet.host->showHint("無法開啟台詞檔，請檢查檔案與權限", "info", 5, false, 1);
+        openDialogueFile(static_cast<LinuxApp*>(d));
     }), app);
     addItem(lines, "檢查台詞（不載入）…", G_CALLBACK(+[](GtkWidget*, gpointer d) {
         auto result = static_cast<LinuxApp*>(d)->pet.inspectDialogue();
@@ -172,11 +179,18 @@ void rebuildMenu(LinuxApp* app) {
     addItem(packsMenu, currentId == "dereqina" ? "✓ 德蕾琪娜" : "德蕾琪娜", G_CALLBACK(+[](GtkWidget*, gpointer d) {
         static_cast<LinuxApp*>(d)->selectBuiltin();
     }), app);
-    for (auto& pack : app->pet.listCharacterPacks()) {
+    auto available = app->pet.listCharacterPacks();
+    for (auto& pack : available) {
         if (!pack.problem.empty()) { addDisabled(packsMenu, pack.problem); continue; }
         app->menuPacks.push_back(pack);
-        std::string title = (currentId == pack.id ? "✓ " : "") + pack.title();
+        bool duplicateName = pack.name == app->pet.builtinListing().name ||
+            std::count_if(available.begin(), available.end(), [&](const PackListing& p) {
+                return p.problem.empty() && p.name == pack.name;
+            }) > 1;
+        std::string title = (currentId == pack.id ? "✓ " : "") + pack.name +
+            (duplicateName ? " [" + pack.id + "]" : "");
         GtkWidget* item = gtk_menu_item_new_with_label(title.c_str());
+        gtk_widget_set_tooltip_text(item, pack.title().c_str());
         g_object_set_data(G_OBJECT(item), "pack-index", GINT_TO_POINTER(int(app->menuPacks.size()) - 1));
         g_signal_connect(item, "activate", G_CALLBACK(+[](GtkWidget* widget, gpointer d) {
             auto* app = static_cast<LinuxApp*>(d);
@@ -187,15 +201,11 @@ void rebuildMenu(LinuxApp* app) {
         gtk_menu_shell_append(GTK_MENU_SHELL(packsMenu), item);
     }
     gtk_menu_shell_append(GTK_MENU_SHELL(packsMenu), gtk_separator_menu_item_new());
+    addItem(packsMenu, "選擇角色包資料夾…", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+        choosePackFolder(static_cast<LinuxApp*>(d));
+    }), app);
     addItem(packsMenu, "打開角色包資料夾", G_CALLBACK(+[](GtkWidget*, gpointer d) {
-        auto* app = static_cast<LinuxApp*>(d);
-        auto dir = app->pet.packsRoot();
-        g_mkdir_with_parents(dir.c_str(), 0755);
-        gchar* uri = g_filename_to_uri(dir.c_str(), nullptr, nullptr);
-        if (uri) {
-            gtk_show_uri_on_window(nullptr, uri, GDK_CURRENT_TIME, nullptr);
-            g_free(uri);
-        }
+        openPackFolder(static_cast<LinuxApp*>(d));
     }), app);
     gtk_menu_item_set_submenu(GTK_MENU_ITEM(packsItem), packsMenu);
     gtk_menu_shell_append(GTK_MENU_SHELL(app->menu), packsItem);
@@ -212,9 +222,79 @@ void rebuildMenu(LinuxApp* app) {
         gtk_widget_destroy(dlg);
         (void)app;
     }), app);
-    addItem(app->menu, "結束桌寵", G_CALLBACK(+[](GtkWidget*, gpointer) { gtk_main_quit(); }), app);
+    addItem(app->menu, "結束桌寵…", G_CALLBACK(+[](GtkWidget*, gpointer d) { confirmQuit(static_cast<LinuxApp*>(d)); }), app);
     gtk_widget_show_all(app->menu);
 }
+
+void openMenu(LinuxApp* app, const GdkEvent* event, bool fromTray, guint button, guint time) {
+    if (app->pet.menuOpen) return;
+    rebuildMenu(app);
+    app->pet.menuOpen = true;
+    app->pet.hoverMachine = {};
+    app->hoverPressed = app->hoverIndex = -1;
+    if (app->hover) gtk_widget_hide(app->hover);
+    if (app->hint) gtk_widget_hide(app->hint);
+    if (fromTray)
+        gtk_menu_popup(GTK_MENU(app->menu), nullptr, nullptr, gtk_status_icon_position_menu, app->tray, button, time);
+    else
+        gtk_menu_popup_at_pointer(GTK_MENU(app->menu), event);
+}
+
+void confirmQuit(LinuxApp* app) {
+    GtkWidget* confirm = gtk_message_dialog_new(app->settingsWindow ? GTK_WINDOW(app->settingsWindow) : nullptr,
+        GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
+        "結束桌寵將停止提醒。若只是暫時隱藏，請使用「收起」。");
+    gtk_window_set_title(GTK_WINDOW(confirm), "結束桌寵？");
+    gtk_dialog_add_button(GTK_DIALOG(confirm), "取消", GTK_RESPONSE_CANCEL);
+    gtk_dialog_add_button(GTK_DIALOG(confirm), "結束桌寵", GTK_RESPONSE_ACCEPT);
+    gtk_dialog_set_default_response(GTK_DIALOG(confirm), GTK_RESPONSE_CANCEL);
+    const bool quit = gtk_dialog_run(GTK_DIALOG(confirm)) == GTK_RESPONSE_ACCEPT;
+    gtk_widget_destroy(confirm);
+    if (quit) gtk_main_quit();
+}
+
+void openPackFolder(LinuxApp* app) {
+    auto dir = app->pet.packsRoot();
+    g_mkdir_with_parents(dir.c_str(), 0755);
+    gchar* uri = g_filename_to_uri(dir.c_str(), nullptr, nullptr);
+    bool ok = uri && gtk_show_uri_on_window(app->settingsWindow ? GTK_WINDOW(app->settingsWindow) : nullptr,
+                                            uri, GDK_CURRENT_TIME, nullptr);
+    g_free(uri);
+    if (!ok) {
+        GtkWidget* msg = gtk_message_dialog_new(nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_INFO, GTK_BUTTONS_OK,
+                                               "角色包資料夾：\n%s", dir.c_str());
+        gtk_dialog_run(GTK_DIALOG(msg));
+        gtk_widget_destroy(msg);
+    }
+}
+
+void openDialogueFile(LinuxApp* app) {
+    if (app->pet.prepareDialogueFile()) {
+        gchar* uri = g_filename_to_uri(app->pet.dialogueFilePath().c_str(), nullptr, nullptr);
+        bool ok = uri && gtk_show_uri_on_window(app->settingsWindow ? GTK_WINDOW(app->settingsWindow) : nullptr,
+                                                uri, GDK_CURRENT_TIME, nullptr);
+        g_free(uri);
+        if (ok) return;
+    }
+    app->pet.host->showHint("無法開啟台詞檔，請檢查檔案與權限", "info", 5, false, 1);
+}
+
+void choosePackFolder(LinuxApp* app) {
+    GtkWidget* chooser = gtk_file_chooser_dialog_new("選擇含 manifest.json 的角色包資料夾",
+        app->settingsWindow ? GTK_WINDOW(app->settingsWindow) : nullptr, GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
+        "取消", GTK_RESPONSE_CANCEL, "選擇並驗證", GTK_RESPONSE_ACCEPT, nullptr);
+    if (gtk_dialog_run(GTK_DIALOG(chooser)) == GTK_RESPONSE_ACCEPT) {
+        char* folder = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(chooser));
+        if (folder) {
+            app->pet.requestExternalPack(folder);
+            app->watchPack();
+            g_free(folder);
+        }
+    }
+    gtk_widget_destroy(chooser);
+    refreshSettingsStatus(app);
+}
+
 
 void requestReminder(LinuxApp* app, const std::string& kind, double minutes) {
     if (!app->pet.reminderKind.empty()) {
@@ -227,9 +307,11 @@ void requestReminder(LinuxApp* app, const std::string& kind, double minutes) {
         gtk_widget_destroy(dlg);
         if (resp != GTK_RESPONSE_ACCEPT) return;
         app->pet.remind(kind, minutes, true);
+        refreshSettingsStatus(app);
         return;
     }
     app->pet.remind(kind, minutes, true);
+    refreshSettingsStatus(app);
 }
 
 void promptManualEnergy(LinuxApp* app) {
@@ -255,8 +337,21 @@ void promptManualEnergy(LinuxApp* app) {
         }
         auto check = app->pet.previewManualEnergy(gtk_entry_get_text(GTK_ENTRY(entry)), false);
         if (check.ok) {
-            app->pet.applyManualEnergy(gtk_entry_get_text(GTK_ENTRY(entry)));
+            std::string value = gtk_entry_get_text(GTK_ENTRY(entry));
             gtk_widget_destroy(dlg);
+            if (!app->pet.reminderKind.empty()) {
+                GtkWidget* replace = gtk_message_dialog_new(app->settingsWindow ? GTK_WINDOW(app->settingsWindow) : nullptr,
+                    GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE, "%s",
+                    Polish::reminderReplacePrompt(app->pet.reminderKind, app->pet.reminderStatus()).c_str());
+                gtk_dialog_add_button(GTK_DIALOG(replace), "取消", GTK_RESPONSE_CANCEL);
+                gtk_dialog_add_button(GTK_DIALOG(replace), "取代", GTK_RESPONSE_ACCEPT);
+                gtk_dialog_set_default_response(GTK_DIALOG(replace), GTK_RESPONSE_CANCEL);
+                int response = gtk_dialog_run(GTK_DIALOG(replace));
+                gtk_widget_destroy(replace);
+                if (response != GTK_RESPONSE_ACCEPT) return;
+            }
+            app->pet.applyManualEnergy(value);
+            refreshSettingsStatus(app);
             return;
         }
         gtk_label_set_text(GTK_LABEL(note), (check.error + " · " + check.assumption).c_str());

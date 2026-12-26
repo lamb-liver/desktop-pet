@@ -1,11 +1,13 @@
 // X11 / EWMH window enumeration (replaces CGWindowListCopyWindowInfo + NSRunningApplication).
 #pragma once
+#include <gdk/gdkx.h>
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <unistd.h>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -22,6 +24,34 @@ struct XWin {
     std::string wmClass, wmInstance, title;
 };
 
+// External XIDs can disappear between ANY two requests. GDK owns this Display
+// and its process-wide X error handler; use its request-scoped trap instead of
+// replacing that handler. No GTK event loop is run inside these scopes.
+class X11ReadScope {
+    GdkDisplay* display;
+public:
+    explicit X11ReadScope(Display* d) : display(gdk_x11_lookup_xdisplay(d)) {
+        g_assert(display);
+        gdk_x11_display_error_trap_push(display);
+    }
+    X11ReadScope(const X11ReadScope&) = delete;
+    X11ReadScope& operator=(const X11ReadScope&) = delete;
+    int finish() {
+        if (!display) return 0;
+        int err = gdk_x11_display_error_trap_pop(display);
+        display = nullptr;
+        if (err && err != BadWindow && err != BadDrawable)
+            g_warning("Unexpected X11 desktop query error: %d", err);
+        return err;
+    }
+    ~X11ReadScope() { finish(); }
+};
+
+struct XFrontInfo {
+    std::optional<int> pid;
+    bool system = true;
+};
+
 class X11Scanner {
 public:
     Display* dpy = nullptr;
@@ -31,8 +61,7 @@ public:
     Atom a(const char* n) { return XInternAtom(dpy, n, False); }
     void init(Display* d) { dpy = d; root = DefaultRootWindow(d); }
 
-    static int ignore(Display*, XErrorEvent*) { return 0; }
-
+private:
     std::vector<unsigned long> cards(Window w, const char* prop) {
         std::vector<unsigned long> out;
         Atom type; int fmt; unsigned long n, after; unsigned char* data = nullptr;
@@ -67,9 +96,29 @@ public:
         }
         return f;
     }
+public:
+    XFrontInfo frontInfo() {
+        X11ReadScope trap(dpy);
+        auto win = active();
+        if (!win) return {};
+        XWindowAttributes attrs{};
+        if (!XGetWindowAttributes(dpy, *win, &attrs)) return {};
+        auto pids = cards(*win, "_NET_WM_PID");
+        XClassHint hint{};
+        std::string cls;
+        if (XGetClassHint(dpy, *win, &hint)) {
+            if (hint.res_class) cls = hint.res_class;
+            if (hint.res_class) XFree(hint.res_class);
+            if (hint.res_name) XFree(hint.res_name);
+        }
+        // Don't classify a half-read window if it vanished after attributes.
+        if (trap.finish()) return {};
+        return {pids.empty() ? std::optional<int>{} : std::optional<int>{int(pids[0])},
+                GameShield::systemOwners().count(GameShield::lower(cls)) > 0};
+    }
     // Front-to-back list of managed top-level windows.
     std::vector<XWin> scan(const std::vector<Rect>& monitors) {
-        auto old = XSetErrorHandler(ignore);
+        X11ReadScope scanTrap(dpy);
         std::vector<Window> order;
         auto stack = cards(root, "_NET_CLIENT_LIST_STACKING");
         if (stack.empty()) stack = cards(root, "_NET_CLIENT_LIST");
@@ -91,12 +140,13 @@ public:
         std::vector<XWin> out;
         for (Window w : order) {
             if (own.count(w)) continue;
+            X11ReadScope windowTrap(dpy);
             XWindowAttributes at;
             if (!XGetWindowAttributes(dpy, w, &at) || at.c_class == InputOnly) continue;
             if (stack.empty() && (at.override_redirect || at.map_state != IsViewable)) continue;
             XWin x; x.id = w;
             Window child; int rx = 0, ry = 0;
-            XTranslateCoordinates(dpy, w, root, 0, 0, &rx, &ry, &child);
+            if (!XTranslateCoordinates(dpy, w, root, 0, 0, &rx, &ry, &child)) continue;
             double l = 0, r = 0, t = 0, b = 0;
             auto ext = cards(w, "_NET_FRAME_EXTENTS");
             if (ext.size() == 4) { l = ext[0]; r = ext[1]; t = ext[2]; b = ext[3]; }
@@ -129,9 +179,9 @@ public:
                 double best = 0;
                 for (auto& m : monitors) { Rect i = m.intersection(x.frame); double ar = i.empty() ? 0 : i.w * i.h; if (ar > best) { best = ar; x.frame = m; } }
             }
-            out.push_back(x);
+            if (!windowTrap.finish()) out.push_back(x);
         }
-        XSetErrorHandler(old);
+        scanTrap.finish();
         return out;
     }
     // Process identity from /proc for game detection.

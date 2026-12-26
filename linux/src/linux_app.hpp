@@ -95,6 +95,14 @@ struct LinuxApp {
     GtkWidget* hint = nullptr;
     GtkStatusIcon* tray = nullptr;
     GtkWidget* menu = nullptr;
+    GtkWidget* settingsWindow = nullptr;
+    GtkWidget* settingsReminderStatus = nullptr;
+    GtkWidget* settingsReminderCancel = nullptr;
+    GtkWidget* settingsPackStatus = nullptr;
+    GtkWidget* settingsSizeStatus = nullptr;
+    GtkWidget* settingsHoyoStatus = nullptr;
+    GtkWidget* settingsHoyoButton = nullptr;
+    GtkWidget* settingsHoyoUnlink = nullptr;
     cairo_surface_t* frame = nullptr;
     Canvas canvas;
     X11Scanner scan;
@@ -209,24 +217,8 @@ struct LinuxHost : Host {
         }
         return out;
     }
-    std::optional<int> frontPid() override {
-        auto a = app->scan.active();
-        if (!a) return std::nullopt;
-        auto pid = app->scan.cards(*a, "_NET_WM_PID");
-        if (pid.empty()) return std::nullopt;
-        return int(pid[0]);
-    }
-    bool frontIsSystem() override {
-        auto a = app->scan.active();
-        if (!a) return true;
-        XClassHint hint{};
-        std::string cls;
-        if (XGetClassHint(app->dpy, *a, &hint)) {
-            if (hint.res_class) { cls = hint.res_class; XFree(hint.res_class); }
-            if (hint.res_name) XFree(hint.res_name);
-        }
-        return GameShield::systemOwners().count(GameShield::lower(cls)) > 0;
-    }
+    std::optional<int> frontPid() override { return app->scan.frontInfo().pid; }
+    bool frontIsSystem() override { return app->scan.frontInfo().system; }
     bool classifyGame(const ActivityWindow& w) override { return w.game; }
     bool onBattery() override {
         for (int i = 0; i < 4; i++) {
@@ -323,10 +315,10 @@ struct LinuxHost : Host {
         gtk_widget_queue_draw(app->hint);
     }
     void announcePass(bool passing) override {
-        std::string how = "系統匣選單恢復";
+        std::string how = "再次啟動程式恢復";
         auto pass = app->pet.advertisedPassShortcut();
         if (!pass.empty()) how = pass + "、" + how;
-        else if (app->pet.hoverChrome) how = "懸停工具列或" + how;
+        if (app->tray && gtk_status_icon_is_embedded(app->tray)) how += "，或從系統匣恢復";
         showHint(passing ? "穿透中 · " + how : "已恢復互動", "info", passing ? 3 : 1.6, false, 1);
     }
     void syncChrome() override;
@@ -357,6 +349,12 @@ gboolean onMotion(GtkWidget*, GdkEventMotion* e, gpointer data);
 gboolean onHoverButton(GtkWidget*, GdkEventButton* e, gpointer data);
 GtkWidget* makePopup(const char* title, int w, int h);
 void rebuildMenu(LinuxApp* app);
+void openMenu(LinuxApp* app, const GdkEvent* event, bool fromTray = false, guint button = 0, guint time = GDK_CURRENT_TIME);
+void refreshSettingsStatus(LinuxApp* app);
+void confirmQuit(LinuxApp* app);
+void openPackFolder(LinuxApp* app);
+void openDialogueFile(LinuxApp* app);
+void choosePackFolder(LinuxApp* app);
 void requestReminder(LinuxApp* app, const std::string& kind, double minutes);
 void promptManualEnergy(LinuxApp* app);
 void promptHoYoLAB(LinuxApp* app);

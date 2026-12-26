@@ -99,13 +99,11 @@ int main(int argc, char** argv) {
     buildMenu(&app);
     g_signal_connect(app.tray, "popup-menu", G_CALLBACK(+[](GtkStatusIcon*, guint button, guint time, gpointer data) {
         auto* app = static_cast<LinuxApp*>(data);
-        rebuildMenu(app);
-        gtk_menu_popup(GTK_MENU(app->menu), nullptr, nullptr, gtk_status_icon_position_menu, app->tray, button, time);
+        openMenu(app, nullptr, true, button, time);
     }), &app);
     g_signal_connect(app.tray, "activate", G_CALLBACK(+[](GtkStatusIcon*, gpointer data) {
         auto* app = static_cast<LinuxApp*>(data);
-        rebuildMenu(app);
-        gtk_menu_popup(GTK_MENU(app->menu), nullptr, nullptr, gtk_status_icon_position_menu, app->tray, 0, gtk_get_current_event_time());
+        openMenu(app, nullptr, true, 0, gtk_get_current_event_time());
     }), &app);
 
     gdk_window_add_filter(nullptr, hotkeyFilter, &app);
@@ -136,6 +134,8 @@ int main(int argc, char** argv) {
     app.scanId = g_timeout_add(1000, onScan, &app);
     gtk_main();
     app.notes.close();
+    if (app.settingsWindow) gtk_widget_destroy(app.settingsWindow);
+    if (app.menu) gtk_widget_destroy(app.menu);
     if (app.tickId) g_source_remove(app.tickId);
     if (app.scanId) g_source_remove(app.scanId);
     ungrabHotkeys(&app);

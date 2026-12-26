@@ -403,11 +403,11 @@ void drawEmoteBadge(Canvas& c, const std::string& glyph, double age, double dura
 void drawHoverBar(Canvas& c, int hoverIndex, bool passing) {
     c.clear();
     c.fillRoundRect(0.75, 0.75, c.w - 1.5, c.h - 1.5, 9, 19, 21, 18, 235);
-    c.strokeRoundRect(0.75, 0.75, c.w - 1.5, c.h - 1.5, 9, 1.2, 0xC6, 0xF6, 0x00, 217);
+    c.strokeRoundRect(0.75, 0.75, c.w - 1.5, c.h - 1.5, 9, 1.1, 159, 174, 159, 175);
     const char* glyphs[4] = {"menu", passing ? "passoff" : "pass", "hide", "power"};
     for (int i = 0; i < 4; i++) {
         double x = 4 + i * 34;
-        if (hoverIndex == i) c.fillRoundRect(x + 1, 3, 32, c.h - 6, 6, 0xC6, 0xF6, 0x00, 46);
+        if (hoverIndex == i) c.fillRoundRect(x + 1, 3, 32, c.h - 6, 6, 174, 196, 178, 55);
         uint8_t r = 240, g = 240, b = 240;
         if (i == 3) { r = 255; g = 115; b = 107; }
         else if (hoverIndex == i) { r = 0xC6; g = 0xF6; b = 0x00; }
@@ -419,7 +419,7 @@ void drawHoverBar(Canvas& c, int hoverIndex, bool passing) {
 void drawHintPill(Canvas& c, const std::string& text, bool battery, double batteryFrac) {
     c.clear();
     c.fillRoundRect(0.6, 0.6, c.w - 1.2, c.h - 1.2, 10, 19, 21, 18, 235);
-    c.strokeRoundRect(0.6, 0.6, c.w - 1.2, c.h - 1.2, 10, 1.1, 0xC6, 0xF6, 0x00, 210);
+    c.strokeRoundRect(0.6, 0.6, c.w - 1.2, c.h - 1.2, 10, 1.0, 159, 174, 159, 172);
     if (battery) {
         Canvas tmp; tmp.resize(18, 18);
         drawBatteryIcon(tmp, batteryFrac);

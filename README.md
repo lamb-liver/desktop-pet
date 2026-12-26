@@ -30,9 +30,9 @@ macOS 實錄 · 10 秒 · 使用 AppKit 測試視窗模擬拖曳 · [下載 MP4 
 
 **一般玩家：下載正式版 [v0.10.2](https://github.com/lamb-liver/desktop-pet/releases/tag/v0.10.2)。** 以下下載均固定為此版本，可在發行頁核對 SHA-256。若使用正式版，請以 [v0.10.2 的操作文件](https://github.com/lamb-liver/desktop-pet/tree/v0.10.2) 為準。
 
-**開發者／測試玩家：主線 v0.10.4** 已整合雙角色 Rev3 動作、任意相位放手銜接與互動設定改善；[三平台 CI](https://github.com/lamb-liver/desktop-pet/actions/runs/52005033753) 通過。可從該次 CI 的 Artifacts 下載測試包（需登入 GitHub），尚未發布為正式 Release。Windows 為交叉編譯與自動測試，不能視為原生桌面全面驗收。[自動化驗證紀錄](docs/0.10/results/C/v0.10.4-rev3-p2.md) · [新玩家操作驗收](docs/0.10/results/C/v0.10.4-fresh-player.md)
+**開發者／測試玩家：v0.10.5 候選版** 在 v0.10.4 的雙角色 Rev3 動作、放手銜接及互動改善基礎上，修正 Linux X11 視窗生命週期、右鍵選單與設定提醒操作。尚未正式發行。可在 [CI](https://github.com/lamb-liver/desktop-pet/actions/workflows/ci.yml) 對應成功的建置下載測試包（需登入 GitHub）。[v0.10.4 自動化驗證紀錄](docs/0.10/results/C/v0.10.4-rev3-p2.md) · [新玩家操作驗收](docs/0.10/results/C/v0.10.4-fresh-player.md)
 
-**Linux 已知問題：** 在 X11/Openbox 驗收中，關閉一般視窗可能造成桌寵退出，正式版 v0.10.2 與主線測試版 v0.10.4 均有重現。尚待修復。Windows/macOS 行為未由這次 Linux 測試確認。
+**Linux 舊版已知問題：** v0.10.2 與 v0.10.4 在 X11/Openbox 驗收中曾重現關閉一般視窗導致桌寵退出。v0.10.5 候選版已針對失效 XID 加上保護與回歸測試，仍需檢視對應驗證結果。
 
 | 系統需求 | 下載 | 解壓後啟動 |
 | --- | --- | --- |
@@ -66,7 +66,7 @@ macOS 實錄 · 10 秒 · 使用 AppKit 測試視窗模擬拖曳 · [下載 MP4 
 
 <a id="updates"></a>
 
-**v0.10.4 主線更新（尚未正式發行）**　改善雙角色懸吊與風吹腿部動作、任意相位放手銜接及步態；一般點觸提供短回饋、換包與設定流程改善。升級仍讀取原有設定和台詞，無須搬移檔案。[完整發行紀錄](https://github.com/lamb-liver/desktop-pet/releases)
+**v0.10.5 候選版更新（尚未正式發行）**　Linux 修正視窗關閉時的失效視窗查詢、選單遮擋、即時提醒狀態與角色設定；保留雙角色 Rev3 動作與既有步態。升級仍讀取原有設定和台詞，無須搬移檔案。[完整發行紀錄](https://github.com/lamb-liver/desktop-pet/releases)
 
 ## 第一次見面，試試這三個動作
 
@@ -130,11 +130,11 @@ general|night|夜深了，早點休息吧。
 <a id="pack"></a>
 ### 菲歐妮・空想症候群
 
-程式內建德蕾琪娜。想換成菲歐妮，可以安裝倉庫裡的 [`phoenix-fantasy` 角色包](packs/phoenix-fantasy)。她有自己的台詞與動作素材。角色包目前沒有獨立的 Release 下載；下列步驟取得主線角色素材。完整的雙角色步態及 Rev3 放手銜接以 v0.10.4 測試包為準，不能只靠更換素材讓 v0.10.2 擁有新行為。
+程式內建德蕾琪娜。想換成菲歐妮，可以安裝倉庫裡的 [`phoenix-fantasy` 角色包](packs/phoenix-fantasy)。她有自己的台詞與動作素材。角色包目前沒有獨立的 Release 下載；下列步驟取得主線角色素材。完整的雙角色步態及 Rev3 放手銜接以 v0.10.4 及後續測試包為準，不能只靠更換素材讓 v0.10.2 擁有新行為。
 
 1. 在本頁上方選 **Code → Download ZIP**，解壓後找到 `packs/phoenix-fantasy`。這會下載整個倉庫（包含程式原始碼與兩位角色素材），不是安裝程式；三平台程式包未含菲歐妮。
 2. 右鍵點桌寵，選「角色包 → 打開角色包資料夾」，將整個 `phoenix-fantasy` 資料夾放進去。打開該資料夾就應看到 `manifest.json`、`character.json`、`dialogue.json`、`frames`、`masks` 和 `Extras`。
-3. 重新打開「角色包」，選「菲歐妮・空想症候群」。等背景驗證完成，一次顯示一位，隨時可以切回德蕾琪娜。請勿覆蓋內建的 `pack` 與 `Extras`。
+3. 重新打開「角色包」，選「菲歐妮・空想症候群」。Linux v0.10.5 也可在「設定 → 角色與台詞」直接選擇已解壓的角色包資料夾，不需先複製到指定位置。等背景驗證完成，一次顯示一位，隨時可以切回德蕾琪娜。請勿覆蓋內建的 `pack` 與 `Extras`。
 
 <details>
 <summary>用 Git 只下載菲歐妮角色包</summary>
