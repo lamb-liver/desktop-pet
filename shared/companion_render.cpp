@@ -48,22 +48,23 @@ bool Companion::hitTest(Pt cursor) const {
     return visibleAlpha({cursor.x - position.x, cursor.y - position.y}) * 255 > pack.manifest.alphaThreshold;
 }
 
-void Companion::render(Canvas& canvas) {
+PanelFrame Companion::panelFrame() const {
 #ifdef _WIN32
-    canvas.resize(int(std::lround(panelW())), int(std::lround(panelH())));
+    const double scale = 1;
 #else
-    canvas.resize(int(std::lround(panelW() * screen.scale)), int(std::lround(panelH() * screen.scale)));
+    const double scale = screen.scale;
 #endif
-    canvas.clear();
     double clearance = std::max(0.0, position.y - floorOrigin(screen.visible));
     ShadowPose shadow = contactShadowPose(clearance, panelH(), std::abs(walkSpeed), squash.scaleY, seat.has_value());
     if (dragged) shadow.alpha *= std::max(0.0, 1 - clearance / 36.0) / std::max(0.05, 1 - clampd(clearance / std::max(40.0, panelH() * 0.65), 0, 1));
     double yFrac = seat ? pack.manifest.seatYFrac : pack.manifest.footYFrac;
-    if (sillGuide || insideShelf) drawSillGuide(canvas, yFrac, sillGuide.has_value());
-    drawContactShadow(canvas, yFrac, shadow.alpha, shadow.width, shadow.height);
-    spritePose().draw(canvas);
-    if (!emoteGlyph.empty())
-        drawEmoteBadge(canvas, emoteGlyph, emoteAge, emoteDuration, emoteX, emoteY, emoteDrift, batteryFrac);
+    return {spritePose(), int(std::lround(panelW()*scale)), int(std::lround(panelH()*scale)),
+            sillGuide.has_value(), insideShelf, yFrac, shadow, emoteGlyph,
+            emoteAge, emoteDuration, emoteX, emoteY, emoteDrift, batteryFrac};
+}
+
+void Companion::render(Canvas& canvas) {
+    panelFrame().draw(canvas);
 }
 
 std::string Companion::activityName() const {

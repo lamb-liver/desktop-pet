@@ -130,7 +130,7 @@ struct LinuxApp {
         packTimer = g_timeout_add(33, +[](gpointer data) -> gboolean {
             auto* app = static_cast<LinuxApp*>(data);
             app->pet.pollPack();
-            if (app->pet.packWorker.valid()) return G_SOURCE_CONTINUE;
+            if (app->pet.packLoader.busy()) return G_SOURCE_CONTINUE;
             app->packTimer = 0;
             if (app->pet.manualPackPending) {
                 app->pet.manualPackPending = false;

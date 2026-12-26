@@ -38,15 +38,18 @@ macOS 仍是獨立 Swift，不編譯 `shared/`。Linux 與 Windows 繼續共用 
 | `shared/dialogue_file.hpp` | 自訂台詞檔 |
 | `shared/pack.cpp`、`draw.cpp` | 影格包與軟體繪製 |
 | `shared/companion.hpp` | `Host` 與 `Companion` 狀態 |
-| `shared/companion_pack.cpp` | 讀包、外掛包、回到內建包 |
+| `shared/companion_pack.cpp` | 套用角色、重設動作、更新偏好與宿主通知 |
+| `shared/pack_loader.hpp`、`shared/companion_pack_loader.cpp` | 背景驗證、保留最新選擇、套用前複查路徑及角色 ID |
 | `shared/companion_prefs.cpp` | 偏好讀寫 |
 | `shared/companion.cpp` | 進入狀態、啟動、查詢 |
-| `shared/companion_motion.cpp` | 走路、窗沿、下落、跳躍 |
+| `shared/companion_motion.cpp` | 走路、窗沿、下落、跳躍的狀態切換及定位 |
+| `shared/desktop_layout.hpp` | 依視窗快照計算窗沿、遮擋、跨螢幕抓點與下落位置 |
 | `shared/companion_input.cpp` | 點擊、抓取、放下 |
 | `shared/companion_life.cpp` | 台詞、早安、提醒 |
 | `shared/companion_tick.cpp` | 主迴圈與狀態推進 |
 | `shared/companion_activity.cpp` | 遊戲避讓 |
-| `shared/companion_render.cpp` | 命中與繪製 |
+| `shared/companion_render.cpp` | 建立命中與繪製共用的角色姿勢 |
+| `shared/sprite_pose.hpp`、`shared/panel_frame.hpp` | 角色混合及變形、陰影與提示合成、Windows 重繪判定 |
 | `shared/companion_hoyolab.cpp` | HoYoLAB 連動 |
 | `shared/companion_shell.cpp` | 選單命令 |
 | `shared/companion_recovery.cpp` | 自測、恢復、快捷鍵狀態 |

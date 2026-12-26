@@ -14,6 +14,7 @@ windows/tests/host_tests
 windows/tests/note_requests
 windows/tests/gait_profiles
 windows/tests/pose_cache
+windows/tests/desktop_layout
 *.icns
 
 # 封裝與系統垃圾

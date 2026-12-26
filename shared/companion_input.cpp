@@ -196,27 +196,15 @@ void Companion::drag(Pt p) {
     invalidSeatSince = -1;
     insideShelf = false;
     auto screens = host->screens();
-    ScreenInfo* next = nullptr;
-    for (auto& s : screens) {
-        if (s.visible.w < 32 || s.visible.h < 32) continue;
-        if (s.frame.contains(p.x, p.y)) { next = &s; break; }
-    }
-    if (next && next->key != screen.key) {
-        screen = *next;
-        if (std::abs(panelW()-grabPanelW) > 0.01 || std::abs(panelH()-grabPanelH) > 0.01) {
-            Polish::GrabAnchor grab{held->x, held->y, grabPanelW, grabPanelH};
-            grab = Polish::rescaleGrab(grab, panelW(), panelH());
-            held = Pt{grab.x, grab.y};
-            // The next crossing starts from the current size, even on a return trip.
-            grabPanelW = grab.panelW;
-            grabPanelH = grab.panelH;
-        }
-    }
-    Rect rect = screen.visible;
-    position.x = clampd(p.x - held->x, rect.minX(), rect.maxX() - panelW());
-    position.y = clampd(p.y - held->y, rect.minY(), rect.maxY() - panelH());
-    position.w = panelW();
-    position.h = panelH();
+    const auto* next = DesktopLayout::screenAt(screens, p);
+    bool crossed = next && next->key != screen.key;
+    if (crossed) screen = *next;
+    const auto placement = DesktopLayout::drag(p, {held->x, held->y, grabPanelW, grabPanelH},
+                                               crossed, screen.visible, panelW(), panelH());
+    held = Pt{placement.anchor.x, placement.anchor.y};
+    grabPanelW = placement.anchor.panelW;
+    grabPanelH = placement.anchor.panelH;
+    position = placement.frame;
     host->place(position);
     updateHeldPose(now);
 }

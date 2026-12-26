@@ -13,13 +13,15 @@ command -v "$WINDRES" >/dev/null 2>&1 || WINDRES=windres
 OBJDUMP="${OBJDUMP:-x86_64-w64-mingw32-objdump}"
 command -v "$OBJDUMP" >/dev/null 2>&1 || OBJDUMP=objdump
 mkdir -p "$OUT" tests
-SRC="../shared/pack.cpp ../shared/energy.cpp ../shared/draw.cpp ../shared/companion_rng.cpp ../shared/companion.cpp ../shared/companion_pack.cpp ../shared/companion_prefs.cpp ../shared/companion_motion.cpp ../shared/companion_activity.cpp ../shared/companion_render.cpp ../shared/companion_hoyolab.cpp ../shared/companion_tick.cpp ../shared/companion_recovery.cpp ../shared/companion_input.cpp ../shared/companion_life.cpp ../shared/companion_shell.cpp"
+SRC="../shared/pack.cpp ../shared/energy.cpp ../shared/draw.cpp ../shared/companion_rng.cpp ../shared/companion.cpp ../shared/companion_pack.cpp ../shared/companion_pack_loader.cpp ../shared/companion_prefs.cpp ../shared/companion_motion.cpp ../shared/companion_activity.cpp ../shared/companion_render.cpp ../shared/companion_hoyolab.cpp ../shared/companion_tick.cpp ../shared/companion_recovery.cpp ../shared/companion_input.cpp ../shared/companion_life.cpp ../shared/companion_shell.cpp"
 
 echo "== 主機端測試"
 g++ -std=c++17 -O2 -Wall -Wextra tests/note_requests.cpp -pthread -o tests/note_requests
 ./tests/note_requests
 g++ -std=c++17 -O2 -Wall -Wextra tests/gait_profiles.cpp ../shared/pack.cpp -pthread -o tests/gait_profiles
 ./tests/gait_profiles ../macos/pack ../macos/Extras ../packs/phoenix-fantasy
+g++ -std=c++17 -O2 -Wall -Wextra ../tests/desktop_layout.cpp -o tests/desktop_layout
+./tests/desktop_layout
 g++ -std=c++17 -O2 -Wall -Wextra ../tests/pose_cache.cpp ../shared/pack.cpp ../shared/draw.cpp -pthread -o tests/pose_cache
 ./tests/pose_cache ../macos/pack ../macos/Extras ../packs/phoenix-fantasy
 g++ -std=c++17 -O2 -Wall -Wextra -I../shared -o tests/host_tests tests/host_tests.cpp $SRC -lm -lpthread

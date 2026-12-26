@@ -1609,8 +1609,8 @@ int main(int argc, char** argv) {
         pet2.host = &host2;
         pet2.loadPrefs((root / "settings.json").u8string());
         auto finishSelection = [&] {
-            while (pet2.packWorker.valid()) {
-                if (pet2.packWorker.wait_for(std::chrono::seconds(12)) != std::future_status::ready) return false;
+            while (pet2.packLoader.busy()) {
+                if (!pet2.packLoader.ready(std::chrono::seconds(12))) return false;
                 pet2.pollPack();
             }
             return pet2.packProgress.empty();
@@ -1651,7 +1651,7 @@ int main(int argc, char** argv) {
             pet2.dialogue.candidate("hat",12,10,0) != "帽子專用句") return fail("custom issue and fallback");
         std::filesystem::remove(customPath);
         pet2.requestExternalPack(brokenDialogue.u8string());
-        pet2.packWorker.wait();
+        if (!pet2.packLoader.ready(std::chrono::seconds(12))) return fail("pack worker timeout");
         std::filesystem::rename(brokenDialogue, root / "removed");
         if (!finishSelection() || pet2.packError.empty() || pet2.currentPackId != "squarecat" ||
             pet2.activePackId() != "squarecat") return fail("removed before commit");

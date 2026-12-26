@@ -121,6 +121,8 @@ struct WinApp {
     NoteRequests notes;
     HWND panel = nullptr, hover = nullptr, hint = nullptr, trayWnd = nullptr;
     Canvas canvas;
+    std::optional<PanelStamp> panelStamp;
+    unsigned long long reusedFrames = 0;
     Surface panelSurf, hoverSurf, hintSurf;
     std::vector<ActivityWindow> cachedWins;
     double winsAt = -1;
