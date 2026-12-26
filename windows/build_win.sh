@@ -18,6 +18,8 @@ SRC="../shared/pack.cpp ../shared/energy.cpp ../shared/draw.cpp ../shared/compan
 echo "== 主機端測試"
 g++ -std=c++17 -O2 -Wall -Wextra tests/note_requests.cpp -pthread -o tests/note_requests
 ./tests/note_requests
+g++ -std=c++17 -O2 -Wall -Wextra tests/gait_profiles.cpp ../shared/pack.cpp -pthread -o tests/gait_profiles
+./tests/gait_profiles ../macos/pack ../macos/Extras ../packs/phoenix-fantasy
 g++ -std=c++17 -O2 -Wall -Wextra -I../shared -o tests/host_tests tests/host_tests.cpp $SRC -lm -lpthread
 ./tests/host_tests "$PACK" "$EXTRAS"
 

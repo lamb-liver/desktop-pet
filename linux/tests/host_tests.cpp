@@ -1084,13 +1084,11 @@ int main(int argc, char** argv) {
         turn.activeClipID = "stop";
         turn.clipTime = 0;
         turn.walkGoal = 1400;
-        turn.deferredWalk = 200;
-        turn.pendingWalkLeft = true;
-        turn.turnWait = 0.22;
+        turn.deferredWalk = Gait::Turn{200, true};
         auto step = [&](double dt) { host.now += dt; turn.tick(); };
         for (int i = 0; i < 100 && turn.state == PetState::StopWalk; ++i) {
             step(0.02);
-            if (turn.turnWait != 0.22) return fail("turn countdown overlaps stopping");
+            if (!turn.deferredWalk || turn.deferredWalk->remaining != 0.22) return fail("turn countdown overlaps stopping");
         }
         if (turn.state != PetState::Idle || turn.position.x >= 800) return fail("turn jumped to old goal");
         for (int i = 0; i < 10; ++i) step(0.02);
@@ -1100,10 +1098,9 @@ int main(int argc, char** argv) {
             return fail("turn did not start after idle delay");
         turn.state = PetState::StopWalk;
         turn.walkGoal = 200;
-        turn.deferredWalk = 1200;
-        turn.turnWait = 0.22;
+        turn.deferredWalk = Gait::Turn{1200, false};
         turn.grab({turn.position.midX(), turn.position.midY()});
-        if (turn.deferredWalk || turn.turnWait != 0 || turn.walkGoal)
+        if (turn.deferredWalk || turn.walkGoal)
             return fail("grab kept a pending turn or abandoned goal");
     }
 

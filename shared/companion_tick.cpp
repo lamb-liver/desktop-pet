@@ -39,15 +39,12 @@ void Companion::tick() {
         if (walking() && mode == CompanionMode::Free) enterState(PetState::StopWalk, "stop", now);
     }
     dragTilt = sway.angle;
-    if (deferredWalk && state == PetState::Idle && turnWait > 0) {
-        turnWait -= dt;
-        if (turnWait <= 0) {
-            double goal = *deferredWalk;
-            cancelPendingTurn();
-            facingLeft = pendingWalkLeft;
-            turnGate.snap(facingLeft);
-            planWalk(goal, screen.visible, now);
-        }
+    if (deferredWalk && state == PetState::Idle && deferredWalk->ready(dt)) {
+        const auto turn = *deferredWalk;
+        cancelPendingTurn();
+        facingLeft = turn.left;
+        turnGate.snap(facingLeft);
+        planWalk(turn.goal, screen.visible, now);
     }
     if (held) {
         if (dragged) updateHeldPose(now);
@@ -62,7 +59,11 @@ void Companion::tick() {
     std::string asset = playbackID(activeClipID);
     LoadedClip& clip = pack.clip(asset);
     const bool sync = state == PetState::Walk && walkGoal && contactClock();
-    if (sync) clipTime = std::min(walkElapsed + dt, walkCycles * 0.6);
+    Gait::Step step{};
+    if (sync) {
+        step = Gait::advance(*contactClock(), walkElapsed, dt, walkCycles, facingLeft);
+        clipTime = step.elapsed;
+    }
     else if (drop || hop) clipTime += std::min(playback, 0.05);
     else if (state == PetState::StartWalk || state == PetState::StopWalk) clipTime += dt;
     else if (state == PetState::Walk) clipTime += dt * stridePlaybackRate(walkSpeed, strideSpeed());
@@ -80,12 +81,12 @@ void Companion::tick() {
         finished = t >= last;
         frameIndex = int(std::lround(std::max(0.0, std::min(end, std::min(t, last - t)))));
     } else if (sync) {
-        frameIndex = ContactClock::frame(clipTime) % clip.spec.frames;
+        frameIndex = step.sample % clip.spec.frames;
     } else if (clip.spec.loop) {
         frameIndex = (phaseOffset + int(std::fmod(clipTime, dur) * clip.spec.fps)) % std::max(1, clip.spec.frames);
     } else {
         const bool locked = (state == PetState::StartWalk || state == PetState::StopWalk) && contactClock();
-        int sample = locked ? ContactClock::frame(clipTime) : int(clipTime * clip.spec.fps);
+        int sample = locked ? Gait::frame(clipTime) : int(clipTime * clip.spec.fps);
         finished = locked ? sample >= clip.spec.frames : clipTime >= dur;
         frameIndex = std::min(clip.spec.frames - 1, sample);
     }
@@ -303,16 +304,15 @@ void Companion::tick() {
         // would hold the first walking pose for several hundred milliseconds.
         double factor = sync ? 1.0 : std::max(0.16, ease * edgeApproachFactor(edgeRemain, panelW()));
         walkSpeed = strideSpeed() * factor;
-        walkElapsed = std::min(travelTime, walkElapsed + dt * factor);
-        double travel = sync ? ContactClock::stride(ContactClock::frame(walkElapsed),facingLeft,fioClock())
-                                   * panelW() / pack.manifest.frameWidth
+        walkElapsed = sync ? step.elapsed : std::min(travelTime, walkElapsed + dt * factor);
+        double travel = sync ? step.distance * panelW() / pack.manifest.frameWidth
                              : walkSpan * (walkElapsed / travelTime);
         double x = clampd(walkOrigin + sign * travel, area.minX(), area.maxX() - panelW());
         if (x != position.x) {
             position.x = x;
             host->place(position);
         }
-        if (sync && deferredWalk && frameIndex % ContactClock::halfCycle < 6) {
+        if (sync && deferredWalk && !Gait::late(frameIndex)) {
             enterState(PetState::StopWalk, "stop", now);
             break;
         }
@@ -328,7 +328,7 @@ void Companion::tick() {
         break;
     }
     case PetState::Idle:
-        if (deferredWalk || turnWait > 0) return;
+        if (deferredWalk) return;
         if (!canAutonomous() || singleTapUntil > 0 || strokes.awaitingReturn(now)) return;
         if (canAutonomous()) {
             social.away += dt;

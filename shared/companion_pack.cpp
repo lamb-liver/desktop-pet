@@ -1,4 +1,5 @@
 #include "companion.hpp"
+#include "gait_profiles.hpp"
 #include "dialogue_file.hpp"
 #include "motion.hpp"
 #include "pack_catalog.hpp"
@@ -77,6 +78,7 @@ bool Companion::loadPack(const std::string& packPath, const std::string& extras)
     anticipation.reset();
     pack.adopt(next);
     packDir = packPath;
+    packGait = Gait::resolve(pack, packDir == builtinPackDir);
     extrasDir = extras;
     packError.clear();
     currentPackId = (packPath == builtinPackDir || pack.characterId.empty()) ? "dereqina" : sanitizePackId(pack.characterId);
@@ -212,6 +214,7 @@ bool Companion::commitPack(const PackRequest& request, PetPack& next, bool start
     held.reset(); dragged = false; pendingClicks = 0; emoteGlyph.clear();
     pack.adopt(next);
     packDir = item.path;
+    packGait = Gait::resolve(pack, packDir == builtinPackDir);
     extrasDir = pack.extrasURL;
     currentPackId = item.id;
     packError.clear();

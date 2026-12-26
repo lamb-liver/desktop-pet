@@ -46,18 +46,9 @@ std::string Companion::playbackID(const std::string& id) const {
     return id;
 }
 
-bool Companion::fioClock() const {
-    if (!useContactClock || packDir == builtinPackDir || pack.specCount()!=26 ||
-        pack.manifest.frameWidth!=288 || pack.manifest.frameHeight!=346 ||
-        pack.manifest.fps!=15 ||
-        !pack.matchesGait("start",24,false) || !pack.matchesGait("rightstart",24,false) ||
-        !pack.matchesGait("walk",18,true) || !pack.matchesGait("rightwalk",18,true) ||
-        !pack.matchesGait("stop",18,false) || !pack.matchesGait("rightstop",18,false)) return false;
-    return pack.characterId=="phoenix-fantasy" && pack.characterVersion=="0.10.0";
-}
-
 double Companion::strideSpeed() const {
-    return (fioClock() ? ContactClock::fioFrame * ContactClock::fps : ContactClock::speed) * panelW() / 288.;
+    const auto* profile = contactClock();
+    return (profile ? profile->speed : Gait::defaultSpeed) * panelW() / 288.;
 }
 
 void Companion::setSample(LoadedClip& clip, int index, bool flip) {
@@ -112,14 +103,11 @@ void Companion::enterState(PetState next, const std::string& clip, double now, i
     }
     if (next == PetState::StopWalk && firstFrame == 0 && state == PetState::Walk &&
         shown && contactClock()) {
-        const int phase = shownIndex % ContactClock::halfCycle;
-        target = ContactClock::stopPose(phase, facingLeft, fioClock());
-        if (deferredWalk && phase>0 && phase<6) {
-            // Anchor the first brake pose to the foot currently on the desktop.
-            const double offset = ContactClock::stopping(target,facingLeft,fioClock()) -
-                                  ContactClock::stride(phase,facingLeft,fioClock());
+        const auto brake = Gait::brake(*contactClock(), shownIndex, facingLeft, deferredWalk.has_value());
+        target = brake.pose;
+        if (brake.align) {
             double x = std::round(position.x) + (facingLeft ? -1 : 1) *
-                       offset * panelW() / pack.manifest.frameWidth;
+                       brake.offset * panelW() / pack.manifest.frameWidth;
             position.x = clampd(x,screen.visible.minX(),screen.visible.maxX()-panelW());
             if (host) host->place(position);
         }

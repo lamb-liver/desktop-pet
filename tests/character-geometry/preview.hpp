@@ -51,7 +51,7 @@ struct Preview {
         require(loading.get(),"pack / Extras");
         for(int id=102;id<=107;id++) EnableWindow(GetDlgItem(dialog,id),TRUE);
         p.useContactClock=true;
-        require(fio ? p.fioClock() : p.contactClock(),"Unexpected gait profile / FIO-01 contact");
+        require(p.contactClock()==(fio ? &Gait::phoenix : &Gait::dereqina),"Unexpected gait profile / FIO-01 contact");
         p.seenIntro=true;
         p.start(host.clock);
         p.mode=CompanionMode::Free;

@@ -1,4 +1,5 @@
 #include "win_app.hpp"
+#include "gait_profiles.hpp"
 #include <cstdio>
 #include <cmath>
 #include <algorithm>
@@ -280,7 +281,7 @@ int main(int argc,char** argv) try {
         auto path=U(exeDir()+L"\\phoenix-fantasy");
         require(p.tryExternalPack(path,p.builtinExtrasDir),"FIO-01 external pack");
         p.useContactClock=true;
-        require(p.fioClock(),"FIO-01 profile");
+        require(p.contactClock()==&Gait::phoenix,"FIO-01 profile");
         --argc; ++argv;
     }
     double started=mono();
