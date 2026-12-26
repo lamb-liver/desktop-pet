@@ -468,31 +468,46 @@ bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
 
     if (!hasPoses) {
         std::string localExtras = joinPath(packDir, "Extras");
-        bool extraDir = std::filesystem::is_directory(std::filesystem::u8path(localExtras), ec);
-        std::vector<uint8_t> extraBytes;
-        if (extraDir && readFile(joinPath(localExtras, "manifest.json"), extraBytes, 200000)) {
-            PackManifest extra;
-            std::string extraErr;
-            std::string extraText(extraBytes.begin(), extraBytes.end());
-            if (parseManifest(extraText, extra, extraErr) && extra.clips.size() <= 64) {
-                Budget extraBudget;
-                extraBudget.reserve(extraBytes.size(), 0);
-                bool extraOk = true;
-                std::map<std::string, Snapshot> extraSnaps;
-                for (auto& spec : extra.clips) {
-                    if (spec.id.empty() || snapshots.count(spec.id)) continue;
-                    Snapshot snap;
-                    if (!validateClip(localExtras, spec, manifest, extraBudget, snap, extraErr)) { extraOk = false; break; }
-                    extraSnaps[spec.id] = std::move(snap);
-                }
-                if (extraOk) {
-                    for (auto& kv : extraSnaps) snapshots[kv.first] = std::move(kv.second);
-                    if (!extraSnaps.empty()) {
-                        externalGrab = snapshots.count("wriggle") != 0;
-                        hasPoses = externalGrab || snapshots.count("nuzzle");
-                    }
-                }
+        ec.clear();
+        auto status = std::filesystem::symlink_status(std::filesystem::u8path(localExtras), ec);
+        if (ec && ec != std::errc::no_such_file_or_directory) {
+            error = "無法檢查 Extras 資料夾";
+            return false;
+        }
+        if (std::filesystem::exists(status)) {
+            std::vector<uint8_t> extraBytes;
+            if (!std::filesystem::is_directory(std::filesystem::u8path(localExtras), ec) ||
+                !readFile(joinPath(localExtras, "manifest.json"), extraBytes, 200000)) {
+                error = "Extras · 缺少或無法讀取 manifest.json";
+                return false;
             }
+            PackManifest extra;
+            std::string extraText(extraBytes.begin(), extraBytes.end());
+            if (!parseManifest(extraText, extra, error) ||
+                extra.schema != manifest.schema || extra.clips.size() > 64) {
+                error = "Extras · manifest.json 格式、版本或片段數有誤";
+                return false;
+            }
+            Budget extraBudget;
+            extraBudget.reserve(extraBytes.size(), 0);
+            std::set<std::string> extraIds;
+            std::map<std::string, Snapshot> extraSnaps;
+            for (auto& spec : extra.clips) {
+                if (spec.id.empty() || !extraIds.insert(spec.id).second) {
+                    error = "Extras · 片段名稱重複或空白 · " + spec.id;
+                    return false;
+                }
+                if (snapshots.count(spec.id)) continue;
+                Snapshot snap;
+                if (!validateClip(localExtras, spec, manifest, extraBudget, snap, error)) {
+                    error = "Extras · " + error;
+                    return false;
+                }
+                extraSnaps[spec.id] = std::move(snap);
+            }
+            for (auto& kv : extraSnaps) snapshots[kv.first] = std::move(kv.second);
+            externalGrab = snapshots.count("wriggle") != 0;
+            hasPoses = externalGrab || snapshots.count("nuzzle");
         }
     }
 

@@ -185,8 +185,8 @@ void Companion::tick() {
     if (handlePetting(cursor, now)) return;
     if (strokesEnabled && canClick() && state == PetState::Idle && !seat && singleTapUntil <= 0 && position.contains(cursor.x, cursor.y) &&
         Polish::pettingAllowed(true, host->buttons() != 0, host->buttons() != 0, lastCursorSpeed, pettingDwell)) {
-        double ly = (cursor.y - position.y) / panelH();
-        if (ly >= 0.79 && ly <= 0.99 && visibleAlpha({cursor.x - position.x, cursor.y - position.y}) * 255 > pack.manifest.alphaThreshold) {
+        double lx = (cursor.x - position.x) / panelW(), ly = (cursor.y - position.y) / panelH();
+        if (headPatPack(lx, ly, false, pack) && visibleAlpha({cursor.x - position.x, cursor.y - position.y}) * 255 > pack.manifest.alphaThreshold) {
             if (auto response = strokes.sample((cursor.x - position.x) / panelW(), now)) {
                 if (canClick()) { social.contact(now); savePrefs(); }
                 std::string reply = *response;
@@ -397,7 +397,7 @@ bool Companion::handlePetting(Pt cursor, double now) {
     double nx = (cursor.x - position.x) / panelW();
     double ny = (cursor.y - position.y) / panelH();
     bool over = visibleAlpha({cursor.x - position.x, cursor.y - position.y}) * 255 > pack.manifest.alphaThreshold;
-    auto reply = petting.sample(nx, ny, now, over, false);
+    auto reply = petting.sample(nx, ny, now, over && !headPatPack(nx, ny, false, pack), false);
     if (!reply) return false;
     social.contact(now);
     savePrefs();

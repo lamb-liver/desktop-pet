@@ -116,6 +116,8 @@ struct Companion {
     Curiosity curiosity;
     SocialState social;
     HeadStroke strokes;
+    bool grabMayStroke = false, grabMoved = false;
+    std::optional<std::string> grabStrokeReply;
     PetTouch grabbedZone = PetTouch::Coat;
     std::string grabbedDialogue = "coat";
     std::optional<std::pair<std::string, double>> anticipation;
@@ -160,6 +162,10 @@ struct Companion {
     double nextPoll = 0;
     bool fetching = false;
     int hoyolabEpoch = 0;
+    int hoyolabLinkEpoch = 0;
+    bool hoyolabLinkPending = false;
+    bool hoyolabBundledCredentials = false;
+    std::string hoyolabLinkStatus;
     std::optional<bool> wasFull;
     bool energyAnnouncedFull = false;
     bool energyOffline = false;
@@ -284,8 +290,9 @@ struct Companion {
     double floorOrigin(const Rect& area) const;
     Pt sitPoint() const;
     std::string selfTest();
-    void linkHoYoLAB(const std::string& role, const std::string& server, const std::string& id, const std::string& token);
+    bool linkHoYoLAB(const std::string& role, const std::string& server, const std::string& id, const std::string& token);
     bool unlinkHoYoLAB();
+    void cancelHoYoLABLink() { ++hoyolabLinkEpoch; hoyolabLinkPending = false; hoyolabLinkStatus.clear(); }
     void refreshHoYoLAB(bool force);
     std::string hoyolabStatus(bool compact) const;
     std::string energyFreshnessLine() const;

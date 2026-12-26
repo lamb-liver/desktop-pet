@@ -66,6 +66,7 @@ void Companion::loadPrefs(const std::string& file) {
     reminderDue = prefs.flag("pet.reminder.due", false);
     reminderDelivered = prefs.flag("pet.reminder.delivered", false);
     if (!applySavedCharacterPack()) packFallbackNotice = true;
+    hoyolabBundledCredentials = prefs.flag("pet.hoyolab.bundledCredentials", false);
     hoyolabRole = prefs.str("pet.hoyolab.role");
     hoyolabServer = prefs.str("pet.hoyolab.server", "prod_gf_jp");
     hoyolabLinked = prefs.flag("pet.hoyolab.enabled", false) && !hoyolabRole.empty();
@@ -132,8 +133,10 @@ void Companion::savePrefs() {
         prefs.setStr("pet.activePackId", "dereqina");
     else prefs.setStr("pet.activePackId", sanitizePackId(currentPackId));
     prefs.setFlag("pet.hoyolab.enabled", hoyolabLinked);
+    prefs.setFlag("pet.hoyolab.bundledCredentials", hoyolabBundledCredentials);
     prefs.setStr("pet.hoyolab.role", hoyolabRole);
     prefs.setStr("pet.hoyolab.server", hoyolabServer);
     if (energy) prefs.setStr("pet.hoyolab.snapshot.v2", energySnapshotJson(*energy));
+    else prefs.remove("pet.hoyolab.snapshot.v2");
     prefs.save();
 }

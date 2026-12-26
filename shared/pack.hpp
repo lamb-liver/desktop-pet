@@ -129,6 +129,15 @@ inline PetTouch touchPack(double x, double y, bool seated, const PetPack& pack) 
     return touchZone(x, y, seated, pack.hitZones);
 }
 
+// Head gestures obey explicit pack actions, not the display name of a zone.
+inline bool headPatPack(double x, double y, bool seated, const PetPack& pack) {
+    if (!pack.characterZones.empty()) {
+        auto* zone = matchCharacterZone(x, y, seated, pack.characterZones);
+        return zone && zone->action == "headPat";
+    }
+    return headPatZone(touchZone(x, y, seated, pack.hitZones));
+}
+
 inline std::string touchDialogueKey(double x, double y, bool seated, const PetPack& pack) {
     if (!pack.characterZones.empty()) {
         if (auto* zone = matchCharacterZone(x, y, seated, pack.characterZones))

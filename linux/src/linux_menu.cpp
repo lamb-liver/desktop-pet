@@ -113,7 +113,12 @@ void rebuildMenu(LinuxApp* app) {
         addItem(remindMenu, "解除 HoYoLAB 連動", G_CALLBACK(+[](GtkWidget*, gpointer d) { unlinkHoYoLABFromUI(static_cast<LinuxApp*>(d)); }), app);
     } else {
         addItem(remindMenu, "連動 HoYoLAB 即時電量…", G_CALLBACK(+[](GtkWidget*, gpointer d) { promptHoYoLAB(static_cast<LinuxApp*>(d)); }), app);
+        if (!app->pet.hoyolabError.empty())
+            addItem(remindMenu, "重試清除 HoYoLAB 憑證", G_CALLBACK(+[](GtkWidget*, gpointer d) { unlinkHoYoLABFromUI(static_cast<LinuxApp*>(d)); }), app);
     }
+    if (!app->pet.hoyolabLinkStatus.empty()) addDisabled(remindMenu, app->pet.hoyolabLinkStatus);
+    if (app->pet.hoyolabLinkPending)
+        addItem(remindMenu, "取消待驗證的 HoYoLAB 連動", G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->pet.cancelHoYoLABLink(); }), app);
     if (!app->pet.reminderStatus().empty()) addDisabled(remindMenu, app->pet.reminderStatus());
     if (app->pet.hoyolabLinked) addDisabled(remindMenu, app->pet.hoyolabStatus(true));
     if (app->pet.packFallbackNotice) {

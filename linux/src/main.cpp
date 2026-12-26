@@ -21,7 +21,7 @@ int main(int argc, char** argv) {
     if (selfTest || checkMasks) {
         Companion pet;
         if (!pet.loadPack(pack, extras)) {
-            std::fprintf(stderr, "ERROR: %s\n", pet.pack.error.c_str());
+            std::fprintf(stderr, "ERROR: %s\n", pet.packError.c_str());
             return 1;
         }
         std::string report = pet.selfTest();
@@ -55,7 +55,7 @@ int main(int argc, char** argv) {
     if (!verify.empty()) app.audit = std::fopen(verify.c_str(), "w");
 
     if (!app.pet.loadPack(pack, extras)) {
-        std::fprintf(stderr, "ERROR: %s\n", app.pet.pack.error.c_str());
+        std::fprintf(stderr, "ERROR: %s\n", app.pet.packError.c_str());
         return 1;
     }
     app.pet.platform = Safety::Platform::Linux;
