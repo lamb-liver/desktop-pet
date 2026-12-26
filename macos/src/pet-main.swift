@@ -570,6 +570,11 @@ final class Companion3D: NSObject, NSApplicationDelegate {
         beginLaunching()
     }
 
+    func configureSecondaryOnly(_ key: String) -> Bool {
+        secondaryKey = key
+        return PetRuntime.screens().dropFirst().contains(where: allowed)
+    }
+
     func completeStartupRecovery() {
         if recoveryPending { handleRelaunchRecovery() }
     }

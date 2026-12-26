@@ -10,8 +10,7 @@ extension Companion3D {
         let args = CommandLine.arguments
         if let i = args.firstIndex(of:"--secondary-only") {
             guard args.indices.contains(i+1) else { exit(4) }
-            secondaryKey = args[i+1]
-            guard PetRuntime.screens().dropFirst().contains(where: allowed) else { exit(4) }
+            guard configureSecondaryOnly(args[i+1]) else { exit(4) }
         }
         if !testing { loadHotkeys() }
         loadPreferences(PetRuntime.defaults)
