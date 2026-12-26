@@ -1,0 +1,51 @@
+#include "../../shared/gait_profiles.hpp"
+#include <cassert>
+#include <cstdio>
+
+int main(int argc, char** argv) {
+    assert(argc == 4);
+    PetPack pack;
+    assert(pack.load(argv[1], argv[2]));
+    assert(Gait::resolve(pack, true) == &Gait::dereqina);
+    assert(!Gait::resolve(pack, false));
+    const std::string path = argv[3];
+    PetPack imported;
+    assert(imported.load(path, path + "/Extras"));
+    pack.adopt(imported);
+    assert(Gait::resolve(pack, false) == &Gait::phoenix);
+    assert(!Gait::resolve(pack, true));
+    pack.characterId = "unrelated";
+    assert(!Gait::resolve(pack, false));
+    pack.characterId = "phoenix-fantasy";
+    pack.characterVersion = "future";
+    assert(!Gait::resolve(pack, false));
+    pack.characterVersion = "0.10.0";
+    pack.manifest.fps = 30;
+    assert(!Gait::resolve(pack, false));
+
+    for (const auto* p : {&Gait::dereqina, &Gait::phoenix}) {
+        for (bool left : {false, true}) {
+            const auto plan = Gait::plan(p, p->speed, 1, 3.6*p->speed, 1000, left);
+            assert(plan.cycles == 4);
+            assert(std::abs(plan.start + plan.span + p->braking(10,left) - plan.total) < 1e-8);
+            double elapsed = 0;
+            for (int i = 0; i < 36; ++i) {
+                auto step = Gait::advance(*p, elapsed, 1./30, 2, left);
+                assert(step.sample == (i+1)/2);
+                assert(Gait::late(step.sample) == (step.sample%9 >= 6));
+                assert(step.distance == p->distance(step.sample, left));
+                elapsed = step.elapsed;
+            }
+            const auto end = Gait::advance(*p, elapsed, .2, 2, left);
+            assert(end.sample == 18 && std::abs(end.distance-p->speed*1.2)<1e-8);
+            for (int i=0; i<18; ++i) {
+                auto b = Gait::brake(*p, i, left, true);
+                assert(b.align == (i%9>0 && i%9<6));
+                assert(!Gait::brake(*p, i, left, false).align);
+                assert(b.pose>=0 && b.pose<=9);
+            }
+        }
+    }
+    assert(Gait::displacement(nullptr, "start", 41, true) == gaitTravel("start", 41));
+    puts("PASS gait profiles and fallback");
+}

@@ -16,6 +16,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         else if (a == L"--hint-check") hintCheck = true;
     }
     LocalFree(argv);
+    const bool bundled = packW.empty() && extrasW.empty();
     std::wstring dir = exeDir();
     if (packW.empty()) {
         if (dirExists(dir + L"\\pack")) packW = dir + L"\\pack";
@@ -61,6 +62,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     app.mutex = mutex;
     app.recoverEvent = recover;
     app.pet.platform = Safety::Platform::Windows;
+    app.pet.useContactClock = bundled;
     app.quitAfter = quitAfter;
     app.hintCheck = hintCheck;
     app.start = mono();
@@ -116,6 +118,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+    app.notes.close();
     KillTimer(app.trayWnd, animationId);
     KillTimer(app.trayWnd, activityId);
     if (app.quitAfter <= 0) app.pet.savePrefs();

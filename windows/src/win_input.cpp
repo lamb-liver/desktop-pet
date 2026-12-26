@@ -89,9 +89,7 @@ LRESULT CALLBACK trayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     if (msg == WM_NOTE) {
-        auto* pack = reinterpret_cast<std::tuple<std::function<void(bool, ZZZNote, std::string)>, bool, ZZZNote, std::string>*>(lp);
-        std::get<0>(*pack)(std::get<1>(*pack), std::get<2>(*pack), std::get<3>(*pack));
-        delete pack;
+        gApp->notes.poll();
         return 0;
     }
     if (msg == WM_HOTKEY) {
@@ -134,6 +132,7 @@ LRESULT CALLBACK trayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (wp == activityId) {
             // Reminders, timed hiding and fullscreen detection must survive suspension.
+            gApp->notes.poll();
             gApp->pet.refreshActivity();
             gApp->syncAnimationTimer();
             if (!gApp->animationTimer) lastTick = 0;

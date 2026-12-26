@@ -1,4 +1,5 @@
 #pragma once
+#include "contact_clock.hpp"
 #include "draw.hpp"
 #include "energy.hpp"
 #include "geom.hpp"
@@ -93,9 +94,9 @@ struct Companion {
     PettingDetector petting;
     InactivityWatch inactivity;
     GlanceWatch glance;
-    double walkSpeed = 0, lastWalkX = 0, turnWait = 0;
-    std::optional<double> deferredWalk;
-    bool pendingWalkLeft = false, midWalkPaused = false;
+    double walkSpeed = 0, lastWalkX = 0;
+    std::optional<Gait::Turn> deferredWalk;
+    bool midWalkPaused = false;
     int walkCyclesDone = 0;
     double motionClock = 0;
     std::optional<Pt> lastUserCursor;
@@ -187,7 +188,11 @@ struct Companion {
     double lastCursorSpeed = 0;
     double pettingDwell = 0;
     double grabPanelW = 144, grabPanelH = 156;
-    bool sizeAppliedThisDrag = false;
+
+    // Only measured profiles opt in. Other external packs retain their timing.
+    const Gait::Profile* packGait = nullptr;
+    bool useContactClock = false;
+    const Gait::Profile* contactClock() const { return useContactClock ? packGait : nullptr; }
     LoadedClip* shown = nullptr;
     LoadedClip* prevShown = nullptr;
     int shownIndex = 0, prevIndex = 0;
@@ -306,7 +311,6 @@ private:
     void cancelPendingTurn() {
         if (deferredWalk && state == PetState::StopWalk) walkGoal.reset();
         deferredWalk.reset();
-        turnWait = 0;
     }
     bool planWalk(double x, const Rect& area, double now);
     void chooseTarget(const Rect& area);

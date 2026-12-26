@@ -1,3 +1,4 @@
+#include "contact_clock.hpp"
 #include "companion.hpp"
 #include "motion.hpp"
 #include "rules.hpp"
@@ -45,7 +46,10 @@ std::string Companion::playbackID(const std::string& id) const {
     return id;
 }
 
-double Companion::strideSpeed() const { return 50.6 * panelW() / 144.0; }
+double Companion::strideSpeed() const {
+    const auto* profile = contactClock();
+    return (profile ? profile->speed : Gait::defaultSpeed) * panelW() / 288.;
+}
 
 void Companion::setSample(LoadedClip& clip, int index, bool flip) {
     shown = &clip;
@@ -97,7 +101,17 @@ void Companion::enterState(PetState next, const std::string& clip, double now, i
         shown->spec.id != c.spec.id && !shown->mask.empty() && !c.mask.empty()) {
         target = closestFrame(0, c.spec.frames - 1, 1);
     }
-    if (next == PetState::StopWalk && firstFrame == 0 && shown && !shown->mask.empty() && !c.mask.empty()) {
+    if (next == PetState::StopWalk && firstFrame == 0 && state == PetState::Walk &&
+        shown && contactClock()) {
+        const auto brake = Gait::brake(*contactClock(), shownIndex, facingLeft, deferredWalk.has_value());
+        target = brake.pose;
+        if (brake.align) {
+            double x = std::round(position.x) + (facingLeft ? -1 : 1) *
+                       brake.offset * panelW() / pack.manifest.frameWidth;
+            position.x = clampd(x,screen.visible.minX(),screen.visible.maxX()-panelW());
+            if (host) host->place(position);
+        }
+    } else if (next == PetState::StopWalk && firstFrame == 0 && shown && !shown->mask.empty() && !c.mask.empty()) {
         bool early = state == PetState::StartWalk && shownIndex < 8;
         int lo = early ? 10 : 0;
         int hi = std::min(c.spec.frames - 1, early ? 17 : 9);

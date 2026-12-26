@@ -455,37 +455,3 @@ bool WinHost::secretDelete(const std::string& account, std::string& error) {
     error.clear();
     return true;
 }
-
-void WinHost::httpGetNote(const std::string& role, const std::string& server, const std::string& uid,
-                          const std::string& token, std::function<void(bool, ZZZNote, std::string)> done) {
-    std::thread([=] {
-        std::wstring path = L"/event/game_record_zzz/api/zzz/note?server=" + W(server) + L"&role_id=" + W(role);
-        std::wstring agent = W(std::string("Dereqina3D/") + DEREQINA_VERSION);
-        HINTERNET ses = WinHttpOpen(agent.c_str(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, nullptr, nullptr, 0);
-        HINTERNET con = WinHttpConnect(ses, L"sg-act-public-api.hoyolab.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
-        HINTERNET req = WinHttpOpenRequest(con, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
-        std::wstring headers = L"Cookie: ltuid_v2=" + W(uid) + L"; ltoken_v2=" + W(token) +
-            L"\r\nx-rpc-client_type: 5\r\nx-rpc-app_version: 1.5.0\r\nx-rpc-language: zh-tw\r\nDS: " + W(hoyolabDS()) +
-            L"\r\nOrigin: https://act.hoyolab.com\r\nReferer: https://act.hoyolab.com/\r\n";
-        std::string body;
-        bool net = req && WinHttpSendRequest(req, headers.c_str(), DWORD(-1), nullptr, 0, 0, 0) && WinHttpReceiveResponse(req, nullptr);
-        if (net) {
-            DWORD avail = 0;
-            while (WinHttpQueryDataAvailable(req, &avail) && avail) {
-                std::string chunk(avail, 0);
-                DWORD got = 0;
-                WinHttpReadData(req, chunk.data(), avail, &got);
-                chunk.resize(got);
-                body += chunk;
-            }
-        }
-        if (req) WinHttpCloseHandle(req);
-        if (con) WinHttpCloseHandle(con);
-        if (ses) WinHttpCloseHandle(ses);
-        ZZZNote note; std::string err;
-        bool ok = net && parseZZZNote(body, note, err);
-        if (!net) err = "網路連線失敗";
-        auto* pack = new std::tuple<std::function<void(bool, ZZZNote, std::string)>, bool, ZZZNote, std::string>(done, ok, note, err);
-        PostMessageW(gApp->trayWnd, WM_NOTE, 0, reinterpret_cast<LPARAM>(pack));
-    }).detach();
-}

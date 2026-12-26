@@ -71,6 +71,12 @@ public:
     std::string error;
     std::vector<int> croppedFrames;
     int specCount() const { return int(snapshots.size()); }
+    bool matchesGait(const char* id, int frames, bool loop) const {
+        auto it=snapshots.find(id);
+        if (it==snapshots.end()) return false;
+        const auto& spec=it->second.spec;
+        return spec.frames==frames && spec.loop==loop && spec.fps==15;
+    }
     bool hasRightGait() const { return hasClip("rightstart") && hasClip("rightwalk") && hasClip("rightstop"); }
     bool hasClip(const std::string& id) const { return snapshots.count(id) != 0; }
     int cachedClipCount();

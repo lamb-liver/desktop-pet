@@ -33,6 +33,7 @@
 #include "../../shared/safety.hpp"
 #include "../../shared/version.hpp"
 #include "win_decide.hpp"
+#include "note_requests.hpp"
 
 #pragma comment(lib, "winhttp.lib")
 #pragma comment(lib, "credui.lib")
@@ -117,6 +118,7 @@ struct Surface {
 struct WinApp {
     WinHost host;
     Companion pet;
+    NoteRequests notes;
     HWND panel = nullptr, hover = nullptr, hint = nullptr, trayWnd = nullptr;
     Canvas canvas;
     Surface panelSurf, hoverSurf, hintSurf;
