@@ -63,7 +63,7 @@ PanelFrame Companion::panelFrame() const {
     if (dragged) shadow.alpha *= std::max(0.0, 1 - clearance / 36.0) / std::max(0.05, 1 - clampd(clearance / std::max(40.0, panelH() * 0.65), 0, 1));
     double yFrac = seat ? pack.manifest.seatYFrac : pack.manifest.footYFrac;
     return {spritePose(), int(std::lround(panelW()*scale)), int(std::lround(panelH()*scale)),
-            sillGuide.has_value(), insideShelf, yFrac, shadow, emoteGlyph,
+            held.has_value() && dragged && sillGuide.has_value(), insideShelf, yFrac, shadow, emoteGlyph,
             emoteAge, emoteDuration, emoteX, emoteY, emoteDrift, batteryFrac};
 }
 

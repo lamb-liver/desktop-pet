@@ -16,6 +16,12 @@ void refreshSettingsStatus(LinuxApp* app) {
     std::string size = "目前畫布寬度：" + std::to_string(app->pet.widthPt) + " px";
     if (app->pet.deferredWidth) size += " · 待套用 " + std::to_string(*app->pet.deferredWidth) + " px";
     gtk_label_set_text(GTK_LABEL(app->settingsSizeStatus), size.c_str());
+    if (app->settingsSizeSpin && !gtk_widget_has_focus(app->settingsSizeSpin)) {
+        app->settingsUpdating = true;
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(app->settingsSizeSpin),
+            app->pet.deferredWidth.value_or(app->pet.widthPt));
+        app->settingsUpdating = false;
+    }
     std::string hoyo = app->pet.hoyolabLinked
         ? "UID " + app->pet.maskedRole() + " · " + zzzServerTitle(app->pet.hoyolabServer) + "\n" + app->pet.hoyolabStatus(false)
         : "未連動 HoYoLAB（手動提醒仍可使用）";
@@ -37,7 +43,7 @@ void showSettings(LinuxApp* app) {
     g_signal_connect(win, "destroy", G_CALLBACK(+[](GtkWidget*, gpointer d) {
         auto* app = static_cast<LinuxApp*>(d);
         app->settingsWindow = app->settingsReminderStatus = app->settingsReminderCancel =
-            app->settingsPackStatus = app->settingsSizeStatus = app->settingsHoyoStatus =
+            app->settingsPackStatus = app->settingsSizeStatus = app->settingsSizeSpin = app->settingsHoyoStatus =
             app->settingsHoyoButton = app->settingsHoyoUnlink = nullptr;
     }), app);
     gtk_window_set_title(GTK_WINDOW(win), "桌寵 設定");
@@ -103,10 +109,12 @@ void showSettings(LinuxApp* app) {
     gtk_label_set_xalign(GTK_LABEL(sizeLabel), 0);
     gtk_box_pack_start(GTK_BOX(appear), sizeLabel, FALSE, FALSE, 0);
     GtkWidget* size = gtk_spin_button_new_with_range(108, 216, 1);
+    app->settingsSizeSpin = size;
     gtk_label_set_mnemonic_widget(GTK_LABEL(sizeLabel), size);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(size), app->pet.widthPt);
     g_signal_connect(size, "value-changed", G_CALLBACK(+[](GtkSpinButton* s, gpointer d) {
         auto* app = static_cast<LinuxApp*>(d);
+        if (app->settingsUpdating) return;
         app->pet.setWidth(gtk_spin_button_get_value_as_int(s));
         refreshSettingsStatus(app);
     }), app);
@@ -136,7 +144,7 @@ void showSettings(LinuxApp* app) {
     }));
     GtkWidget* character = page("角色與台詞");
     app->settingsPackStatus = label(character, "");
-    label(character, "可直接選擇已解壓、含 manifest.json 的角色包。程式會先驗證，失敗時保留原角色。");
+    label(character, "可直接選擇已解壓、含 manifest.json 的角色包。程式會先驗證，失敗時保留原角色；請保留所選資料夾。");
     action(character, "選擇角色包資料夾…", G_CALLBACK(+[](GtkWidget*, gpointer d) { choosePackFolder(static_cast<LinuxApp*>(d)); }));
     action(character, "打開角色包資料夾", G_CALLBACK(+[](GtkWidget*, gpointer d) { openPackFolder(static_cast<LinuxApp*>(d)); }));
     action(character, "回到德蕾琪娜（內建）", G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->selectBuiltin(); }));

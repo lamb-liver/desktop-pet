@@ -1,5 +1,6 @@
 #include "linux_app.hpp"
 #include <curl/curl.h>
+#include <cerrno>
 
 int main(int argc, char** argv) {
     std::string packOverride, extrasOverride;
@@ -41,9 +42,21 @@ int main(int argc, char** argv) {
 
     std::string lockPath = std::string(getenv("XDG_RUNTIME_DIR") ? getenv("XDG_RUNTIME_DIR") : "/tmp") + "/dereqina-pet.lock";
     int lockfd = open(lockPath.c_str(), O_CREAT | O_RDWR, 0644);
-    if (lockfd >= 0 && flock(lockfd, LOCK_EX | LOCK_NB) != 0) {
-        notifyRunningInstance();
-        return 0;
+    if (lockfd < 0) {
+        std::fprintf(stderr, "ERROR: 無法建立桌寵單一行程鎖\n");
+        return 1;
+    }
+    if (flock(lockfd, LOCK_EX | LOCK_NB) != 0) {
+        const bool running = errno == EWOULDBLOCK || errno == EAGAIN;
+        close(lockfd);
+        if (running && notifyRunningInstance()) return 0;
+        GtkWidget* message = gtk_message_dialog_new(nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING,
+            GTK_BUTTONS_OK, "%s", running
+                ? "桌寵已啟動，但暫時無法叫出恢復控制。請稍後再試，或使用系統匣。"
+                : "無法取得桌寵單一行程鎖。");
+        gtk_dialog_run(GTK_DIALOG(message));
+        gtk_widget_destroy(message);
+        return 1;
     }
 
     LinuxApp app;
@@ -116,18 +129,7 @@ int main(int argc, char** argv) {
         app.pet.hotkeyUpgradeNotice = false;
     }
 
-    unlink(recoverSocketPath().c_str());
-    app.recoverFd = socket(AF_UNIX, SOCK_DGRAM, 0);
-    if (app.recoverFd >= 0) {
-        sockaddr_un addr{};
-        addr.sun_family = AF_UNIX;
-        std::snprintf(addr.sun_path, sizeof addr.sun_path, "%s", recoverSocketPath().c_str());
-        if (bind(app.recoverFd, reinterpret_cast<sockaddr*>(&addr), sizeof addr) == 0) {
-            GIOChannel* ch = g_io_channel_unix_new(app.recoverFd);
-            g_io_add_watch(ch, G_IO_IN, onRecoverIO, &app);
-            g_io_channel_unref(ch);
-        }
-    }
+    initRecoveryChannel(&app);
 
     app.pet.refreshActivity();
     app.tickId = g_timeout_add(33, onTick, &app);
@@ -144,11 +146,7 @@ int main(int argc, char** argv) {
     if (app.hint) gtk_widget_hide(app.hint);
     if (app.panel) gtk_widget_hide(app.panel);
     if (app.tray) gtk_status_icon_set_visible(app.tray, FALSE);
-    if (app.recoverFd >= 0) {
-        close(app.recoverFd);
-        app.recoverFd = -1;
-    }
-    unlink(recoverSocketPath().c_str());
+    closeRecoveryChannel(&app);
     app.pet.savePrefs();
     if (app.audit) std::fclose(app.audit);
     if (lockfd >= 0) close(lockfd);

@@ -290,6 +290,10 @@ void Companion::release(int clicks, Pt p) {
     auto shownPreview = preview;
     if (p.x != lastPointer.x || p.y != lastPointer.y) drag(p);
     held.reset();
+    // The shown preview is copied above for release validation only. It is
+    // never a persistent decoration of the seated/standing sprite.
+    preview.reset();
+    sillGuide.reset();
     auto strokeReply = std::move(grabStrokeReply);
     grabStrokeReply.reset();
     grabMayStroke = false;

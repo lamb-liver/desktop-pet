@@ -1079,7 +1079,9 @@ int main(int argc, char** argv) {
         seat.drag(seatPointer);
         seatHost.now += 0.05;
         seat.tick();
+        if (!seat.preview || !seat.sillGuide || !seat.panelFrame().guide) return fail("guide shown during drag");
         seat.release(1, seatPointer);
+        if (seat.preview || seat.sillGuide || seat.panelFrame().guide) return fail("guide clears on perch release");
         for (int i = 0; i < 80 && seat.state != PetState::Perched; i++) {
             seatHost.now += 0.05;
             seat.tick();
@@ -1090,6 +1092,15 @@ int main(int argc, char** argv) {
         bool sawPerch = false;
         for (auto& line : seatHost.lines) if (perchLine(line)) sawPerch = true;
         if (seatHost.lines.size() > 1 && !sawPerch) return fail("sill sit prefers perch lines");
+        // Lost support after displaying a valid preview must not preserve the
+        // guide on the falling or standing sprite, either.
+        Pt nextGrab{seat.position.midX(), seat.position.midY()};
+        seat.grab(nextGrab);
+        seat.drag({nextGrab.x + 50, nextGrab.y});
+        if (!seat.preview || !seat.sillGuide) return fail("second drag shows guide");
+        seatHost.wins.clear();
+        seat.release(1, {nextGrab.x + 50, nextGrab.y});
+        if (seat.preview || seat.sillGuide || seat.panelFrame().guide) return fail("guide clears after lost support");
     }
 
     {

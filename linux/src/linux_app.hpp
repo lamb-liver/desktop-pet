@@ -100,6 +100,9 @@ struct LinuxApp {
     GtkWidget* settingsReminderCancel = nullptr;
     GtkWidget* settingsPackStatus = nullptr;
     GtkWidget* settingsSizeStatus = nullptr;
+    GtkWidget* settingsSizeSpin = nullptr;
+    bool settingsUpdating = false;
+    bool settingsOverlap = false;
     GtkWidget* settingsHoyoStatus = nullptr;
     GtkWidget* settingsHoyoButton = nullptr;
     GtkWidget* settingsHoyoUnlink = nullptr;
@@ -113,7 +116,8 @@ struct LinuxApp {
     int hoverIndex = -1;
     int hoverPressed = -1;
     std::string hintText;
-    double hintUntil = 0;
+    double hintUntil = 0, hintSeconds = 0;
+    bool hintDeferredForMenu = false;
     int hintWidth = 240;
     bool talking = false;
     bool dialogueFont = false;
@@ -121,6 +125,10 @@ struct LinuxApp {
     double hintFrac = 1;
     guint tickId = 0, scanId = 0;
     int recoverFd = -1;
+    guint recoverWatch = 0, recoverIdle = 0;
+    GtkWidget* recoveryWindow = nullptr;
+    Atom recoveryAtom = None;
+    Window recoveryOwner = None;
     bool passHotkeyLive = false, hideHotkeyLive = false;
     std::string hotkeyError;
     std::vector<PackListing> menuPacks;
@@ -251,7 +259,8 @@ struct LinuxHost : Host {
             gtk_widget_show_all(app->panel);
             if (GdkWindow* gw = gtk_widget_get_window(app->panel)) {
                 gdk_window_show(gw);
-                gdk_window_raise(gw);
+                if (app->settingsOverlap) gdk_window_lower(gw);
+                else gdk_window_raise(gw);
             }
             place(app->pet.position);
         } else {
@@ -304,13 +313,16 @@ struct LinuxHost : Host {
             gtk_window_move(GTK_WINDOW(app->hint), int(box->x), int(app->rootH - box->maxY()));
         }
         app->hintUntil = mono() + seconds;
+        app->hintSeconds = seconds;
+        app->hintDeferredForMenu = app->pet.menuOpen;
         app->hintWidth = width;
         gtk_window_resize(GTK_WINDOW(app->hint), width, 30);
         app->dialogueFont = glyph == "dialogue";
         app->hintText = text;
         app->hintBattery = battery;
         app->hintFrac = frac;
-        gtk_widget_show(app->hint);
+        if (!app->hintDeferredForMenu) gtk_widget_show(app->hint);
+        else gtk_widget_hide(app->hint);
         shapePass(app->hint, true);
         gtk_widget_queue_draw(app->hint);
     }
@@ -368,4 +380,6 @@ GdkFilterReturn hotkeyFilter(GdkXEvent* xevent, GdkEvent*, gpointer data);
 void showRecovery(LinuxApp* app);
 gboolean onRecoverIO(GIOChannel*, GIOCondition, gpointer data);
 std::string recoverSocketPath();
-void notifyRunningInstance();
+bool notifyRunningInstance();
+void initRecoveryChannel(LinuxApp* app);
+void closeRecoveryChannel(LinuxApp* app);

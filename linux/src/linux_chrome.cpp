@@ -145,7 +145,7 @@ void LinuxHost::syncChrome() {
     bool toward = Product::towardToolbar(c.x, c.y, px + pw / 2.0, app->rootH - py, hx, app->rootH - (hy + hh), hx + hw, app->rootH - hy);
     Product::HoverSample sample;
     sample.now = app->pet.host ? app->pet.host->uptime() : 0;
-    sample.allowed = overlay.showHoverBar && !app->pet.dragged;
+    sample.allowed = overlay.showHoverBar && !app->pet.dragged && !app->settingsOverlap;
     sample.nearCharacter = near;
     sample.onBar = onBar;
     sample.towardBar = toward;
@@ -170,9 +170,51 @@ void LinuxHost::syncChrome() {
     }
 }
 
+// A popup pet is override-redirect and can otherwise paint over its own
+// normal GTK settings window, even when the WM reports settings as active.
+// Lower only our pet when geometrically overlapping a mapped settings window.
+static void keepSettingsUsable(LinuxApp* app) {
+    bool overlap = false;
+    if (app->settingsWindow && gtk_widget_get_mapped(app->settingsWindow) && !app->pet.held) {
+        GdkWindow* settings = gtk_widget_get_window(app->settingsWindow);
+        if (settings && !(gdk_window_get_state(settings) & GDK_WINDOW_STATE_ICONIFIED)) {
+            int x, y, w, h;
+            gtk_window_get_position(GTK_WINDOW(app->settingsWindow), &x, &y);
+            gtk_window_get_size(GTK_WINDOW(app->settingsWindow), &w, &h);
+            Rect frame{double(x), app->rootH - y - h, double(w), double(h)};
+            overlap = app->pet.position.intersects(frame);
+        }
+    }
+    if (overlap == app->settingsOverlap) return;
+    app->settingsOverlap = overlap;
+    GdkWindow* panel = app->panel ? gtk_widget_get_window(app->panel) : nullptr;
+    if (overlap) {
+        if (panel) gdk_window_lower(panel);
+        app->pet.hoverMachine = {};
+        if (app->hover) gtk_widget_hide(app->hover);
+        if (app->hint && gtk_widget_get_visible(app->hint))
+            if (auto* hint = gtk_widget_get_window(app->hint)) gdk_window_lower(hint);
+    } else if (panel && app->pet.pinned && gtk_widget_get_mapped(app->panel)) {
+        gdk_window_raise(panel);
+    }
+}
+
 gboolean onTick(gpointer data) {
     auto* app = static_cast<LinuxApp*>(data);
     app->pet.tick();
+    keepSettingsUsable(app);
+    // A reminder emitted while the menu owns the pointer must not cover the
+    // menu. Its normal display duration begins once the menu is dismissed.
+    if (app->hint && app->hintDeferredForMenu && !app->pet.menuOpen) {
+        app->hintDeferredForMenu = false;
+        if (app->pet.interactive() && gtk_widget_get_visible(app->panel)) {
+            app->hintUntil = mono() + app->hintSeconds;
+            gtk_widget_show(app->hint);
+            LinuxHost::shapePass(app->hint, true);
+            placeChrome(app);
+            gtk_widget_queue_draw(app->hint);
+        }
+    }
     if (app->hint && gtk_widget_get_visible(app->hint)) {
         if (mono() >= app->hintUntil) gtk_widget_hide(app->hint);
         else if (app->talking) {
@@ -181,6 +223,8 @@ gboolean onTick(gpointer data) {
                 gtk_window_move(GTK_WINDOW(app->hint), int(box->x), int(app->rootH - box->maxY()));
             else gtk_widget_hide(app->hint);
         }
+        if (app->settingsOverlap && gtk_widget_get_visible(app->hint))
+            if (auto* hint = gtk_widget_get_window(app->hint)) gdk_window_lower(hint);
     }
     if (app->quitAfter > 0 && mono() - app->start >= app->quitAfter) gtk_main_quit();
     return TRUE;
