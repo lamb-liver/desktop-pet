@@ -156,7 +156,7 @@ void Companion::grab(Pt p) {
     held = Pt{p.x - position.x, p.y - position.y};
     grabPanelW = panelW();
     grabPanelH = panelH();
-    sizeAppliedThisDrag = false;
+
     hop.reset();
     dragMotion.begin(p, host->uptime());
     grabStart = p;
@@ -178,7 +178,7 @@ void Companion::drag(Pt p) {
                                                        shown->spec.id == "seatpat" || shown->spec.id == "seattilt" ||
                                                        shown->spec.id == "sit"));
         // A seated pose cannot stay in the air. Start the held pose at once.
-        if (pack.externalGrab || sway.grip) sway = DragSway{};
+        if (pack.externalGrab || contactClock() || sway.grip) sway = DragSway{};
         lastGrabUpdate = now;
         liftTime = fromSeat ? now - Rules::kHeldPoseDelay : now;
         singleTapUntil = 0;
@@ -203,11 +203,13 @@ void Companion::drag(Pt p) {
     }
     if (next && next->key != screen.key) {
         screen = *next;
-        if (!sizeAppliedThisDrag && (std::abs(screen.scale - 1) > 0.01 || std::abs(panelW() - grabPanelW) > 0.5)) {
+        if (std::abs(panelW()-grabPanelW) > 0.01 || std::abs(panelH()-grabPanelH) > 0.01) {
             Polish::GrabAnchor grab{held->x, held->y, grabPanelW, grabPanelH};
             grab = Polish::rescaleGrab(grab, panelW(), panelH());
             held = Pt{grab.x, grab.y};
-            sizeAppliedThisDrag = true;
+            // The next crossing starts from the current size, even on a return trip.
+            grabPanelW = grab.panelW;
+            grabPanelH = grab.panelH;
         }
     }
     Rect rect = screen.visible;
@@ -266,7 +268,8 @@ void Companion::updateHeldPose(double now) {
             setSample(c, index, false);
         }
     }
-    const double dt = pack.externalGrab ? clampd(now - lastGrabUpdate, 0, 0.05) : 1.0 / 30.0;
+    const bool suspended = pack.externalGrab || contactClock();
+    const double dt = suspended ? clampd(now - lastGrabUpdate, 0, 0.05) : 1.0 / 30.0;
     lastGrabUpdate = now;
     if (prevShown) {
         crossfadeElapsed += dt;
@@ -278,9 +281,9 @@ void Companion::updateHeldPose(double now) {
     }
     double clearance = position.y - floorOrigin(screen.visible);
     double freedom = clampd(clearance / 32, 0, 1);
-    if (pack.externalGrab && motionReduced()) sway = DragSway{};
+    if (suspended && motionReduced()) sway = DragSway{};
     else {
-        if (pack.externalGrab && held) sway.grip = Pt{held->x / panelW(), held->y / panelH()};
+        if (suspended && held) sway.grip = Pt{held->x / panelW(), held->y / panelH()};
         sway.advance(v.dx, dt, true, preview ? 0 : freedom);
     }
     dragTilt = sway.angle;

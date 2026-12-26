@@ -26,6 +26,10 @@ struct Probe : WinHost {
         else WinHost::requestRedraw();
     }
     int buttons() override {return 0;}
+    std::vector<ScreenInfo> simulated;
+    std::vector<ScreenInfo> screens() override {
+        return simulated.empty()?WinHost::screens():simulated;
+    }
     void syncChrome() override {} // No tray or pointer-driven overlays.
     HWND ledge=nullptr,cover=nullptr;
     std::string configDir() override {return U(exeDir()+L"\\probe-"+std::to_wstring(GetCurrentProcessId()));}
@@ -209,6 +213,52 @@ static void perch(Probe& h,Rect area,bool live) {
     p.seat.reset();
 }
 
+// The pointer is injected into Companion, never into the desktop.
+static void dragTest(Probe& h,bool live) {
+    auto& p=h.app->pet;
+    const ScreenInfo original=p.screen;
+    double worst=0,shift=0;
+    for(int width:{108,144,216}) {
+        p.widthPt=width;
+        p.rest(h.clock);
+        auto area=p.screen.visible;
+        p.position={area.midX()-p.panelW()/2,p.floorOrigin(area),p.panelW(),p.panelH()};
+        h.place(p.position);
+        Pt anchor{p.panelW()*.48,p.panelH()*.83};
+        p.grab({p.position.x+anchor.x,p.position.y+anchor.y});
+        h.last=mono();
+        double peak=0,angle=0;
+        int frame=0;
+        for(int i=0;i<90;i++) {
+            Pt target{area.midX()+155*std::sin(i*.22),area.midY()+42*std::sin(i*.15)};
+            p.drag(target);
+            h.frame(live);
+            double x=0,y=0;
+            inverseSprite(.48,.83,p.spriteXform(),x,y);
+            double miss=std::hypot((x-.48)*p.panelW(),(y-.83)*p.panelH());
+            if(miss>peak) {peak=miss;frame=i;}
+            angle=std::max(angle,std::abs(p.dragTilt));
+        }
+        printf("grip width=%d max=%.3f@%d tilt=%.2f\n",width,peak,frame,angle);
+        worst=std::max(worst,peak);
+        p.release(1,p.lastPointer);
+        for(int i=0;i<100 && p.drop;i++) h.frame(false);
+        require(!p.drop,"landing timeout");
+    }
+    p.screen=original;
+    p.rest(h.clock);
+    h.simulated={original,ScreenInfo{"virtual-west","West",{-1600,0,1600,1080},{-1600,0,1600,1080},2}};
+    p.grab({p.position.x+p.panelW()*.48,p.position.y+p.panelH()*.83});
+    for(int i=0;i<20;i++) {
+        h.clock+=1./30;
+        p.drag({i%2?original.visible.midX():-800.,500});
+        double e=std::hypot(p.held->x-.48*p.panelW(),p.held->y-.83*p.panelH());
+        shift=std::max(e,shift);
+    }
+    printf("DPI transitions=20 max=%.3f\n",shift);
+    p.release(1,p.lastPointer);
+    require(shift<.01 && worst<1,"grip drift");
+}
 #include "gait.hpp"
 
 #ifdef C_PREVIEW
@@ -225,9 +275,18 @@ int main(int argc,char** argv) try {
     p.host=&h;
     p.platform=Safety::Platform::Windows;
     require(p.loadPack("macos/pack","macos/Extras"),"pack (run from repo root)");
-    require(p.pack.specCount()==29 && p.pack.hasRightGait(),"expected built-in v0.9.8 pack");
+    require(p.pack.specCount()==29 && p.pack.hasRightGait(),"expected built-in pack");
+    if(argc>=3 && std::string(argv[1])=="--fio") {
+        auto path=U(exeDir()+L"\\phoenix-fantasy");
+        require(p.tryExternalPack(path,p.builtinExtrasDir),"FIO-01 external pack");
+        p.useContactClock=true;
+        require(p.fioClock(),"FIO-01 profile");
+        --argc; ++argv;
+    }
     double started=mono();
-    double fraction=margin(p);
+    bool calibrated=argc>=2 && (std::string(argv[1]).find("gait-runtime")==0 ||
+        std::string(argv[1]).find("drag")==0 || std::string(argv[1])=="seat");
+    double fraction=calibrated ? 0 : margin(p);
     if(argc==2 && std::string(argv[1])=="--measure-margin") {
         printf("scan_ms=%.1f margin_px=%d\n",(mono()-started)*1000,
                int(std::lround(fraction*p.pack.manifest.frameWidth)));
@@ -256,7 +315,10 @@ int main(int argc,char** argv) try {
     ShowWindow(app.panel,SW_SHOWNOACTIVATE);
     Rect area=p.screen.visible;
     printf("screens=%zu scale=%.3f work=%.0fx%.0f right=%d\n",h.screens().size(),p.screen.scale,area.w,area.h,p.pack.hasRightGait());
-    if(argc==2 && std::string(argv[1]).find("gait")==0) {
+    if(argc==2 && std::string(argv[1]).find("drag")==0) {
+        p.useContactClock=true;
+        dragTest(h,std::string(argv[1])=="drag-live");
+    } else if(argc==2 && std::string(argv[1]).find("gait")==0) {
         if(std::string(argv[1])=="gait-dpi") {
             for(double scale:{1.,1.25,1.5,1.75,2.}) {
                 p.screen.scale=scale;
@@ -264,6 +326,8 @@ int main(int argc,char** argv) try {
                 testGait(h,area,"gait-dpi",fraction);
             }
         } else testGait(h,area,argv[1],fraction);
+    } else if(argc==2 && std::string(argv[1])=="seat") {
+        for(int width:{108,144,216}) {p.widthPt=width; perch(h,area,false);}
     } else for(int width:{108,144,216}) {
         p.widthPt=width;
         bool live=argc==2 && std::string(argv[1])=="live";

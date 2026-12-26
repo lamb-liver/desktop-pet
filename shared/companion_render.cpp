@@ -34,7 +34,7 @@ SpriteXform Companion::spriteXform() const {
     xf.scaleX = squash.scaleX;
     xf.scaleY = squash.scaleY;
     xf.tiltDeg = dragTilt;
-    if (pack.externalGrab && sway.grip && position.h > 0 && position.w > 0) {
+    if (sway.grip && position.h > 0 && position.w > 0) {
         xf.grip = sway.grip;
         xf.aspect = position.w / position.h;
     }

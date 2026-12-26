@@ -8,9 +8,9 @@ struct Preview {
     Probe host;
     Rect work;
     HWND dialog=nullptr;
-    double fraction=0,pending=-1,deadline=0;
+    double pending=-1,deadline=0;
     bool paused=false,restart=true,manual=false,left=false,done=false;
-    int route=0;
+    int route=0,dragTick=0;
     std::wstring status;
 
     void message(std::wstring text) {
@@ -27,8 +27,14 @@ struct Preview {
         // Loading may take seconds on the first read. Only the worker
         // touches Companion until get() returns. HWND work stays here.
         for(int id=102;id<=107;id++) EnableWindow(GetDlgItem(dialog,id),FALSE);
-        auto loading=std::async(std::launch::async,[&p]() {
-            return p.loadPack(U(exeDir()+L"\\pack"),U(exeDir()+L"\\Extras"));
+        const auto folder=exeDir()+L"\\phoenix-fantasy";
+        const bool fio=dirExists(folder) && MessageBoxW(dialog,
+            L"要測試菲歐妮・空想症候群嗎？選「否」使用德蕾琪娜。",
+            L"選擇測試角色",MB_YESNO|MB_ICONQUESTION)==IDYES;
+        SetWindowTextW(dialog,fio ? L"菲歐妮  ·  0.10.2 動作實測" : L"德蕾琪娜  ·  0.10.2 動作實測");
+        auto loading=std::async(std::launch::async,[&p,folder,fio]() {
+            if(!p.loadPack(U(exeDir()+L"\\pack"),U(exeDir()+L"\\Extras"))) return false;
+            return !fio || p.tryExternalPack(U(folder),p.builtinExtrasDir);
         });
         while(loading.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready) {
             MSG msg;
@@ -44,10 +50,8 @@ struct Preview {
         }
         require(loading.get(),"pack / Extras");
         for(int id=102;id<=107;id++) EnableWindow(GetDlgItem(dialog,id),TRUE);
-        require(p.pack.specCount()==29 && p.pack.hasRightGait(),"v0.9.8 pack");
-        // Measured by the packager against the exact bundled assets.
-        fraction=double(C_MARGIN_PX)/p.pack.manifest.frameWidth;
-        require(fraction>=0 && fraction<.5,"invalid margin");
+        p.useContactClock=true;
+        require(fio ? p.fioClock() : p.contactClock(),"Unexpected gait profile / FIO-01 contact");
         p.seenIntro=true;
         p.start(host.clock);
         p.mode=CompanionMode::Free;
@@ -98,13 +102,18 @@ struct Preview {
         int widths[]={108,144,216};
         p.widthPt=widths[std::clamp(int(SendDlgItemMessageW(dialog,103,CB_GETCURSEL,0,0)),0,2)];
         host.ledge=nullptr;
+        if(p.held) p.release(1,p.lastPointer);
+        p.sway=DragSway{};
+        p.dragTilt=0;
+        dragTick=0;
         p.seat.reset();
         p.stayOnSill=p.insideShelf=false;
         p.cancelPendingTurn();
         p.rest(host.clock);
-        host.batch=route==4 || IsDlgButtonChecked(dialog,104)!=BST_CHECKED;
+        host.batch=route==4;
+        p.useContactClock=route!=4 && IsDlgButtonChecked(dialog,104)!=BST_CHECKED;
         EnableWindow(GetDlgItem(dialog,104),route!=4);
-        EnableWindow(GetDlgItem(dialog,105),route!=4);
+        EnableWindow(GetDlgItem(dialog,105),route<4);
         SetDlgItemTextW(dialog,108,route==4?L"拖動面板試坐窗沿。靠近邊界時會暫時隱藏角色。":
             L"角色在桌面下方自動來回走動。切換選項會重新播放。");
         ShowWindow(app.panel,SW_SHOWNOACTIVATE);
@@ -119,8 +128,13 @@ struct Preview {
             follow();
             return;
         }
-        double extra=route && host.batch?std::max(0.,std::floor(fraction*p.panelW())-std::ceil(4*p.screen.scale)):0;
-        p.screen.visible={work.x-extra,work.y,work.w+2*extra,work.h};
+        if(route==5) {
+            p.screen.visible=work;
+            p.position={work.midX()-p.panelW()/2,p.floorOrigin(work),p.panelW(),p.panelH()};
+            host.place(p.position);
+            return;
+        }
+        p.screen.visible=work;
         auto area=p.screen.visible;
         double speed=p.strideSpeed(),maxX=area.maxX()-p.panelW();
         left=route==1;
@@ -131,7 +145,6 @@ struct Preview {
         host.WinHost::place(p.position);
         require(p.planWalk(left?area.x:maxX,area,host.clock),"screen size");
         host.dirty=true;
-        if(host.batch) presentStep(host);
     }
     void step() {
         auto& p=app.pet;
@@ -147,6 +160,18 @@ struct Preview {
             message(p.state==PetState::SitDown?L"坐下中":L"坐窗沿    ·    跟隨控制面板");
             return;
         }
+        if(route==5) {
+            const int i=dragTick++;
+            if(!i) p.grab({p.position.x+p.panelW()*.48,p.position.y+p.panelH()*.83});
+            host.clock+=dt;
+            if(i<90) p.drag({work.midX()+155*std::sin(i*.22),work.midY()+42*std::sin(i*.15)});
+            else if(i==90) p.release(1,p.lastPointer);
+            host.advance();
+            message(std::wstring(p.useContactClock?L"候選版    ":L"原版    ")+
+                (i<90?L"模擬拖曳":p.drop?L"放手落地":L"站穩"));
+            if(i>120 && !p.drop) restart=true;
+            return;
+        }
         Rect area=p.screen.visible;
         if(!p.walking() && !p.deferredWalk) {
             left=!left;
@@ -159,11 +184,10 @@ struct Preview {
             bool home=(route==1 || route==2) && left!=(route==1);
             if(pending<0 && (manual || (!route && progress>=p.strideSpeed() && p.shownIndex%9>=6)
                     || (home && p.walkElapsed>=1.2))) pending=host.clock;
-            if(pending>=0 && (!host.batch || p.shownIndex%9<6 || host.clock-pending>=.25)) {
+            if(pending>=0) {
                 double destination=left?area.maxX()-p.panelW():area.x;
                 if(std::abs(destination-p.position.x)>p.strideSpeed()*1.2+2) {
-                    Run metrics;
-                    requestTurn(host,area,destination,true,host.batch,metrics);
+                    require(p.planWalk(destination,area,host.clock),"reverse request");
                     left=!left;
                     pending=-1;
                     manual=false;
@@ -172,9 +196,8 @@ struct Preview {
         }
         host.clock+=dt;
         host.advance();
-        if(host.batch) presentStep(host);
-        std::wstring label=host.batch?L"C 線優化    ":L"原版對照    ";
-        if(manual || pending>=0) label+=L"準備反向";
+        std::wstring label=p.useContactClock?L"0.10.2 候選    ":L"原版對照    ";
+        if(manual || pending>=0 || (p.deferredWalk && p.state==PetState::Walk)) label+=L"準備反向";
         else if(p.state==PetState::StopWalk) label+=L"收步";
         else if(p.state==PetState::StartWalk) label+=L"起步";
         else if(p.state==PetState::Walk) label+=p.facingLeft?L"←  向左走":L"向右走  →";
@@ -187,10 +210,10 @@ static INT_PTR CALLBACK controller(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     auto d=reinterpret_cast<Preview*>(GetWindowLongPtrW(w,DWLP_USER));
     if(msg==WM_INITDIALOG) {
         SetWindowLongPtrW(w,DWLP_USER,lp);
-        for(auto item:{L"途中折返",L"靠左邊折返",L"靠右邊折返",L"長距離直走",L"坐窗沿"})
+        for(auto item:{L"途中折返",L"靠左邊折返",L"靠右邊折返",L"長距離直走",L"坐窗沿",L"抓起與放手"})
             SendDlgItemMessageW(w,102,CB_ADDSTRING,0,LPARAM(item));
         for(auto item:{L"小",L"中",L"大"}) SendDlgItemMessageW(w,103,CB_ADDSTRING,0,LPARAM(item));
-        SendDlgItemMessageW(w,102,CB_SETCURSEL,3,0);
+        SendDlgItemMessageW(w,102,CB_SETCURSEL,0,0);
         SendDlgItemMessageW(w,103,CB_SETCURSEL,1,0);
         return TRUE;
     }

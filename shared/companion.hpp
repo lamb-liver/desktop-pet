@@ -187,7 +187,16 @@ struct Companion {
     double lastCursorSpeed = 0;
     double pettingDwell = 0;
     double grabPanelW = 144, grabPanelH = 156;
-    bool sizeAppliedThisDrag = false;
+
+    // Only measured profiles opt in. Other external packs retain their timing.
+    bool fioClock() const;
+    bool useContactClock = false;
+    bool contactClock() const {
+        if (fioClock()) return true;
+        return useContactClock && packDir == builtinPackDir && pack.hasRightGait() &&
+               pack.manifest.frameWidth == 288 && pack.manifest.frameHeight == 312 &&
+               pack.manifest.fps == 15;
+    }
     LoadedClip* shown = nullptr;
     LoadedClip* prevShown = nullptr;
     int shownIndex = 0, prevIndex = 0;

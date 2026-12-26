@@ -1,3 +1,4 @@
+#include "contact_clock.hpp"
 #include "companion.hpp"
 #include "motion.hpp"
 #include "rules.hpp"
@@ -45,7 +46,19 @@ std::string Companion::playbackID(const std::string& id) const {
     return id;
 }
 
-double Companion::strideSpeed() const { return 50.6 * panelW() / 144.0; }
+bool Companion::fioClock() const {
+    if (!useContactClock || packDir == builtinPackDir || pack.specCount()!=26 ||
+        pack.manifest.frameWidth!=288 || pack.manifest.frameHeight!=346 ||
+        pack.manifest.fps!=15 ||
+        !pack.matchesGait("start",24,false) || !pack.matchesGait("rightstart",24,false) ||
+        !pack.matchesGait("walk",18,true) || !pack.matchesGait("rightwalk",18,true) ||
+        !pack.matchesGait("stop",18,false) || !pack.matchesGait("rightstop",18,false)) return false;
+    return pack.characterId=="phoenix-fantasy" && pack.characterVersion=="0.10.0";
+}
+
+double Companion::strideSpeed() const {
+    return (fioClock() ? ContactClock::fioFrame * ContactClock::fps : ContactClock::speed) * panelW() / 288.;
+}
 
 void Companion::setSample(LoadedClip& clip, int index, bool flip) {
     shown = &clip;
@@ -97,7 +110,20 @@ void Companion::enterState(PetState next, const std::string& clip, double now, i
         shown->spec.id != c.spec.id && !shown->mask.empty() && !c.mask.empty()) {
         target = closestFrame(0, c.spec.frames - 1, 1);
     }
-    if (next == PetState::StopWalk && firstFrame == 0 && shown && !shown->mask.empty() && !c.mask.empty()) {
+    if (next == PetState::StopWalk && firstFrame == 0 && state == PetState::Walk &&
+        shown && contactClock()) {
+        const int phase = shownIndex % ContactClock::halfCycle;
+        target = ContactClock::stopPose(phase, facingLeft, fioClock());
+        if (deferredWalk && phase>0 && phase<6) {
+            // Anchor the first brake pose to the foot currently on the desktop.
+            const double offset = ContactClock::stopping(target,facingLeft,fioClock()) -
+                                  ContactClock::stride(phase,facingLeft,fioClock());
+            double x = std::round(position.x) + (facingLeft ? -1 : 1) *
+                       offset * panelW() / pack.manifest.frameWidth;
+            position.x = clampd(x,screen.visible.minX(),screen.visible.maxX()-panelW());
+            if (host) host->place(position);
+        }
+    } else if (next == PetState::StopWalk && firstFrame == 0 && shown && !shown->mask.empty() && !c.mask.empty()) {
         bool early = state == PetState::StartWalk && shownIndex < 8;
         int lo = early ? 10 : 0;
         int hi = std::min(c.spec.frames - 1, early ? 17 : 9);

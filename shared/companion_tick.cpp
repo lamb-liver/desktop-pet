@@ -1,3 +1,4 @@
+#include "contact_clock.hpp"
 #include "companion.hpp"
 #include "motion.hpp"
 #include "rules.hpp"
@@ -60,7 +61,9 @@ void Companion::tick() {
     }
     std::string asset = playbackID(activeClipID);
     LoadedClip& clip = pack.clip(asset);
-    if (drop || hop) clipTime += std::min(playback, 0.05);
+    const bool sync = state == PetState::Walk && walkGoal && contactClock();
+    if (sync) clipTime = std::min(walkElapsed + dt, walkCycles * 0.6);
+    else if (drop || hop) clipTime += std::min(playback, 0.05);
     else if (state == PetState::StartWalk || state == PetState::StopWalk) clipTime += dt;
     else if (state == PetState::Walk) clipTime += dt * stridePlaybackRate(walkSpeed, strideSpeed());
     else clipTime += playback;
@@ -76,11 +79,15 @@ void Companion::tick() {
         double last = 2 * end + hold;
         finished = t >= last;
         frameIndex = int(std::lround(std::max(0.0, std::min(end, std::min(t, last - t)))));
+    } else if (sync) {
+        frameIndex = ContactClock::frame(clipTime) % clip.spec.frames;
     } else if (clip.spec.loop) {
         frameIndex = (phaseOffset + int(std::fmod(clipTime, dur) * clip.spec.fps)) % std::max(1, clip.spec.frames);
     } else {
-        finished = clipTime >= dur;
-        frameIndex = std::min(clip.spec.frames - 1, int(clipTime * clip.spec.fps));
+        const bool locked = (state == PetState::StartWalk || state == PetState::StopWalk) && contactClock();
+        int sample = locked ? ContactClock::frame(clipTime) : int(clipTime * clip.spec.fps);
+        finished = locked ? sample >= clip.spec.frames : clipTime >= dur;
+        frameIndex = std::min(clip.spec.frames - 1, sample);
     }
     if (prevShown) {
         crossfadeElapsed += playback;
@@ -292,20 +299,32 @@ void Companion::tick() {
         double ease = walkEaseFactor(walkElapsed, remainingTime);
         double edgeRemain = facingLeft ? position.x - area.minX() : area.maxX() - panelW() - position.x;
         if (walkGoal) edgeRemain = std::min(edgeRemain, std::abs(*walkGoal - position.x));
-        double factor = std::max(0.16, ease * edgeApproachFactor(edgeRemain, panelW()));
+        // Start and stop already contain acceleration. A second ramp here
+        // would hold the first walking pose for several hundred milliseconds.
+        double factor = sync ? 1.0 : std::max(0.16, ease * edgeApproachFactor(edgeRemain, panelW()));
         walkSpeed = strideSpeed() * factor;
         walkElapsed = std::min(travelTime, walkElapsed + dt * factor);
-        position.x = clampd(walkOrigin + sign * walkSpan * (walkElapsed / std::max(0.001, travelTime)), area.minX(), area.maxX() - panelW());
-        host->place(position);
+        double travel = sync ? ContactClock::stride(ContactClock::frame(walkElapsed),facingLeft,fioClock())
+                                   * panelW() / pack.manifest.frameWidth
+                             : walkSpan * (walkElapsed / travelTime);
+        double x = clampd(walkOrigin + sign * travel, area.minX(), area.maxX() - panelW());
+        if (x != position.x) {
+            position.x = x;
+            host->place(position);
+        }
+        if (sync && deferredWalk && frameIndex % ContactClock::halfCycle < 6) {
+            enterState(PetState::StopWalk, "stop", now);
+            break;
+        }
         walkCyclesDone = int(walkElapsed / 0.6);
         int cyclesLeft = std::max(0, walkCycles - walkCyclesDone);
-        if (!midWalkPaused && !visit && walkCyclesDone >= 1 && cyclesLeft >= 1 &&
+        if (!deferredWalk && !midWalkPaused && !visit && walkCyclesDone >= 1 && cyclesLeft >= 1 &&
             companionRnd(0, 1) < midWalkPauseChance(life.mood, walkCyclesDone, cyclesLeft) * dt * 1.8) {
             midWalkPaused = true;
             enterState(PetState::StopWalk, "stop", now);
             break;
         }
-        if (walkElapsed >= travelTime) enterState(PetState::StopWalk, "stop", now);
+        if (walkElapsed >= travelTime - (sync ? 1e-8 : 0)) enterState(PetState::StopWalk, "stop", now);
         break;
     }
     case PetState::Idle:

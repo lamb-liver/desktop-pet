@@ -1,8 +1,11 @@
 #pragma once
-// Test-only, for the built-in 15 fps pack. Sample the planted forefoot
+// Test-only, for the two 15 fps packs. Sample the planted forefoot
 // and heel as two distinct runs one pixel above the shoe's bottom.
 static double sole(const Companion& p,bool trailing=false,int row=301,int frame=-1) {
     const auto& im=p.shown->images.at(frame<0?p.shownIndex:frame);
+    bool fio=im.h==346;
+    bool check=row==300;
+    if(fio) row=check?334:333;
     std::vector<int> edges;
     bool solid=false;
     for(int u=0;u<im.w;u++) {
@@ -11,11 +14,13 @@ static double sole(const Companion& p,bool trailing=false,int row=301,int frame=
         if(solid!=ink) edges.push_back(u);
         solid=ink;
     }
-    require(edges.size()>=4 && edges[3]-edges[0]<=36,"unrecognized contact");
-    bool landing=row==300 && edges.size()==8 && p.state!=PetState::StopWalk &&
+    require(edges.size()>=4 && (fio || edges[3]-edges[0]<=36),"unrecognized contact");
+    bool landing=(fio || check) && edges.size()==8 && p.state!=PetState::StopWalk &&
         (p.state==PetState::Walk?p.shownIndex%9==8:p.shownIndex==23);
     int k=(trailing || landing) && edges.size()==8?4:0;
-    double centre=(edges[k]+edges[k+3])*.5;
+    // FIO's back heel merges with the landing shoe during braking.
+    // Track leading boundaries of the two sole runs up to toe-off.
+    double centre=(edges[k]+edges[k+(fio?2:3)])*.5;
     return (p.facingLeft?centre:im.w-centre)*p.panelW()/im.w;
 }
 
@@ -183,7 +188,14 @@ static Run reverseRun(Probe& h,Rect area,bool left,int at,bool trial,bool live,d
             requestTurn(h,area,centre-sign*speed*1.8,at>=0,trial,r);
             requested=true;
         }
+        const bool queued=p.useContactClock && p.state==PetState::Walk && p.deferredWalk.has_value();
+        double plant=queued ? before+sole(p) : 0;
         h.frame(live);
+        if(queued && p.state==PetState::StopWalk) {
+            r.stopIndex=p.shownIndex;
+            r.delay=h.clock-pending;
+            r.transition=std::abs(bounds(h.app->panel).x+sole(p,true)-plant);
+        }
         if(trial) presentStep(h);
         double x=bounds(h.app->panel).x;
         require(x>=area.x-.5 && x+p.panelW()<=area.maxX()+.5,"outside");
@@ -199,7 +211,7 @@ static Run reverseRun(Probe& h,Rect area,bool left,int at,bool trial,bool live,d
         else r.begin.last=-1;
         if(p.state==PetState::Walk) r.cruise.sample(p,x);
         else r.cruise.last=-1;
-        if(p.state==PetState::StopWalk && p.shownIndex<=10) r.stop.sample(p,x);
+        if(p.state==PetState::StopWalk && p.shownIndex<=(p.pack.manifest.frameHeight==346?9:10)) r.stop.sample(p,x);
         else r.stop.last=-1;
         if(requested && !returning && p.state==PetState::StartWalk) {
             require(p.facingLeft!=left && p.walkGoal.has_value(),"wrong direction");
@@ -215,9 +227,9 @@ static Run reverseRun(Probe& h,Rect area,bool left,int at,bool trial,bool live,d
                 p.screen.visible=work;
             }
             h.batch=false;
-            printf("%d %c at=%d %s entry=%d switch=%.2f start=%.2f walk=%.2f@%d hold=%.0f stop=%.2f jump=%.0f goal=%.2f groups=%d delay=%.3f check=%.2f\n",
-                p.widthPt,left?'L':'R',at,trial?"trial":"stock",r.stopIndex,r.transition,
-                r.begin.peak,r.cruise.peak,r.cruise.frame,r.cruise.hold,r.stop.peak,r.maxJump,r.goalError,r.cruise.groups,r.delay,r.cruise.independent);
+            printf("%d %c at=%d %s entry=%d switch=%.2f start=%.2f walk=%.2f@%d hold=%.0f stop=%.2f@%d jump=%.0f goal=%.2f groups=%d delay=%.3f check=%.2f\n",
+                p.widthPt,left?'L':'R',at,trial?"trial":p.useContactClock?"runtime":"stock",r.stopIndex,r.transition,
+                r.begin.peak,r.cruise.peak,r.cruise.frame,r.cruise.hold,r.stop.peak,r.stop.frame,r.maxJump,r.goalError,r.cruise.groups,r.delay,r.cruise.independent);
             return r;
         }
     }
@@ -226,16 +238,26 @@ static Run reverseRun(Probe& h,Rect area,bool left,int at,bool trial,bool live,d
 
 static void testGait(Probe& h,Rect area,std::string mode,double fraction) {
     bool edge=mode=="gait-edge" || mode=="gait-edge-live";
-    bool live=mode=="gait-live" || mode=="gait-edge-live";
+    bool runtime=mode=="gait-runtime" || mode=="gait-runtime-live";
+    bool live=mode=="gait-live" || mode=="gait-edge-live" || mode=="gait-runtime-live";
     for(int width:{108,144,216}) {
         if(live && width!=144) continue;
         h.app->pet.widthPt=width;
         for(bool left:{true,false}) for(int at=edge?-2:-1;at<(edge?-1:18);at++) {
             if(live && !edge && at!=6) continue;
             if(mode=="gait-dpi" && at!=6 && at!=14 && at!=-1) continue;
+            h.app->pet.useContactClock=false;
             Run a=reverseRun(h,area,left,at,false,live);
             double safe=std::max(0.,std::floor(fraction*h.app->pet.panelW())-std::ceil(4*h.app->pet.screen.scale));
-            Run b=reverseRun(h,area,left,at,true,live,edge?safe:0);
+            h.app->pet.useContactClock=runtime;
+            Run b=reverseRun(h,area,left,at,!runtime,live,edge?safe:0);
+            if(runtime) {
+                require(b.cruise.groups>=2 && b.begin.observations && b.stop.observations,"missing contacts");
+                require(b.cruise.hold==0 && b.cruise.peak<=1.01 && b.cruise.independent<=2 &&
+                        b.begin.peak<=1.01 && b.stop.peak<=1.25 && b.transition<=1.5 &&
+                        b.delay<=.30 && (at<0 || b.stopIndex>=0),"runtime foot contact");
+                continue;
+            }
             require(b.cruise.groups>=2 && b.begin.observations && b.stop.observations,"missing contacts");
             require(b.cruise.hold==0 && b.cruise.peak<=1.01 && b.cruise.independent<=2 &&
                     b.begin.peak<=1.01 && b.stop.peak<=1.01,"stance slip");

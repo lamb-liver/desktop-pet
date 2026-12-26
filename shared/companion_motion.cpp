@@ -1,3 +1,4 @@
+#include "contact_clock.hpp"
 #include "companion.hpp"
 #include "motion.hpp"
 #include "rules.hpp"
@@ -295,6 +296,10 @@ bool Companion::planWalk(double x, const Rect& area, double now) {
         pendingWalkLeft = wantLeft;
         deferredWalk = goal;
         turnWait = 0.22;
+        // With the stance foot already behind the available stop poses,
+        // finish this contact before handing over to the other foot.
+        if (state == PetState::Walk && contactClock() && shownIndex % ContactClock::halfCycle >= 6)
+            return true;
         if (state != PetState::StopWalk) enterState(PetState::StopWalk, "stop", host ? host->uptime() : 0);
         return true;
     }
@@ -310,6 +315,12 @@ bool Companion::planWalk(double x, const Rect& area, double now) {
     double stride = strideSpeed() * 0.6;
     double edges = facingLeft ? position.x - area.minX() : right - position.x;
     double fixed = strideSpeed() * 36 / 30;
+    if (contactClock()) {
+        // Reserve the measured braking span, so the goal clamp cannot
+        // truncate the last planted frame or snap back when it finishes.
+        fixed = strideSpeed()*26/30 + ContactClock::stopping(10,facingLeft,fioClock()) *
+                panelW()/pack.manifest.frameWidth;
+    }
     int count = int(std::max(0.0, std::round((std::abs(delta) - fixed) / stride)));
     walkCycles = std::min(count, int(std::max(0.0, std::floor((edges - fixed) / stride))));
     double sign = facingLeft ? -1 : 1;
@@ -349,7 +360,18 @@ void Companion::rest(double now) {
 void Companion::advanceGait(const std::string& clip, const Rect& area) {
     LoadedClip& specClip = shown ? *shown : pack.clip(clip);
     double f = std::min(clipTime, double(specClip.spec.frames) / specClip.spec.fps) * 30.0;
-    double d = gaitTravel(clip, f) - gaitTravel(clip, gaitClipTime);
+    const bool sync = contactClock();
+    auto displacement = [&](double time) {
+        if (!sync) return gaitTravel(clip,time);
+        const int i=ContactClock::frame(time/30.);
+        const bool fio=fioClock();
+        const double units=0.19*30/(fio ? ContactClock::fioFrame*ContactClock::fps : ContactClock::speed);
+        if (clip=="stop") return ContactClock::stopping(i,facingLeft,fio)*units;
+        // The last nine start frames match the first walking stance.
+        if (i>=15) return gaitTravel("start",30)+ContactClock::stride(i-15,facingLeft,fio)*units;
+        return gaitTravel(clip,i*2.);
+    };
+    double d = displacement(f) - displacement(gaitClipTime);
     gaitClipTime = f;
     if (d <= 0) return;
     double ptPerUnit = strideSpeed() / (0.19 * 30.0);
