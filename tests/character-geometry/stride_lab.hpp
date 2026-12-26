@@ -167,7 +167,7 @@ struct StrideLab {
         p.shownIndex=p.frameIndex=p.phaseOffset=best;
         p.clipTime=best/15.;
         p.gaitClipTime=best*2;
-        if(balanced()) p.turnWait=.10;
+        if(balanced() && p.deferredWalk) p.deferredWalk->remaining=.10;
         return true;
     }
 };
