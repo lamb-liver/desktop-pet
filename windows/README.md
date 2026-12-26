@@ -1,6 +1,6 @@
-# 桌寵 0.10.4 · Windows
+# 桌寵 0.10.5 · Windows
 
-Win32 x64 分層視窗、系統匣、認證管理員、WinHTTP。版本字串 `0.10.4`。需求：Windows 10 1703 以上或 Windows 11，64 位元。資訊清單宣告 Per-Monitor V2 DPI。
+Win32 x64 分層視窗、系統匣、認證管理員、WinHTTP。版本字串 `0.10.5`。需求：Windows 10 1703 以上或 Windows 11，64 位元。資訊清單宣告 Per-Monitor V2 DPI。
 
 與 macOS 共用 `macos/pack` 與 `macos/Extras`。`DesktopPet.exe` 必須與 `pack`、`Extras` 放在同一層。
 
@@ -86,10 +86,11 @@ HoYoLAB 連動入口在系統匣「提醒與電量」。需填 UID、伺服器�
 先在系統匣「提醒與電量」選「解除 HoYoLAB 連動」，確認沒有錯誤提示。若認證管理員或設定檔仍有舊資料：
 
 1. 從系統匣結束桌寵。
-2. 開啟「認證管理員 → Windows 認證」，刪除 `local.dereqina3d.hoyolab/ltuid_v2` 與 `local.dereqina3d.hoyolab/ltoken_v2`。或在命令提示字元：
+2. 開啟「認證管理員 → Windows 認證」，刪除桌寵專用的 `local.dereqina3d.hoyolab/credentials.v1`（v0.10.3 及後續主線）及舊版的 `local.dereqina3d.hoyolab/ltuid_v2`、`local.dereqina3d.hoyolab/ltoken_v2`。或在命令提示字元：
 
 ```bat
 cmdkey /list | findstr dereqina
+cmdkey /delete:local.dereqina3d.hoyolab/credentials.v1
 cmdkey /delete:local.dereqina3d.hoyolab/ltuid_v2
 cmdkey /delete:local.dereqina3d.hoyolab/ltoken_v2
 ```

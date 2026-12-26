@@ -28,6 +28,8 @@ void Companion::applyProtection(bool hide, double now, bool immediate) {
         pack.trimCache();
         held.reset();
         dragged = false;
+        preview.reset();
+        sillGuide.reset();
         grabSpeech.end();
         queuedAction.reset();
         singleTapUntil = 0;

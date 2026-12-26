@@ -1,6 +1,6 @@
-# 桌寵 0.10.4 · Linux
+# 桌寵 0.10.5 · Linux
 
-C++17、GTK 3、Cairo、Xlib（EWMH）。版本字串 `0.10.4`。與 macOS 共用 `macos/pack` 與 `macos/Extras`。
+C++17、GTK 3、Cairo、Xlib（EWMH）。版本字串 `0.10.5`。與 macOS 共用 `macos/pack` 與 `macos/Extras`。
 
 程式啟動時執行 `gdk_set_allowed_backends("x11")`，只走 X11。Wayland 工作階段必須提供 XWayland；沒有 XWayland 時無法啟動。原生 Wayland 的窗沿、全螢幕與全域快捷鍵不在支援範圍。
 
@@ -70,7 +70,7 @@ bash tests/smoke_x11.sh
 ## 操作
 
 - 系統匣圖示、角色右鍵，或懸停工具列開啟選單。
-- 設定視窗分頁為一般、外觀、行為、桌面、提醒、支援。
+- 設定視窗分頁為一般、外觀、角色與台詞、行為、桌面、提醒、支援。外觀顯示畫布寬度與預設尺寸，提醒頁即時顯示目前提醒並可取消。
 - 拖到窗沿可坐下；點貝雷帽、頭、衣袖、靴子或身體有不同反應；雙擊伸懶腰。同區 3 秒內連點三次起，才可能輕輕應一聲。
 - 可選 25／45 分鐘提醒、手動輸入目前電量、遊戲與全螢幕避讓、電池省電。
 - 全域快捷鍵預設未指定。可在「設定 → 一般」設定或按「清除快捷鍵」。註冊失敗的快捷鍵不會出現在選單上。
@@ -79,7 +79,7 @@ HoYoLAB 連動入口在「設定 → 提醒」與「提醒與電量」選單。�
 
 ## 恢復控制
 
-同一時間只會有一個行程。再次執行 `desktop-pet` 會通知既有行程，並跳出「桌寵 · 恢復控制」：
+同一使用者執行階段只會有一個行程。若 Unix socket 無法使用，同一 X11 工作階段會改用 X11 訊息喚起既有程式；無法通知時會顯示錯誤。再次執行 `desktop-pet` 會通知既有行程，並跳出「桌寵 · 恢復控制」：
 
 - 顯示角色
 - 恢復互動
@@ -89,7 +89,7 @@ HoYoLAB 連動入口在「設定 → 提醒」與「提醒與電量」選單。�
 
 ## 影格包
 
-「設定 → 支援」可「選擇影格包…」或「回到內建素材」。自備包須符合 `dereqina-3d-pack-v1` 與必要片段。載入失敗時保留目前角色。
+「設定 → 角色與台詞」可直接選擇含 manifest.json 的角色包資料夾，或切回德蕾琪娜；有效的外部包也會記住路徑。自備包須符合 `dereqina-3d-pack-v1` 與必要片段。載入失敗時保留目前角色。
 
 只有與內建包 manifest 完全相同時，才會再載入 `Extras`。
 
@@ -114,7 +114,7 @@ HoYoLAB 連動入口在「設定 → 提醒」與「提醒與電量」選單。�
 再執行一次，選「恢復互動」。穿透生效時角色與工具列都不會攔截滑鼠。
 
 **外部影格包載入失敗**  
-對話框提供「回到內建素材」。也可在「設定 → 支援」按同一按鈕。
+對話框提供「回到內建素材」。也可在「設定 → 角色與台詞」切回內建德蕾琪娜。
 
 **Wayland 下無法啟動或無法坐窗沿**  
 確認工作階段有 XWayland，且 `echo $DISPLAY` 有值。本版不支援純 Wayland。
@@ -124,14 +124,7 @@ HoYoLAB 連動入口在「設定 → 提醒」與「提醒與電量」選單。�
 先在「設定 → 提醒」或「提醒與電量」選「解除 HoYoLAB 連動」，確認沒有錯誤提示。若密鑰庫或設定檔仍有舊資料：
 
 1. 結束 `desktop-pet`。
-2. 在「密碼與金鑰」或發行版的密鑰庫工具中，刪除標籤為 `Dereqina HoYoLAB` 的項目。若已安裝 `secret-tool`：
-
-```sh
-secret-tool clear account ltuid_v2
-secret-tool clear account ltoken_v2
-secret-tool search account ltuid_v2
-secret-tool search account ltoken_v2
-```
+2. 在「密碼與金鑰」或發行版的密鑰庫工具中，刪除桌寵專用的 `Dereqina HoYoLAB` 項目（schema `local.dereqina3d.hoyolab`）。v0.10.3 及後續主線使用合併憑證 `credentials.v1`，舊版可能另有 `ltuid_v2`、`ltoken_v2`。請核對服務名稱與標籤後再刪除，不要清除其他程式的同名帳號項目。
 
 3. 若曾用 `--autostart`，刪除自動啟動項目。
 4. 刪除程式、設定與桌面項目：
@@ -142,7 +135,11 @@ rm -f "$HOME/.local/share/applications/dereqina-pet.desktop"
 rm -f "$HOME/.config/autostart/dereqina-pet.desktop"
 rm -f "$HOME/.local/share/icons/hicolor/256x256/apps/dereqina-pet.png"
 rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/dereqina-pet"
+# 以下會刪除外部角色包與其他使用者資料，需保留時先備份。
+rm -rf "${XDG_DATA_HOME:-$HOME/.local/share}/dereqina-pet"
 ```
+
+若下載檔與解壓目錄仍保留，可自行刪除；重新安裝時不必保留舊的程式資料夾。
 
 ## 授權
 

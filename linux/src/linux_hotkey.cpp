@@ -85,9 +85,31 @@ void registerHotkeys(LinuxApp* app) {
     if (app->pet.hideHotkey.assigned && !hideOK) app->hotkeyError += "收起快捷鍵：" + hideErr;
 }
 
+static void queueRecovery(LinuxApp* app) {
+    if (app->recoveryWindow) {
+        gtk_window_present(GTK_WINDOW(app->recoveryWindow));
+        return;
+    }
+    if (app->recoverIdle) return;
+    app->recoverIdle = g_idle_add(+[](gpointer d) -> gboolean {
+        auto* app = static_cast<LinuxApp*>(d);
+        app->recoverIdle = 0;
+        showRecovery(app);
+        return G_SOURCE_REMOVE;
+    }, app);
+}
+
 GdkFilterReturn hotkeyFilter(GdkXEvent* xevent, GdkEvent*, gpointer data) {
     auto* app = static_cast<LinuxApp*>(data);
     XEvent* e = static_cast<XEvent*>(xevent);
+    // The socket may be unavailable in a sandbox, or its path may go away.
+    // A hidden X11 window still receives a ClientMessage addressed to it.
+    if (e->type == ClientMessage && app->recoveryAtom != None &&
+        e->xclient.window == app->recoveryOwner && e->xclient.message_type == app->recoveryAtom &&
+        e->xclient.format == 32 && e->xclient.data.l[0] == 1) {
+        queueRecovery(app);
+        return GDK_FILTER_REMOVE;
+    }
     if (e->type == KeyPress) {
         KeySym ks = XLookupKeysym(&e->xkey, 0);
         unsigned mods = linuxModsFromState(e->xkey.state);
@@ -104,48 +126,118 @@ GdkFilterReturn hotkeyFilter(GdkXEvent* xevent, GdkEvent*, gpointer data) {
 }
 
 void showRecovery(LinuxApp* app) {
+    if (app->recoveryWindow) { gtk_window_present(GTK_WINDOW(app->recoveryWindow)); return; }
     std::string text = app->pet.recoverySummary();
     if (!app->hotkeyError.empty()) text += "\n" + app->hotkeyError;
     GtkWidget* dlg = gtk_dialog_new_with_buttons("桌寵 · 恢復控制", nullptr, GTK_DIALOG_MODAL,
-                                                 "顯示角色", 1, "恢復互動", 2, "查看生效規則", 3, "結束", 4, "關閉", 5, nullptr);
+                                                 "顯示角色", 1, "恢復互動", 2, "查看生效規則", 3, "結束", 4, "關閉", GTK_RESPONSE_CLOSE, nullptr);
+    gtk_dialog_set_default_response(GTK_DIALOG(dlg), GTK_RESPONSE_CLOSE);
+    app->recoveryWindow = dlg;
     GtkWidget* label = gtk_label_new(text.c_str());
     gtk_label_set_line_wrap(GTK_LABEL(label), TRUE);
     gtk_container_add(GTK_CONTAINER(gtk_dialog_get_content_area(GTK_DIALOG(dlg))), label);
     gtk_widget_show_all(dlg);
     int resp = gtk_dialog_run(GTK_DIALOG(dlg));
+    app->recoveryWindow = nullptr;
     gtk_widget_destroy(dlg);
-    if (resp == 1 && !app->pet.recoverShowCharacter()) showRecovery(app);
-    else if (resp == 2 && !app->pet.recoverInteraction()) showRecovery(app);
+    if (resp == 1 && !app->pet.recoverShowCharacter()) queueRecovery(app);
+    else if (resp == 2 && !app->pet.recoverInteraction()) queueRecovery(app);
     else if (resp == 3) {
         GtkWidget* rules = gtk_message_dialog_new(nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_INFO, GTK_BUTTONS_OK, "%s", app->pet.recoverySummary().c_str());
         gtk_dialog_run(GTK_DIALOG(rules));
         gtk_widget_destroy(rules);
-    } else if (resp == 4) gtk_main_quit();
+    } else if (resp == 4) confirmQuit(app);
 }
 
-gboolean onRecoverIO(GIOChannel*, GIOCondition, gpointer data) {
+gboolean onRecoverIO(GIOChannel*, GIOCondition condition, gpointer data) {
     auto* app = static_cast<LinuxApp*>(data);
+    if (condition & (G_IO_ERR | G_IO_HUP | G_IO_NVAL)) {
+        app->recoverWatch = 0;
+        return G_SOURCE_REMOVE;
+    }
     if (app->recoverFd >= 0) {
         char buf[32];
-        while (recv(app->recoverFd, buf, sizeof buf, MSG_DONTWAIT) > 0) {}
+        bool requested = false;
+        ssize_t n;
+        while ((n = recv(app->recoverFd, buf, sizeof buf, MSG_DONTWAIT)) > 0)
+            requested |= n == 7 && std::memcmp(buf, "recover", 7) == 0;
+        if (requested) queueRecovery(app);
     }
-    showRecovery(app);
-    return TRUE;
+    return G_SOURCE_CONTINUE;
 }
 
 std::string recoverSocketPath() {
     return std::string(getenv("XDG_RUNTIME_DIR") ? getenv("XDG_RUNTIME_DIR") : "/tmp") + "/dereqina-pet.recover";
 }
 
-void notifyRunningInstance() {
-    int fd = socket(AF_UNIX, SOCK_DGRAM, 0);
-    if (fd < 0) return;
-    sockaddr_un addr{};
-    addr.sun_family = AF_UNIX;
+// The existing singleton lock is taken before this runs. Use the already
+// authenticated local X11 session as a second recovery route, not a second
+// instance of the companion. The selection disappears with its owner.
+void initRecoveryChannel(LinuxApp* app) {
+    app->recoveryAtom = XInternAtom(app->dpy, "_DEREQINA_PET_RECOVERY_V1", False);
+    if (auto* window = gtk_widget_get_window(app->panel)) {
+        app->recoveryOwner = gdk_x11_window_get_xid(window);
+        XSetSelectionOwner(app->dpy, app->recoveryAtom, app->recoveryOwner, CurrentTime);
+        XFlush(app->dpy);
+    }
     std::string path = recoverSocketPath();
-    std::snprintf(addr.sun_path, sizeof addr.sun_path, "%s", path.c_str());
-    sendto(fd, "recover", 7, 0, reinterpret_cast<sockaddr*>(&addr), sizeof addr);
-    close(fd);
+    sockaddr_un addr{};
+    if (path.size() >= sizeof addr.sun_path) return;
+    unlink(path.c_str());
+    app->recoverFd = socket(AF_UNIX, SOCK_DGRAM, 0);
+    if (app->recoverFd < 0) return;
+    addr.sun_family = AF_UNIX;
+    std::memcpy(addr.sun_path, path.c_str(), path.size() + 1);
+    if (bind(app->recoverFd, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0) {
+        close(app->recoverFd);
+        app->recoverFd = -1;
+        return;
+    }
+    GIOChannel* ch = g_io_channel_unix_new(app->recoverFd);
+    app->recoverWatch = g_io_add_watch(ch, GIOCondition(G_IO_IN | G_IO_ERR | G_IO_HUP | G_IO_NVAL), onRecoverIO, app);
+    g_io_channel_unref(ch);
+}
+
+void closeRecoveryChannel(LinuxApp* app) {
+    if (app->recoverIdle) g_source_remove(app->recoverIdle);
+    if (app->recoverWatch) g_source_remove(app->recoverWatch);
+    app->recoverIdle = app->recoverWatch = 0;
+    if (app->recoverFd >= 0) {
+        close(app->recoverFd);
+        app->recoverFd = -1;
+        unlink(recoverSocketPath().c_str());
+    }
+    if (app->recoveryAtom != None && XGetSelectionOwner(app->dpy, app->recoveryAtom) == app->recoveryOwner)
+        XSetSelectionOwner(app->dpy, app->recoveryAtom, None, CurrentTime);
+}
+
+bool notifyRunningInstance() {
+    sockaddr_un addr{};
+    std::string path = recoverSocketPath();
+    if (path.size() < sizeof addr.sun_path) {
+        int fd = socket(AF_UNIX, SOCK_DGRAM, 0);
+        if (fd >= 0) {
+            addr.sun_family = AF_UNIX;
+            std::memcpy(addr.sun_path, path.c_str(), path.size() + 1);
+            const bool sent = sendto(fd, "recover", 7, MSG_DONTWAIT, reinterpret_cast<sockaddr*>(&addr), sizeof addr) == 7;
+            close(fd);
+            if (sent) return true;
+        }
+    }
+    Display* d = gdk_x11_get_default_xdisplay();
+    X11ReadScope scope(d);
+    auto atom = XInternAtom(d, "_DEREQINA_PET_RECOVERY_V1", False);
+    Window owner = XGetSelectionOwner(d, atom);
+    if (owner == None) return false;
+    XEvent event{};
+    event.xclient.type = ClientMessage;
+    event.xclient.display = d;
+    event.xclient.window = owner;
+    event.xclient.message_type = atom;
+    event.xclient.format = 32;
+    event.xclient.data.l[0] = 1;
+    bool sent = XSendEvent(d, owner, False, NoEventMask, &event) != 0;
+    return scope.finish() == 0 && sent;
 }
 
 struct HotkeyCapture { LinuxApp* app; bool pass; bool done = false; };
