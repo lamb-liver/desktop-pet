@@ -43,6 +43,21 @@ int main(int argc, char** argv) {
         std::fputs(report.c_str(), stderr);
         return 1;
     }
+    {
+        std::set<std::string> nonces;
+        for (int i=0; i<16; ++i) {
+            auto stamp = hoyolabDS(1700000000);
+            auto one = stamp.find(','), two = stamp.find(',', one+1);
+            if (one != 10 || two != 17 || stamp.size() != two+33) return fail("DS format");
+            auto nonce = stamp.substr(one+1, 6);
+            if (nonce.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") != std::string::npos)
+                return fail("DS nonce alphabet");
+            nonces.insert(nonce);
+            if (stamp.substr(two+1) != md5Hex("salt=6s25p5ox5y14umn1p61aqyyvbvvl3lrt&t=1700000000&r="+nonce))
+                return fail("DS digest");
+        }
+        if (nonces.size() < 2) return fail("DS nonce repeats");
+    }
     if (pet.pack.specCount() != 29) {
         std::fprintf(stderr, "ERROR: expected 29 clips, got %d\n", pet.pack.specCount());
         return 1;
@@ -411,6 +426,9 @@ int main(int argc, char** argv) {
     sample.now = 1.80;
     if (Product::updateHover(hover, sample)) return fail("dismiss after hysteresis");
     hover = {};
+    if (Product::hoverButtonAt(3, 10) != -1 || Product::hoverButtonAt(4, 10) != 0 ||
+        Product::hoverButtonAt(139, 10) != 3 || Product::hoverButtonAt(140, 10) != -1 ||
+        Product::hoverButtonAt(50, -1) != -1) return fail("hover padding and boundaries");
     Product::hoverPress(hover, 2);
     if (Product::hoverRelease(hover, 2, false) != -1) return fail("drag out cancels");
     Product::hoverPress(hover, 2);
@@ -439,6 +457,8 @@ int main(int argc, char** argv) {
     if (Product::hideShowTitle(true) != "顯示角色") return fail("hide slot toggles");
     Product::StatusInput status;
     if (Product::statusSummary(status) != "原地陪伴 · 主螢幕") return fail("default status");
+    if (Product::clipScreenName("螢幕名稱", 3) != "螢幕…" || Product::clipScreenName("螢幕", 3) != "螢幕")
+        return fail("screen name truncates at UTF-8 codepoint");
     status.hiddenManual = true;
     status.hideMinutesLeft = 15;
     if (Product::statusSummary(status) != "已收起 · 15 分鐘後顯示") return fail("timed hide status");
@@ -792,6 +812,15 @@ int main(int argc, char** argv) {
         if (!DialogueFile::prepare(path) || !DialogueFile::load(lines, path) ||
             lines.candidate("head", 12, 0, 0) != "午安" || lines.candidate("head", 23, 0, 0) != "在呢")
             return fail("custom dialogue");
+        auto saved = lines.custom;
+        auto preview = DialogueFile::inspect(lines, path);
+        if (!preview.first || preview.second.find("2 句") == std::string::npos || lines.custom != saved)
+            return fail("dialogue inspection leaves active lines unchanged");
+        std::ofstream(path) << "head|invalid|oops";
+        auto badPreview = DialogueFile::inspect(lines, path);
+        if (badPreview.first || badPreview.second.find("第 1 行") == std::string::npos || lines.custom != saved)
+            return fail("dialogue check failure preserves active lines");
+
         for (auto bad : {"", "#disabled", "head|*|ok\nbad|*|x", "head|no|a", "head|*|\xff"}) {
             std::ofstream(path, std::ios::binary) << bad;
             if (DialogueFile::load(lines, path) || !lines.custom.empty()) return fail("invalid dialogue");
@@ -1612,6 +1641,9 @@ int main(int argc, char** argv) {
         if (loaded.manifest.frameWidth != 24 || loaded.manifest.frameHeight != 32) return fail("manifest size kept");
         if (loaded.characterId != "squarecat" || loaded.characterName != "方塊貓") return fail("character metadata");
         if (loaded.characterZones.size() != 3) return fail("data driven zones");
+        if (!tapAction(PetTouch::Head, false, loaded).empty() ||
+            !tapAction(PetTouch::LeftShoe, true, loaded).empty() ||
+            !tapAction(PetTouch::Coat, false, pet.pack).empty()) return fail("tap missing capabilities do not substitute greeting");
         if (!headPatPack(0.5, 0.65, false, loaded) || headPatPack(0.5, 0.4, false, loaded))
             return fail("pack-specific head band");
         {

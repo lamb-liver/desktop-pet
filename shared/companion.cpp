@@ -149,6 +149,7 @@ void Companion::enterState(PetState next, const std::string& clip, double now, i
         crossfadeElapsed = crossfadeDuration;
     }
     releaseBridge.reset();
+    releasePose={};
     if (pack.hasPoses && shown && (shown->spec.id == "wriggle" || shown->spec.id == "wind")) {
         if (next == PetState::SitDown) releaseBridge = "settle";
         if (next == PetState::Falling && drop && drop->cause == DropCause::Release) {
@@ -156,6 +157,8 @@ void Companion::enterState(PetState next, const std::string& clip, double now, i
             if (curve.flightBlend >= 0.55) releaseBridge = "flight";
         }
     }
+    if(releaseBridge=="settle" && !motionReduced() && shown && !shownFlip)
+        releasePose=pack.releasePoseFor(shown->spec.id,shownIndex);
     if (releaseBridge) {
         prevShown = nullptr;
         crossfade = 1;

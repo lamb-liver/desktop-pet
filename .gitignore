@@ -36,3 +36,6 @@ __pycache__/
 *.mobileprovision
 macos/verification/*.png
 linux/tests/note_requests
+
+windows/tests/release_pose
+windows/tests/release_phase

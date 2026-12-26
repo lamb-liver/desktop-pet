@@ -15,7 +15,7 @@ extension Companion3D {
         let options: CGWindowListOption = target == nil ? [.optionOnScreenOnly, .excludeDesktopElements] : [.optionIncludingWindow]
         guard let top = PetRuntime.screens().first?.frame.maxY,
               let info = CGWindowListCopyWindowInfo(options, target ?? kCGNullWindowID) else { return [] }
-        let excluded = [panel, closePanel, hoverPanel, hintPanel].map { UInt32($0?.windowNumber ?? 0) }
+        let excluded = NSApp.windows.compactMap { CGWindowID(exactly: $0.windowNumber) }
         return (info as NSArray).compactMap { item in
             guard let window = item as? NSDictionary else { return nil }
             return WindowScan.ledge(window, top: top, excluding: excluded)

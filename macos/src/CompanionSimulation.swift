@@ -70,12 +70,19 @@ extension Companion3D {
             crossfadeElapsed = crossfadeDuration
         }
         releaseBridge = nil
+        view.releasePose=nil
+        view.releaseStrength=0
         if pack.hasPoses && ["wriggle","wind"].contains(source?.clip.spec.id ?? "") {
             if next == .sitDown { releaseBridge = "settle" }
             if next == .falling, let plan=drop, plan.cause == .release {
                 let curve = Polish.landingCurve(height: Double(plan.height), impactSpeed: plan.topSpeed, scale: Double(panelSize.width)/144)
                 if curve.flightBlend >= 0.55 { releaseBridge = "flight" }
             }
+        }
+        if releaseBridge=="settle", !reduceMotionEnabled, let source, !source.flipped,
+           let pose=pack.releasePose(source.clip.spec.id,source.index) {
+            view.releasePose=pose
+            view.releaseStrength=1
         }
         if releaseBridge != nil {
             view.endBlend()
@@ -497,6 +504,11 @@ extension Companion3D {
                 }
             } else { gazeReference=nil; social.watching=0 }
             // Keep clipTime so leaving gaze does not restart idle breathing.
+        }
+        if releaseBridge=="settle",view.releasePose != nil,!reduceMotionEnabled,sample.clip.spec.id=="settle" {
+            view.releaseStrength=ReleasePoseOffset.strength(clipTime)
+        } else {
+            view.releaseStrength=0
         }
         view.setFrameSample(sample)
         cursorNearby = panel.frame.insetBy(dx:-24,dy:-24).contains(cursor)

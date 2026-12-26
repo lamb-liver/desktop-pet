@@ -35,36 +35,24 @@ extension Companion3D {
         guard let zone = pendingTap else { return }
         cancelTap()
         guard status.interactive, held == nil, !passThrough, !menuOpen else { return }
+        var spoken = false
         if canRespond {
             let now = PetRuntime.uptime()
             social.contact(now)
             let key = pack.characterZones.isEmpty || pendingDialogue.isEmpty ? zone.name : pendingDialogue
-            let spoken = speak(tapRepeat.note(key, now: now) ? "repeat" : key)
-            if !spoken {
-                switch zone {
-                case .head, .beret: break
-                case .leftShoe, .rightShoe: respond("!", .systemOrange)
-                case .shoulder: respond("✦", .systemTeal)
-                case .coat: respond("♪", .systemPink)
-                }
-            }
-        } else {
-            switch zone {
-            case .head, .beret: break
-            case .leftShoe, .rightShoe: respond("!", .systemOrange)
-            case .shoulder: respond("✦", .systemTeal)
-            case .coat: respond("♪", .systemPink)
-            }
+            spoken = speak(tapRepeat.note(key, now: now) ? "repeat" : key)
         }
+        if !spoken { acknowledgeTap(zone) }
+        guard canRespond, let reply = zone.tapAction(seated: seat != nil, hasClip: { pack.hasClip($0) }) else { return }
         if seat != nil {
-            if state == .perched && canRespond && pack.hasPoses { seatedReply(zone) }
-        } else {
-            triggerAction(pack.hasClip(zone.reply) ? zone.reply : "greeting")
-        }
+            if state == .perched { seatedReply(zone) }
+        } else if state == .idle { triggerAction(reply) }
     }
 
     func grab(_ point: CGPoint, clicks: Int? = nil) {
         guard status.interactive, !passThrough else { return }
+        view.releasePose=nil
+        view.releaseStrength=0
         cancelPendingTurn()
         let f=panel.frame
         let hit = PetTouch.zone(x:(point.x-f.minX)/f.width,y:(point.y-f.minY)/f.height,seated:seat != nil, pack: pack)
@@ -353,7 +341,7 @@ extension Companion3D {
     func triggerAction(_ clipID: String, startAt:Int=0) {
         cancelPendingTurn()
         cancelTap()
-        guard refuge == nil, shielded != true, clipID != "stretch" || pack.stretchEnabled else { return }
+        guard refuge == nil, shielded != true, pack.hasClip(clipID), clipID != "stretch" || pack.stretchEnabled else { return }
         let now = PetRuntime.uptime()
         social.rest()
         switch state.route(repeating: activeClipID == clipID, seated: seat != nil, hopping: hop != nil) {

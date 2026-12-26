@@ -30,13 +30,13 @@ macOS 實錄 · 10 秒 · 使用 AppKit 測試視窗模擬拖曳 · [下載 MP4 
 
 **v0.10.2（目前正式版）** · [查看最新發行版與檔案校驗碼](https://github.com/lamb-liver/desktop-pet/releases/latest)
 
-目前原始碼為 v0.10.3 整合候選，待驗收；下載連結仍指向已發行的 v0.10.2。
+目前原始碼為 v0.10.4，整合雙角色懸吊、風吹與窗沿放手銜接，以及 P2 互動和設定改善；待驗收。正式下載仍指向已發行的 v0.10.2。
 
 | 系統需求 | 下載 | 解壓後啟動 |
 | --- | --- | --- |
-| macOS 13+ · Apple Silicon（[指南](macos/README.md)） | [ZIP · 87.0 MB][mac-download] | 將 `桌寵.app` 移至「應用程式」後開啟 |
-| Windows 10 1703+ 或 11 · x64（[指南](windows/README.md)） | [ZIP · 86.8 MB][win-download] | 完整解壓，保留 `pack`、`Extras`、`fonts` 與 `DesktopPet.exe` 在同一層，再執行程式 |
-| Linux · x86_64 · X11（[指南](linux/README.md)） | [tar.gz · 86.3 MB][linux-download] | 在解壓目錄執行 `./desktop-pet` |
+| macOS 13+ · Apple Silicon（[指南](macos/README.md)） | [ZIP][mac-download] | 將 `桌寵.app` 移至「應用程式」後開啟 |
+| Windows 10 1703+ 或 11 · x64（[指南](windows/README.md)） | [ZIP][win-download] | 完整解壓，保留 `pack`、`Extras`、`fonts` 與 `DesktopPet.exe` 在同一層，再執行程式 |
+| Linux · x86_64 · X11（[指南](linux/README.md)） | [tar.gz][linux-download] | 在解壓目錄執行 `./desktop-pet` |
 
 <a id="macos"></a>
 
@@ -64,7 +64,7 @@ macOS 實錄 · 10 秒 · 使用 AppKit 測試視窗模擬拖曳 · [下載 MP4 
 
 <a id="updates"></a>
 
-**最近更新**　三平台都改名為「桌寵」。升級後仍會讀取原有的設定和台詞，無須搬移檔案。[完整發行紀錄](https://github.com/lamb-liver/desktop-pet/releases)
+**最近更新**　改善雙角色懸吊與風吹腿部動作、任意相位放手銜接及步態；跨平台同一版本。升級仍讀取原有設定和台詞，無須搬移檔案。[完整發行紀錄](https://github.com/lamb-liver/desktop-pet/releases)
 
 ## 第一次見面，試試這三個動作
 
@@ -154,7 +154,7 @@ git sparse-checkout set packs/phoenix-fantasy
 
 驗證及同步透過 HTTPS 將角色 UID、伺服器及 Cookie 欄位 `ltuid_v2`、`ltoken_v2` 送至 `sg-act-public-api.hoyolab.com`。可選亞服、台港澳、美服及歐服。
 
-**macOS 更新後顯示同步暫停？** 在「設定 → 提醒」選「重試或重新驗證…」。桌寵會先靜默讀取，失敗才開啟同一角色的驗證表單。只在桌寵內填入兩個 Cookie，請勿輸入 Mac 密碼。這項修正目前在原始碼中，未收錄於上方的正式版下載檔。
+**macOS 更新後顯示同步暫停？** 在「設定 → 提醒」選「重試或重新驗證…」。桌寵會先靜默讀取，失敗才開啟同一角色的驗證表單。只在桌寵內填入兩個 Cookie，請勿輸入 Mac 密碼。這項修正已納入 v0.10.3。
 
 連動與憑證保存方式見 [macOS 指南](macos/README.md#keychain) · [Windows 指南](windows/README.md#隱私與本機資料) · [Linux 指南](linux/README.md#隱私與本機資料)。
 

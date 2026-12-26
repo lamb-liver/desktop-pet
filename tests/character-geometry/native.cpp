@@ -106,23 +106,23 @@ struct Probe : WinHost {
 
 // Conservative common transparent margin across every frame including rest.
 // Both edges are checked, so a flip cannot invalidate the margin.
-static double margin(Companion& p) {
-    int m=p.pack.manifest.frameWidth;
-    for(const auto& entry:p.pack.snapshots) {
+static double margin(PetPack& pack) {
+    int m=pack.manifest.frameWidth;
+    for(const auto& entry:pack.snapshots) {
         const auto& id=entry.first;
-        auto& c=p.pack.clip(id);
+        auto& c=pack.clip(id);
         require(c.spec.id==id && int(c.images.size())==c.spec.frames,"clip decode");
         int edge=m+1000;
         for(const auto& im:c.images) {
-            require(im.w==p.pack.manifest.frameWidth,"canvas");
+            require(im.w==pack.manifest.frameWidth,"canvas");
             for(int y=0;y<im.h;y++) for(int x=0;x<im.w;x++)
                 if(im.px[4*(y*im.w+x)+3]>0) edge=std::min(edge,std::min(x,im.w-1-x));
         }
-        require(edge<=p.pack.manifest.frameWidth/2,"empty clip");
+        require(edge<=pack.manifest.frameWidth/2,"empty clip");
         printf("%s frames=%d margin=%d px\n",id.c_str(),c.spec.frames,edge);
         m=std::min(m,edge);
     }
-    return double(m)/p.pack.manifest.frameWidth;
+    return double(m)/pack.manifest.frameWidth;
 }
 static double walk(Probe& h,Rect area,bool left,bool candidate,double safe,bool live) {
     auto& p=h.app->pet;
@@ -277,6 +277,88 @@ static void dragTest(Probe& h,bool live) {
     require(shift<.01 && worst<1,"grip drift");
 }
 #include "gait.hpp"
+#include "stride_lab.hpp"
+#include "sweep.hpp"
+
+// One final panel commit per step. Position-only microsteps reuse the surface.
+static void submitFrame(Probe& h,int x) {
+    auto& p=h.app->pet;
+    if(p.lastDrawnIndex!=p.shownIndex) h.dirty=true;
+    if(h.dirty) {
+        p.render(h.app->canvas);
+        p.lastDrawnIndex=p.shownIndex;
+    }
+    int y=desktopYDown(GetSystemMetrics(SM_YVIRTUALSCREEN),GetSystemMetrics(SM_CYVIRTUALSCREEN),p.position.maxY());
+    if(h.dirty || h.app->panelSurf.x!=x || h.app->panelSurf.y!=y)
+        present(h.app,h.app->panel,h.app->canvas,x,y);
+    h.dirty=false;
+}
+
+#ifndef C_PREVIEW
+static void sweepWindows(Probe& h,int loops,bool live,bool messageTimer) {
+    StrideLab lab;
+    auto& p=h.app->pet;
+    lab.feet.measure(p.pack);
+    require(lab.feet.valid,"unsupported gait");
+    require(loops>0 && loops<=100,"repeats 1..100");
+    HANDLE timer=CreateWaitableTimerExW(nullptr,nullptr,0x2,TIMER_MODIFY_STATE|SYNCHRONIZE);
+    DEVMODEW dm{};
+    dm.dmSize=sizeof(dm);
+    if(EnumDisplaySettingsW(nullptr,ENUM_CURRENT_SETTINGS,&dm))
+        printf("primary_hz=%lu high_resolution_timer=%d live=%d repeats=%d message_timer=%d\n",dm.dmDisplayFrequency,!!timer && !messageTimer,live,loops,messageTimer);
+    for(int n=0;n<loops;++n) for(int width:{108,144,216}) for(bool left:{false,true})
+    for(int at=0;at<18;at++) for(int pass=0;pass<4;pass++) {
+        int mode=(pass+n)%4;
+        lab.mode=StrideLab::Mode(mode);
+        h.batch=mode!=0; h.dirty=true;
+        double period=mode>=2?1./60:1./30;
+        double start=-1,deadline=0,logic=h.clock;
+        // Diagnostic control: keep exactly the same controller timesteps but
+        // pace them with the message queue instead of absolute deadlines.
+        UINT_PTR pace=0;
+        auto next=[&]() {
+            if(!live) return period;
+            if(messageTimer) {
+                if(!pace) pace=SetTimer(nullptr,0,mode>=2 ? 17:33,nullptr);
+                require(pace!=0,"SetTimer");
+                MSG msg;
+                while(GetMessageW(&msg,nullptr,0,0)>0) {
+                    if(msg.message==WM_TIMER && !msg.hwnd && msg.wParam==pace) return period;
+                    TranslateMessage(&msg); DispatchMessageW(&msg);
+                }
+                throw std::runtime_error("timer cancelled");
+            }
+            deadline+=period;
+            for(;;) {
+                MSG msg;
+                while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) {
+                    if(msg.message==WM_QUIT) throw std::runtime_error("cancelled");
+                    TranslateMessage(&msg); DispatchMessageW(&msg);
+                }
+                double remain=deadline-mono();
+                if(remain<=0) break;
+                LARGE_INTEGER due;
+                due.QuadPart=-std::max<LONGLONG>(1,LONGLONG(remain*1e7));
+                if(timer && SetWaitableTimer(timer,&due,0,nullptr,nullptr,FALSE))
+                    MsgWaitForMultipleObjects(1,&timer,FALSE,INFINITE,QS_ALLINPUT);
+                else MsgWaitForMultipleObjects(0,nullptr,FALSE,DWORD(std::ceil(remain*1000)),QS_ALLINPUT);
+            }
+            if(mono()-deadline>period) deadline=mono();
+            return period;
+        };
+        auto commit=[&](int x) {
+            if(h.batch) submitFrame(h,x);
+            else if(start<0) {h.place(p.position);h.requestRedraw();}
+            double stamp=mono();
+            if(start<0) start=deadline=stamp;
+            return std::make_pair(int(bounds(h.app->panel).x),1000*(live?stamp-start:h.clock-logic));
+        };
+        sweepLeg(p,lab,h.clock,width,left,at,n,next,commit);
+        if(pace) KillTimer(nullptr,pace);
+    }
+    if(timer) CloseHandle(timer);
+}
+#endif
 
 #ifdef C_PREVIEW
 #include "preview.hpp"
@@ -294,7 +376,7 @@ int main(int argc,char** argv) try {
     require(p.loadPack("macos/pack","macos/Extras"),"pack (run from repo root)");
     require(p.pack.specCount()==29 && p.pack.hasRightGait(),"expected built-in pack");
     if(argc>=3 && std::string(argv[1])=="--fio") {
-        auto path=U(exeDir()+L"\\phoenix-fantasy");
+        auto path=dirExists(exeDir()+L"\\phoenix-fantasy")?U(exeDir()+L"\\phoenix-fantasy"):"packs/phoenix-fantasy";
         require(p.tryExternalPack(path,p.builtinExtrasDir),"FIO-01 external pack");
         p.useContactClock=true;
         require(p.contactClock()==&Gait::phoenix,"FIO-01 profile");
@@ -303,7 +385,7 @@ int main(int argc,char** argv) try {
     double started=mono();
     bool calibrated=argc>=2 && (std::string(argv[1])=="pack-switch" || std::string(argv[1]).find("gait-runtime")==0 ||
         std::string(argv[1]).find("drag")==0 || std::string(argv[1])=="seat");
-    double fraction=calibrated ? 0 : margin(p);
+    double fraction=calibrated ? 0 : margin(p.pack);
     if(argc==2 && std::string(argv[1])=="--measure-margin") {
         printf("scan_ms=%.1f margin_px=%d\n",(mono()-started)*1000,
                int(std::lround(fraction*p.pack.manifest.frameWidth)));
@@ -332,7 +414,11 @@ int main(int argc,char** argv) try {
     ShowWindow(app.panel,SW_SHOWNOACTIVATE);
     Rect area=p.screen.visible;
     printf("screens=%zu scale=%.3f work=%.0fx%.0f right=%d\n",h.screens().size(),p.screen.scale,area.w,area.h,p.pack.hasRightGait());
-    if(argc==2 && std::string(argv[1])=="pack-switch") {
+    const std::string operation=argc>=2?argv[1]:"";
+    if(argc==3 && (operation=="sweep" || operation=="sweep-live" || operation=="sweep-timer")) {
+        p.useContactClock=false;
+        sweepWindows(h,std::stoi(argv[2]),operation!="sweep",operation=="sweep-timer");
+    } else if(argc==2 && std::string(argv[1])=="pack-switch") {
         const auto path=U(exeDir()+L"\\phoenix-fantasy");
         auto finish=[&](const char* expected) {
             double end=mono()+60;

@@ -9,6 +9,14 @@ void addItem(GtkWidget* menu, const char* title, GCallback cb, gpointer data) {
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
 }
 
+static void addChoice(GtkWidget* menu, const char* title, bool on, bool radio, GCallback cb, gpointer data) {
+    auto* item = gtk_check_menu_item_new_with_label(title);
+    gtk_check_menu_item_set_draw_as_radio(GTK_CHECK_MENU_ITEM(item), radio);
+    gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(item), on);
+    g_signal_connect(item, "activate", cb, data);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
+}
+
 Product::StatusInput linuxStatus(LinuxApp* app) {
     Product::StatusInput in;
     in.modeTitle = app->pet.mode == CompanionMode::Stay ? "原地陪伴" : app->pet.mode == CompanionMode::Quiet ? "安靜陪伴" : "自由活動";
@@ -21,7 +29,7 @@ Product::StatusInput linuxStatus(LinuxApp* app) {
     in.hiddenByAvoidance = (app->pet.shielded && *app->pet.shielded) && !app->pet.snoozeUntil;
     in.passManual = app->pet.lockClickThrough;
     in.passTimed = app->pet.temporaryUntil.has_value();
-    in.quietMode = app->pet.mode == CompanionMode::Quiet;
+    in.quietMode = false; // modeTitle already indicates quiet; user clicks still work
     in.originalScreenMissing = app->pet.originalScreenMissing;
     in.onMainAfterFallback = app->pet.originalScreenMissing;
     in.perched = app->pet.seat.has_value();
@@ -58,8 +66,8 @@ void rebuildMenu(LinuxApp* app) {
         addItem(app->menu, Safety::menuTitle(hideTitle, app->pet.hideHotkey).c_str(), G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->pet.recoverShowCharacter(); }), app);
     else
         addItem(app->menu, Safety::menuTitle(hideTitle, app->pet.hideHotkey).c_str(), G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->pet.toggleHide(); }), app);
-    addItem(app->menu, Safety::menuTitle("滑鼠穿透", app->pet.passHotkey).c_str(), G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->pet.togglePass(); }), app);
-    auto passNote = Product::passAnnotation({app->pet.lockClickThrough, app->pet.temporaryUntil.has_value(), false, app->pet.mode == CompanionMode::Quiet});
+    addChoice(app->menu, Safety::menuTitle("滑鼠穿透", app->pet.passHotkey).c_str(), app->pet.passThrough(), false, G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->pet.togglePass(); }), app);
+    auto passNote = Product::passAnnotation({app->pet.lockClickThrough, app->pet.temporaryUntil.has_value(), false, false});
     if (!passNote.empty()) addDisabled(app->menu, passNote);
     GtkWidget* timed = gtk_menu_item_new_with_label("計時選項");
     GtkWidget* timedMenu = gtk_menu_new();
@@ -76,9 +84,9 @@ void rebuildMenu(LinuxApp* app) {
     gtk_menu_shell_append(GTK_MENU_SHELL(app->menu), gtk_separator_menu_item_new());
     GtkWidget* modes = gtk_menu_item_new_with_label("陪伴模式");
     GtkWidget* modeMenu = gtk_menu_new();
-    addItem(modeMenu, "自由活動", G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->pet.setMode(CompanionMode::Free); }), app);
-    addItem(modeMenu, "原地陪伴", G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->pet.setMode(CompanionMode::Stay); }), app);
-    addItem(modeMenu, "安靜陪伴", G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->pet.setMode(CompanionMode::Quiet); }), app);
+    addChoice(modeMenu, "自由活動", app->pet.mode == CompanionMode::Free, true, G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->pet.setMode(CompanionMode::Free); }), app);
+    addChoice(modeMenu, "原地陪伴", app->pet.mode == CompanionMode::Stay, true, G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->pet.setMode(CompanionMode::Stay); }), app);
+    addChoice(modeMenu, "安靜陪伴", app->pet.mode == CompanionMode::Quiet, true, G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->pet.setMode(CompanionMode::Quiet); }), app);
     gtk_menu_item_set_submenu(GTK_MENU_ITEM(modes), modeMenu);
     gtk_menu_shell_append(GTK_MENU_SHELL(app->menu), modes);
     GtkWidget* interact = gtk_menu_item_new_with_label("互動");
@@ -94,11 +102,12 @@ void rebuildMenu(LinuxApp* app) {
     gtk_menu_shell_append(GTK_MENU_SHELL(app->menu), interact);
     GtkWidget* place = gtk_menu_item_new_with_label("大小與位置");
     GtkWidget* placeMenu = gtk_menu_new();
-    addItem(placeMenu, "小 · 108 pt", G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->pet.setWidth(108); }), app);
-    addItem(placeMenu, "標準 · 144 pt", G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->pet.setWidth(144); }), app);
-    addItem(placeMenu, "中大 · 180 pt", G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->pet.setWidth(180); }), app);
-    addItem(placeMenu, "大 · 216 pt", G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->pet.setWidth(216); }), app);
-    addItem(placeMenu, "自由桌面漫步（不強制掉落）", G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->pet.toggleFreeRoam(); }), app);
+    addChoice(placeMenu, "小 · 108 pt", app->pet.widthPt == 108, true, G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->pet.setWidth(108); }), app);
+    addChoice(placeMenu, "標準 · 144 pt", app->pet.widthPt == 144, true, G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->pet.setWidth(144); }), app);
+    addChoice(placeMenu, "中大 · 180 pt", app->pet.widthPt == 180, true, G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->pet.setWidth(180); }), app);
+    addChoice(placeMenu, "大 · 216 pt", app->pet.widthPt == 216, true, G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->pet.setWidth(216); }), app);
+    if (app->pet.deferredWidth) addDisabled(placeMenu, "待套用大小 · " + std::to_string(*app->pet.deferredWidth) + " pt");
+    addChoice(placeMenu, "自由桌面漫步（不強制掉落）", app->pet.freeRoamDesktop, false, G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->pet.toggleFreeRoam(); }), app);
     addItem(placeMenu, "回到螢幕底部", G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->pet.returnToFloor(); }), app);
     gtk_menu_item_set_submenu(GTK_MENU_ITEM(place), placeMenu);
     gtk_menu_shell_append(GTK_MENU_SHELL(app->menu), place);
@@ -137,6 +146,14 @@ void rebuildMenu(LinuxApp* app) {
             if (ok) return;
         }
         app->pet.host->showHint("無法開啟台詞檔，請檢查檔案與權限", "info", 5, false, 1);
+    }), app);
+    addItem(lines, "檢查台詞（不載入）…", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+        auto result = static_cast<LinuxApp*>(d)->pet.inspectDialogue();
+        GtkWidget* dialog = gtk_message_dialog_new(nullptr, GTK_DIALOG_MODAL,
+            result.first ? GTK_MESSAGE_INFO : GTK_MESSAGE_WARNING, GTK_BUTTONS_OK, "%s", result.second.c_str());
+        gtk_window_set_title(GTK_WINDOW(dialog), "檢查台詞");
+        gtk_dialog_run(GTK_DIALOG(dialog));
+        gtk_widget_destroy(dialog);
     }), app);
     addItem(lines, "重新載入台詞", G_CALLBACK(+[](GtkWidget*, gpointer d) {
         static_cast<LinuxApp*>(d)->pet.selectDialogue(false);

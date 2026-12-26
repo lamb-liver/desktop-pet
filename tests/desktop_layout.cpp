@@ -14,6 +14,12 @@ int main() {
     assert(moved.frame.x == -440 && moved.frame.y == 200);
     auto edge = drag({-1,-30}, moved.anchor, false, area,160,200);
     assert(edge.frame.x == -160 && edge.frame.y == 0);
+    auto scaled = resize({-600,200,100,160}, area, 200,320,.48,.32,std::nullopt);
+    assert(std::abs((scaled.x+200*.48)-(-600+100*.48)) < 1e-8);
+    assert(std::abs((scaled.y+320*.32)-(200+160*.32)) < 1e-8);
+    auto resizedEdge = resize({-100,5,100,160}, area, 200,320,.5,0,7.);
+    assert(resizedEdge.x+resizedEdge.w == 0 && resizedEdge.y == 7);
+
 
     ActivityWindow w;
     w.id = 7;

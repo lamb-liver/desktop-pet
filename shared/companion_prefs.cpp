@@ -5,9 +5,10 @@
 #include <algorithm>
 
 void Companion::loadPrefs(const std::string& file) {
-    bool hadFile = prefs.load(file);
+    prefs.load(file);
     widthPt = prefs.integer("petWidthFallback.v1", 144);
     if (widthPt < 108 || widthPt > 216) widthPt = 144;
+    deferredWidth.reset();
     auto m = prefs.str("companionMode");
     mode = m == "stay" ? CompanionMode::Stay : m == "quiet" ? CompanionMode::Quiet : CompanionMode::Free;
     emotesEnabled = prefs.flag("emotesEnabled", true);
@@ -42,7 +43,7 @@ void Companion::loadPrefs(const std::string& file) {
     loadChord("pet.hotkey.hide", hideHotkey);
     int schema = prefs.integer("pet.hotkeys.schema", 0);
     if (schema < 2) {
-        bool previouslyEnabled = prefs.flag("pet.globalHotkeys", hadFile);
+        bool previouslyEnabled = prefs.flag("pet.globalHotkeys", false);
         if (previouslyEnabled && !passHotkey.assigned && !hideHotkey.assigned) {
             unsigned mods = platform == Safety::Platform::Mac ? (Safety::MacOption | Safety::MacCommand)
                           : platform == Safety::Platform::Windows ? (Safety::WinAlt | Safety::WinSuper)
@@ -82,7 +83,7 @@ void Companion::savePrefs() {
         lastScreenKey = screen.key;
         lastFraction = clampd((position.x - screen.visible.minX()) / std::max(1.0, screen.visible.w - panelW()), 0, 1);
     }
-    prefs.setInt("petWidthFallback.v1", widthPt);
+    prefs.setInt("petWidthFallback.v1", deferredWidth.value_or(widthPt));
     prefs.setStr("companionMode", mode == CompanionMode::Stay ? "stay" : mode == CompanionMode::Quiet ? "quiet" : "free");
     prefs.setFlag("emotesEnabled", emotesEnabled);
     prefs.setFlag("lifeEnabled", lifeEnabled);

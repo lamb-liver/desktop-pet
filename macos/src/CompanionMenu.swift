@@ -77,6 +77,7 @@ extension Companion3D: NSMenuDelegate {
             let sub = group(m, "對話台詞", "text.bubble")
             note(sub, dialogue.usingCustom ? "使用自訂台詞" : "使用內建台詞")
             add(sub, "開啟台詞檔…", "doc.text", #selector(openDialogueFile))
+            add(sub, "檢查台詞（不載入）…", "checkmark.circle", #selector(inspectDialogueFile))
             add(sub, "重新載入台詞", "arrow.clockwise", #selector(reloadDialogue))
             add(sub, "恢復內建台詞（保留自訂檔）", "arrow.uturn.backward", #selector(restoreDialogue))
         }

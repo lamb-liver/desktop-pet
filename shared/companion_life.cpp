@@ -30,6 +30,10 @@ void Companion::loadDialoguePreferences() {
     if (!issue.empty()) dialogueError = issue;
 }
 
+std::pair<bool,std::string> Companion::inspectDialogue() const {
+    return DialogueFile::inspect(dialogue, std::filesystem::u8path(dialogueFilePath()));
+}
+
 void Companion::selectDialogue(bool builtin) {
     prefs.setFlag(dialoguePreferenceKey(), builtin);
     prefs.save();

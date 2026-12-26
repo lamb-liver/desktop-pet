@@ -57,6 +57,16 @@ extension Companion3D {
         dialogueNotice("無法開啟台詞檔，請檢查檔案與權限", error: true)
     }
 
+    @objc func inspectDialogueFile() {
+        let result = dialogue.inspect(dialogueURL)
+        let alert = NSAlert()
+        alert.messageText = "檢查台詞"
+        alert.informativeText = result.1
+        alert.alertStyle = result.0 ? .informational : .warning
+        alert.addButton(withTitle: "關閉")
+        alert.runModal()
+    }
+
     @objc func reloadDialogue() {
         let loaded = dialogue.load(dialogueURL)
         PetRuntime.defaults.set(false, forKey: dialoguePreferenceKey)

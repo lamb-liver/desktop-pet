@@ -67,6 +67,7 @@ struct Companion {
     Settings prefs;
     std::string packDir, extrasDir;
     int widthPt = 144;
+    std::optional<int> deferredWidth;
     CompanionMode mode = CompanionMode::Free;
     PetState state = PetState::Idle;
     std::string activeClipID = "idle";
@@ -109,6 +110,8 @@ struct Companion {
     int walkCycles = 0;
     double walkElapsed = 0, walkSpan = 0, walkOrigin = 0, gaitClipTime = 0;
     std::optional<std::string> releaseBridge;
+    ReleasePoseOffset releasePose;
+    double releasePoseStrength() const;
     Curiosity curiosity;
     SocialState social;
     HeadStroke strokes;
@@ -191,6 +194,7 @@ struct Companion {
     int shownIndex = 0, prevIndex = 0;
     bool shownFlip = false, prevFlip = false;
     double crossfade = 1, crossfadeElapsed = 1, crossfadeDuration = 0.18;
+    int lastDrawnReleaseWarp = 0;
     int lastDrawnIndex = -1, lastDrawnFade = -1, lastDrawnTilt = 0, lastDrawnSquash = -1;
     bool lastDrawnFlip = false;
     std::optional<Rect> sillGuide;
@@ -219,6 +223,7 @@ struct Companion {
     bool prepareDialogueFile();
     void loadDialoguePreferences();
     void selectDialogue(bool builtin);
+    std::pair<bool,std::string> inspectDialogue() const;
     void savePrefs();
     void start(double now);
     void tick();
@@ -231,6 +236,8 @@ struct Companion {
     void cancelHide();
     void setMode(CompanionMode m);
     void setWidth(int pt);
+    bool sizeBusy() const;
+    void flushDeferredWidth();
     void trigger(const std::string& clip);
     bool remind(const std::string& kind, double minutes, bool confirmedReplace = false);
     void cancelReminder();

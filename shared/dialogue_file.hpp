@@ -118,4 +118,19 @@ inline bool load(Rules::Dialogue& dialogue, const fs::path& path, std::string* i
     dialogue.custom = std::move(result);
     return true;
 }
+inline std::pair<bool, std::string> inspect(const Rules::Dialogue& live, const fs::path& path) {
+    Rules::Dialogue preview = live;
+    std::string issue;
+    if (!load(preview, path, &issue)) return {false, issue.empty() ? "缺少 dialogue.txt" : issue};
+    std::set<std::string> events;
+    size_t lines = 0;
+    std::istringstream input(preview.custom);
+    for (std::string row; std::getline(input, row);) {
+        ++lines;
+        events.insert(row.substr(0, row.find('|')));
+    }
+    return {true, "格式正確 · " + std::to_string(lines) + " 句、" + std::to_string(events.size()) +
+          " 種事件。尚未載入，原台詞保持不變。"};
+}
+
 }

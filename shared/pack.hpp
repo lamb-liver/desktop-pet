@@ -1,6 +1,7 @@
 #pragma once
 #include "physics.hpp"
 #include "clip_cache.hpp"
+#include "release_pose.hpp"
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -80,6 +81,7 @@ public:
     }
     bool hasRightGait() const { return hasClip("rightstart") && hasClip("rightwalk") && hasClip("rightstop"); }
     bool hasClip(const std::string& id) const { return snapshots.count(id) != 0; }
+    ReleasePoseOffset releasePoseFor(const std::string& clip, int phase) const;
     int cachedClipCount();
     int stretchLimit() const;
     bool stretchEnabled() const;
@@ -103,6 +105,8 @@ public:
 
 private:
     std::map<std::string, Snapshot> snapshots;
+    std::map<std::string,std::vector<ReleasePoseOffset>> releasePoses;
+    void loadReleasePoses(const std::string& root);
     ClipCache cache;
     std::map<std::string, bool> failed;
     std::mutex mu;
@@ -135,6 +139,27 @@ inline bool headPatPack(double x, double y, bool seated, const PetPack& pack) {
         return zone && zone->action == "headPat";
     }
     return headPatZone(touchZone(x, y, seated, pack.hitZones));
+}
+
+// Explicit zone clips are optional. A body tap is an acknowledgement,
+// not a request for a full greeting animation.
+inline std::string tapAction(PetTouch zone, bool seated, const PetPack& pack) {
+    if (seated) {
+        const char* id = (zone == PetTouch::LeftShoe || zone == PetTouch::RightShoe) ? "swing" : "seatpat";
+        return pack.hasClip(id) ? id : "";
+    }
+    if (zone == PetTouch::Coat) return {};
+    const char* id = touchReply(zone);
+    return pack.hasClip(id) ? id : "";
+}
+
+inline const char* tapGlyph(PetTouch zone) {
+    switch (zone) {
+    case PetTouch::LeftShoe: case PetTouch::RightShoe: return "!";
+    case PetTouch::Head: case PetTouch::Beret: case PetTouch::Shoulder: return "✦";
+    case PetTouch::Coat: return "♪";
+    }
+    return "♪";
 }
 
 inline std::string touchDialogueKey(double x, double y, bool seated, const PetPack& pack) {

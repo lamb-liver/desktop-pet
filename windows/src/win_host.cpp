@@ -73,6 +73,7 @@ BOOL CALLBACK enumWins(HWND hwnd, LPARAM lp) {
     RECT r{};
     if (!windowFrame(hwnd, r)) return TRUE;
     DWORD pid = 0; GetWindowThreadProcessId(hwnd, &pid);
+    if (pid == GetCurrentProcessId()) return TRUE; // exclude our settings and dialogs too
     int virtH = GetSystemMetrics(SM_CYVIRTUALSCREEN);
     int virtY = GetSystemMetrics(SM_YVIRTUALSCREEN);
     ActivityWindow w;
@@ -192,13 +193,40 @@ void present(WinApp* app, HWND hwnd, const Canvas& c, int x, int y) {
     fullPresents++;
 }
 
+// During walking, submit the final bitmap and position atomically. The
+// shared P1 PanelFrame remains the only source of sprite and hit geometry.
+void WinHost::animationTick() {
+    auto& p=app->pet;
+    const bool walking=p.state==PetState::StartWalk || p.state==PetState::Walk || p.state==PetState::StopWalk;
+    if(!walking || !app->panel || !IsWindowVisible(app->panel)) {p.tick();return;}
+    batchWalk=true;walkDirty=false;walkPlacement.reset();
+    p.tick();
+    batchWalk=false;
+    if(!walkDirty) {if(walkPlacement) place(*walkPlacement);return;}
+    if(!IsWindowVisible(app->panel)) {app->panelStamp.reset();return;}
+    if(!walkPlacement) {requestRedraw();return;}
+    auto panel=p.panelFrame();
+    auto stamp=panel.stamp();
+    const auto frame=*walkPlacement;
+    const int x=int(std::lround(frame.x));
+    const int y=desktopYDown(GetSystemMetrics(SM_YVIRTUALSCREEN),GetSystemMetrics(SM_CYVIRTUALSCREEN),frame.maxY());
+    panel.draw(app->canvas);
+    present(app,app->panel,app->canvas,x,y);
+    app->panelStamp=std::move(stamp);
+}
 void WinHost::place(Rect frame) {
+    if(batchWalk) {walkPlacement=frame;return;}
     if (!app->panel) return;
     int virtH = GetSystemMetrics(SM_CYVIRTUALSCREEN);
     int virtY = GetSystemMetrics(SM_YVIRTUALSCREEN);
     int x = int(std::lround(frame.x));
     int y = desktopYDown(virtY, virtH, frame.maxY());
-    SetWindowPos(app->panel, app->pet.pinned ? HWND_TOPMOST : HWND_NOTOPMOST, x, y, int(std::lround(frame.w)), int(std::lround(frame.h)), SWP_NOACTIVATE);
+    const int w=int(std::lround(frame.w)),h=int(std::lround(frame.h));
+    if(SetWindowPos(app->panel, app->pet.pinned ? HWND_TOPMOST : HWND_NOTOPMOST, x, y, w, h, SWP_NOACTIVATE)) {
+        auto& surface=app->panelSurf;
+        surface.x=x;surface.y=y;
+        if(surface.w!=w || surface.h!=h) surface.placed=false;
+    } else app->panelSurf.placed=false;
 }
 void WinHost::hideChrome() {
     if (app->hover) ShowWindow(app->hover, SW_HIDE);
@@ -240,6 +268,7 @@ void WinHost::setPassThrough(bool pass) {
     // toolbar hit testing, including explicit and timed pass-through.
 }
 void WinHost::requestRedraw() {
+    if(batchWalk) {walkDirty=true;return;}
     if (!app->panel || !IsWindowVisible(app->panel)) { app->panelStamp.reset(); return; }
     auto frame = app->pet.panelFrame();
     auto next = frame.stamp();

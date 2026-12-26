@@ -102,6 +102,7 @@ public:
             if (ext.size() == 4) { l = ext[0]; r = ext[1]; t = ext[2]; b = ext[3]; }
             x.frame = Rect{(rx - l) / scale, (ry - t) / scale, (at.width + l + r) / scale, (at.height + t + b) / scale};
             auto pid = cards(w, "_NET_WM_PID");
+            if (!pid.empty() && pid[0] == static_cast<unsigned long>(getpid())) continue;
             x.pid = pid.empty() ? -int(w & 0x3fffffff) : int(pid[0]);
             XClassHint hint{};
             if (XGetClassHint(dpy, w, &hint)) {
