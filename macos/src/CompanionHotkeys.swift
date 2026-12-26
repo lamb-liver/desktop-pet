@@ -31,8 +31,7 @@ extension Companion3D {
         hideHotkey = read("pet.hotkey.hide")
         if defaults.integer(forKey: "pet.hotkeys.schema") < 2 {
             let previous = defaults.object(forKey: "pet.globalHotkeys") as? Bool
-            let upgrading = previous != false && !passHotkey.assigned && !hideHotkey.assigned &&
-                (previous == true || defaults.object(forKey: DesktopFlag.lockClickThrough.rawValue) != nil || defaults.object(forKey: DesktopFlag.hoverChrome.rawValue) != nil)
+            let upgrading = previous == true && !passHotkey.assigned && !hideHotkey.assigned
             if upgrading {
                 // Existing installs previously defaulted to ⌥⌘D / ⌥⌘H. Keep the intent, but do not hijack system shortcuts.
                 let mods = Safety.macOption | Safety.macCommand

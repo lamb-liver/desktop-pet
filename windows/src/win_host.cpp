@@ -73,6 +73,7 @@ BOOL CALLBACK enumWins(HWND hwnd, LPARAM lp) {
     RECT r{};
     if (!windowFrame(hwnd, r)) return TRUE;
     DWORD pid = 0; GetWindowThreadProcessId(hwnd, &pid);
+    if (pid == GetCurrentProcessId()) return TRUE; // exclude our settings and dialogs too
     int virtH = GetSystemMetrics(SM_CYVIRTUALSCREEN);
     int virtY = GetSystemMetrics(SM_YVIRTUALSCREEN);
     ActivityWindow w;

@@ -1,6 +1,6 @@
-# 桌寵 0.10.3 · Windows
+# 桌寵 0.10.4 · Windows
 
-Win32 x64 分層視窗、系統匣、認證管理員、WinHTTP。版本字串 `0.10.3`。需求：Windows 10 1703 以上或 Windows 11，64 位元。資訊清單宣告 Per-Monitor V2 DPI。
+Win32 x64 分層視窗、系統匣、認證管理員、WinHTTP。版本字串 `0.10.4`。需求：Windows 10 1703 以上或 Windows 11，64 位元。資訊清單宣告 Per-Monitor V2 DPI。
 
 與 macOS 共用 `macos/pack` 與 `macos/Extras`。`DesktopPet.exe` 必須與 `pack`、`Extras` 放在同一層。
 

@@ -215,7 +215,12 @@ extension Companion3D {
         case 2:
             toggleHideShow()
         case 3:
-            quitApp()
+            let confirm = NSAlert()
+            confirm.messageText = "結束桌寵？"
+            confirm.informativeText = "結束桌寵將停止提醒。若只是暫時隱藏，請使用「收起」。"
+            confirm.addButton(withTitle: "取消")
+            confirm.addButton(withTitle: "結束桌寵")
+            if confirm.runModal() == .alertSecondButtonReturn { quitApp() }
         default:
             return
         }

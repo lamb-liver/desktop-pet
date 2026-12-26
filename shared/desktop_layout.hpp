@@ -160,6 +160,14 @@ inline const ScreenInfo* screenAt(const std::vector<ScreenInfo>& screens, Pt poi
     return nullptr;
 }
 
+inline Rect resize(Rect old, const Rect& area, double width, double height,
+                   double xAnchor, double yAnchor, std::optional<double> floor) {
+    const double x = old.x + (old.w - width) * xAnchor;
+    const double y = floor.value_or(old.y + (old.h - height) * yAnchor);
+    return {clampd(x, area.minX(), std::max(area.minX(), area.maxX() - width)),
+            clampd(y, area.minY(), std::max(area.minY(), area.maxY() - height)), width, height};
+}
+
 struct DragPlacement { Rect frame; Polish::GrabAnchor anchor; };
 inline DragPlacement drag(Pt pointer, Polish::GrabAnchor anchor, bool crossed,
                           const Rect& area, double width, double height) {

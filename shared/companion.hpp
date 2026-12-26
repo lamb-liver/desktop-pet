@@ -67,6 +67,7 @@ struct Companion {
     Settings prefs;
     std::string packDir, extrasDir;
     int widthPt = 144;
+    std::optional<int> deferredWidth;
     CompanionMode mode = CompanionMode::Free;
     PetState state = PetState::Idle;
     std::string activeClipID = "idle";
@@ -219,6 +220,7 @@ struct Companion {
     bool prepareDialogueFile();
     void loadDialoguePreferences();
     void selectDialogue(bool builtin);
+    std::pair<bool,std::string> inspectDialogue() const;
     void savePrefs();
     void start(double now);
     void tick();
@@ -231,6 +233,8 @@ struct Companion {
     void cancelHide();
     void setMode(CompanionMode m);
     void setWidth(int pt);
+    bool sizeBusy() const;
+    void flushDeferredWidth();
     void trigger(const std::string& clip);
     bool remind(const std::string& kind, double minutes, bool confirmedReplace = false);
     void cancelReminder();

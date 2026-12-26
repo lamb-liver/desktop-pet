@@ -1,5 +1,5 @@
 #!/bin/sh
-# 桌寵 0.10.3 Windows x64：主機端測試 → 交叉編譯 → PE 相依檢查。
+# 桌寵 0.10.4 Windows x64：主機端測試 → 交叉編譯 → PE 相依檢查。
 set -eu
 cd "$(dirname "$0")"
 PACK="${PACK:-../macos/pack}"
@@ -34,7 +34,7 @@ echo "== 交叉編譯 DesktopPet.exe"
 "$CXX" -std=c++17 -O2 -Wall -Wextra -municode -mwindows -DNDEBUG -I../shared \
   -o "$OUT/DesktopPet.exe" src/main_win.cpp src/win_globals.cpp src/win_host.cpp src/win_note.cpp src/win_dialog.cpp src/win_menu.cpp src/win_input.cpp $SRC "$OUT/DereqinaPet.res.o" \
   -static -static-libgcc -static-libstdc++ -s \
-  -ldwmapi -lshell32 -lcomdlg32 -lgdi32 -luser32 -lkernel32 -ladvapi32 -lole32 -lshcore -lwinhttp -lwinpthread
+  -ldwmapi -lshell32 -lcomdlg32 -lcomctl32 -lgdi32 -luser32 -lkernel32 -ladvapi32 -lole32 -lshcore -lwinhttp -lwinpthread
 rm -f "$OUT/DereqinaPet.res.o"
 rm -rf "$OUT/pack" "$OUT/Extras" "$OUT/Resources"
 cp -a "$PACK" "$OUT/pack"
@@ -47,7 +47,7 @@ cp ../macos/NOTICE.txt "$OUT/NOTICE.txt"
 echo "== PE 檢查"
 file "$OUT/DesktopPet.exe" || true
 "$OBJDUMP" -p "$OUT/DesktopPet.exe" | grep -i "DLL Name" | sort -u
-if "$OBJDUMP" -p "$OUT/DesktopPet.exe" | grep -i "DLL Name" | grep -Eiv "KERNEL32|USER32|GDI32|SHELL32|DWMAPI|ADVAPI32|COMDLG32|OLE32|SHCORE|WINHTTP|msvcrt|api-ms-win-crt" ; then
+if "$OBJDUMP" -p "$OUT/DesktopPet.exe" | grep -i "DLL Name" | grep -Eiv "KERNEL32|USER32|GDI32|SHELL32|DWMAPI|ADVAPI32|COMDLG32|COMCTL32|OLE32|SHCORE|WINHTTP|msvcrt|api-ms-win-crt" ; then
   echo "有非系統 DLL 相依！"; exit 1
 fi
 ls -l "$OUT/DesktopPet.exe"

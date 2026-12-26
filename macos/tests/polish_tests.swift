@@ -173,6 +173,20 @@ enum PolishTests {
         check(grab.holdEvent(20.20) == "struggle", "unspoken lift can struggle")
         check(grab.releaseEvent(perched: false, now: 21) == "drop", "short release is drop")
 
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        var dialogue = Dialogue(source: "head|*|原台詞")
+        try! "head|*|已載入".write(to: temp, atomically: true, encoding: .utf8)
+        check(dialogue.load(temp), "load valid dialogue")
+        try! "head|*|候選一\nhead|*|候選二".write(to: temp, atomically: true, encoding: .utf8)
+        let preview = dialogue.inspect(temp)
+        check(preview.0 && preview.1.contains("2 句"), "inspect counts dialogue lines")
+        check(dialogue.candidate("head", hour: 12, now: 1) == "已載入", "inspect leaves loaded dialogue")
+        try! "head|invalid|bad".write(to: temp, atomically: true, encoding: .utf8)
+        let bad = dialogue.inspect(temp)
+        check(!bad.0 && bad.1.contains("第 1 行"), "inspect reports line error")
+        check(dialogue.candidate("head", hour: 12, now: 1) == "已載入", "failed inspect leaves dialogue")
+
         print("PASS polish tests")
     }
 }

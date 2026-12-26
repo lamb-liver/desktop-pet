@@ -137,6 +137,27 @@ inline bool headPatPack(double x, double y, bool seated, const PetPack& pack) {
     return headPatZone(touchZone(x, y, seated, pack.hitZones));
 }
 
+// Explicit zone clips are optional. A body tap is an acknowledgement,
+// not a request for a full greeting animation.
+inline std::string tapAction(PetTouch zone, bool seated, const PetPack& pack) {
+    if (seated) {
+        const char* id = (zone == PetTouch::LeftShoe || zone == PetTouch::RightShoe) ? "swing" : "seatpat";
+        return pack.hasClip(id) ? id : "";
+    }
+    if (zone == PetTouch::Coat) return {};
+    const char* id = touchReply(zone);
+    return pack.hasClip(id) ? id : "";
+}
+
+inline const char* tapGlyph(PetTouch zone) {
+    switch (zone) {
+    case PetTouch::LeftShoe: case PetTouch::RightShoe: return "!";
+    case PetTouch::Head: case PetTouch::Beret: case PetTouch::Shoulder: return "✦";
+    case PetTouch::Coat: return "♪";
+    }
+    return "♪";
+}
+
 inline std::string touchDialogueKey(double x, double y, bool seated, const PetPack& pack) {
     if (!pack.characterZones.empty()) {
         if (auto* zone = matchCharacterZone(x, y, seated, pack.characterZones))

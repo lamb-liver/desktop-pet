@@ -89,8 +89,18 @@ struct StatusInput {
 };
 
 inline std::string clipScreenName(const std::string& name, size_t maxChars = 18) {
-    if (name.size() <= maxChars) return name;
-    return name.substr(0, maxChars - 1) + "…";
+    if (!maxChars) return {};
+    size_t pos = 0, last = 0, count = 0;
+    while (pos < name.size() && count < maxChars) {
+        last = pos;
+        const auto lead = static_cast<unsigned char>(name[pos++]);
+        size_t more = (lead & 0xe0) == 0xc0 ? 1 : (lead & 0xf0) == 0xe0 ? 2 : (lead & 0xf8) == 0xf0 ? 3 : 0;
+        while (more && pos < name.size() && (static_cast<unsigned char>(name[pos]) & 0xc0) == 0x80) {
+            ++pos; --more;
+        }
+        ++count;
+    }
+    return pos == name.size() ? name : name.substr(0, last) + "…";
 }
 
 inline std::string statusSummary(const StatusInput& in) {
@@ -204,8 +214,12 @@ inline bool updateHover(HoverMachine& m, const HoverSample& s) {
     return false;
 }
 
+inline int hoverButtonAt(double x, double y) {
+    if (x < 4 || x >= kHoverBarWidth-4 || y < 0 || y >= kHoverBarHeight) return -1;
+    return int((x-4) / kHoverButtonWidth);
+}
 inline void hoverPress(HoverMachine& m, int index) {
-    m.pressed = index;
+    m.pressed = index >= 0 && index < kHoverButtonCount ? index : -1;
 }
 
 inline int hoverRelease(HoverMachine& m, int index, bool inside) {

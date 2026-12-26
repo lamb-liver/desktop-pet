@@ -15,8 +15,8 @@ void showMenu(HWND hwnd) {
     std::wstring hideTitle = W(hideTitleUtf8);
     if (hideTitleUtf8 == "顯示角色") AppendMenuW(m, MF_STRING, 40, hideTitle.c_str());
     else AppendMenuW(m, MF_STRING, 31, hideTitle.c_str());
-    AppendMenuW(m, MF_STRING, 30, W(Safety::menuTitle("滑鼠穿透", gApp->pet.passHotkey)).c_str());
-    auto note = Product::passAnnotation({gApp->pet.lockClickThrough, gApp->pet.temporaryUntil.has_value(), false, gApp->pet.mode == CompanionMode::Quiet});
+    AppendMenuW(m, MF_STRING | (gApp->pet.passThrough() ? MF_CHECKED : 0), 30, W(Safety::menuTitle("滑鼠穿透", gApp->pet.passHotkey)).c_str());
+    auto note = Product::passAnnotation({gApp->pet.lockClickThrough, gApp->pet.temporaryUntil.has_value(), false, false});
     if (!note.empty()) AppendMenuW(m, MF_STRING | MF_GRAYED, 0, W(note).c_str());
     HMENU timed = CreatePopupMenu();
     AppendMenuW(timed, MF_STRING, 50, L"收起 10 分鐘");
@@ -45,6 +45,7 @@ void showMenu(HWND hwnd) {
     AppendMenuW(place, MF_STRING | (gApp->pet.widthPt == 180 ? MF_CHECKED : 0), 22, L"中大 · 180 pt");
     AppendMenuW(place, MF_STRING | (gApp->pet.widthPt == 216 ? MF_CHECKED : 0), 23, L"大 · 216 pt");
     AppendMenuW(place, MF_STRING | (gApp->pet.freeRoamDesktop ? MF_CHECKED : 0), 34, L"自由桌面漫步（不強制掉落）");
+    if (gApp->pet.deferredWidth) AppendMenuW(place, MF_STRING | MF_GRAYED, 0, W("待套用大小 · " + std::to_string(*gApp->pet.deferredWidth) + " pt").c_str());
     AppendMenuW(place, MF_STRING, 35, L"回到螢幕底部");
     AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(place), L"大小與位置");
     HMENU remind = CreatePopupMenu();
@@ -68,6 +69,7 @@ void showMenu(HWND hwnd) {
     AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(remind), L"提醒與電量");
     HMENU lines = CreatePopupMenu();
     AppendMenuW(lines, MF_STRING, 73, L"開啟台詞檔…");
+    AppendMenuW(lines, MF_STRING, 76, L"檢查台詞（不載入）…");
     AppendMenuW(lines, MF_STRING, 74, L"重新載入台詞");
     AppendMenuW(lines, MF_STRING, 75, L"恢復內建台詞（保留自訂檔）");
     AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(lines), L"對話台詞");
@@ -179,6 +181,11 @@ void showMenu(HWND hwnd) {
         if (!pet.prepareDialogueFile() ||
             reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
             MessageBoxW(hwnd, L"無法開啟台詞檔，請檢查檔案與權限", L"對話台詞", MB_OK | MB_ICONWARNING);
+        break;
+    }
+    case 76: {
+        auto result = pet.inspectDialogue();
+        MessageBoxW(hwnd, W(result.second).c_str(), L"檢查台詞", MB_OK | (result.first ? MB_ICONINFORMATION : MB_ICONWARNING));
         break;
     }
     case 74: pet.selectDialogue(false); break;

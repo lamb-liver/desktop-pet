@@ -214,8 +214,8 @@ void showSettings(LinuxApp* app);
 
 gboolean onHoverButton(GtkWidget*, GdkEventButton* e, gpointer data) {
     auto* app = static_cast<LinuxApp*>(data);
-    int i = int((e->x - 4) / 34);
-    if (i < 0 || i >= Product::kHoverButtonCount) return TRUE;
+    if (e->button != 1) return TRUE;
+    int i = Product::hoverButtonAt(e->x, e->y);
     if (e->type == GDK_BUTTON_PRESS) {
         app->hoverPressed = i;
         app->hoverIndex = i;
@@ -223,14 +223,24 @@ gboolean onHoverButton(GtkWidget*, GdkEventButton* e, gpointer data) {
         return TRUE;
     }
     if (e->type != GDK_BUTTON_RELEASE) return TRUE;
-    int activated = Product::hoverRelease(app->pet.hoverMachine, i, i == app->hoverPressed);
+    int activated = Product::hoverRelease(app->pet.hoverMachine, i, i >= 0 && i == app->hoverPressed);
     app->hoverPressed = -1;
     if (activated == 0 && app->menu) {
         rebuildMenu(app);
         gtk_menu_popup_at_pointer(GTK_MENU(app->menu), (GdkEvent*)e);
     } else if (activated == 1) app->pet.togglePass();
     else if (activated == 2) app->pet.toggleHide();
-    else if (activated == 3) gtk_main_quit();
+    else if (activated == 3) {
+        GtkWidget* confirm = gtk_message_dialog_new(nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION,
+            GTK_BUTTONS_NONE, "結束桌寵將停止提醒。若只是暫時隱藏，請使用「收起」。");
+        gtk_window_set_title(GTK_WINDOW(confirm), "結束桌寵？");
+        gtk_dialog_add_button(GTK_DIALOG(confirm), "取消", GTK_RESPONSE_CANCEL);
+        gtk_dialog_add_button(GTK_DIALOG(confirm), "結束桌寵", GTK_RESPONSE_ACCEPT);
+        gtk_dialog_set_default_response(GTK_DIALOG(confirm), GTK_RESPONSE_CANCEL);
+        const bool quit = gtk_dialog_run(GTK_DIALOG(confirm)) == GTK_RESPONSE_ACCEPT;
+        gtk_widget_destroy(confirm);
+        if (quit) gtk_main_quit();
+    }
     return TRUE;
 }
 

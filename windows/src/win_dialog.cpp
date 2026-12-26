@@ -13,7 +13,7 @@ Product::StatusInput winStatus() {
     in.hiddenByAvoidance = (pet.shielded && *pet.shielded) && !pet.snoozeUntil;
     in.passManual = pet.lockClickThrough;
     in.passTimed = pet.temporaryUntil.has_value();
-    in.quietMode = pet.mode == CompanionMode::Quiet;
+    in.quietMode = false; // modeTitle already indicates quiet; user clicks still work
     in.originalScreenMissing = pet.originalScreenMissing;
     in.onMainAfterFallback = pet.originalScreenMissing;
     in.perched = pet.seat.has_value();

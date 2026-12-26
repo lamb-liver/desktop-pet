@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <random>
 #include <sstream>
 
 EnergyLive EnergySnapshot::live(double now) const {
@@ -65,7 +66,9 @@ std::string hoyolabDS(double now) {
     int t = int(now);
     static const char* letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
     std::string r;
-    for (int i = 0; i < 6; i++) r.push_back(letters[std::rand() % 52]);
+    static thread_local std::mt19937 rng{std::random_device{}()};
+    std::uniform_int_distribution<int> letter(0, 51);
+    for (int i = 0; i < 6; i++) r.push_back(letters[letter(rng)]);
     std::string raw = "salt=6s25p5ox5y14umn1p61aqyyvbvvl3lrt&t=" + std::to_string(t) + "&r=" + r;
     return std::to_string(t) + "," + r + "," + md5Hex(raw);
 }

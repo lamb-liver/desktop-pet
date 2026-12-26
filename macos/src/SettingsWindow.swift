@@ -1,5 +1,9 @@
 import AppKit
 
+private final class SettingsPageView: NSView {
+    override var isFlipped: Bool { true }
+}
+
 final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTextFieldDelegate {
     weak var companion: Companion3D?
     private let tabs = NSTabView()
@@ -18,11 +22,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     convenience init(companion: Companion3D) {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 560, height: 460),
-            styleMask: [.titled, .closable, .miniaturizable],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
         window.title = "桌寵 設定"
+        window.contentMinSize = NSSize(width: 440, height: 300)
         window.isReleasedWhenClosed = false
         window.center()
         self.init(window: window)
@@ -48,6 +53,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
     func windowDidBecomeKey(_ notification: Notification) {
         companion?.refreshLoginItemStatus()
+        if companion?.pinned == true {
+            // Temporarily stay above the character and its chrome while
+            // settings are the active window, without changing pin preference.
+            window?.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 3)
+        }
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        window?.level = .normal
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -79,18 +93,47 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     }
 
     private func stack(in view: NSView) -> NSStackView {
+        let previousY = (view.subviews.first as? NSScrollView)?.contentView.bounds.minY ?? 0
         view.subviews.forEach { $0.removeFromSuperview() }
+        let scroll = NSScrollView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.drawsBackground = false
+        view.addSubview(scroll)
+        NSLayoutConstraint.activate([
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: view.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
+        let document = SettingsPageView()
+        document.translatesAutoresizingMaskIntoConstraints = false
+        scroll.documentView = document
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
         stack.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(stack)
+        document.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 18),
-            stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -18),
-            stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 16)
+            document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 18),
+            stack.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -18),
+            stack.topAnchor.constraint(equalTo: document.topAnchor, constant: 16),
+            stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -16)
         ])
+        if previousY > 0 {
+            DispatchQueue.main.async { [weak scroll] in
+                guard let scroll, scroll.superview != nil, let page = scroll.documentView else { return }
+                scroll.layoutSubtreeIfNeeded()
+                let limit = max(0, page.bounds.height - scroll.contentView.bounds.height)
+                scroll.contentView.scroll(to: NSPoint(x: 0, y: min(previousY, limit)))
+                scroll.reflectScrolledClipView(scroll.contentView)
+            }
+        }
         return stack
     }
 

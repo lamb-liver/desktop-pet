@@ -37,13 +37,41 @@ void Companion::setMode(CompanionMode m) {
     savePrefs();
 }
 
+bool Companion::sizeBusy() const {
+    return held.has_value() || hop.has_value() || drop.has_value() || walking() ||
+           state == PetState::SitDown || state == PetState::Rising || refuge.has_value() ||
+           !interactive();
+}
+
 void Companion::setWidth(int pt) {
-    widthPt = std::min(216, std::max(108, pt));
-    position.w = panelW();
-    position.h = panelH();
-    if (!seat && !freeRoamDesktop) position.y = floorOrigin(screen.visible);
-    host->place(position);
+    pt = std::min(216, std::max(108, pt));
+    if (sizeBusy()) {
+        deferredWidth = pt == widthPt ? std::optional<int>{} : std::optional<int>{pt};
+        savePrefs();
+        if (host && deferredWidth) host->showHint("完成目前動作後套用大小", "info", 2, false, 1);
+        return;
+    }
+    deferredWidth.reset();
+    if (widthPt == pt) { savePrefs(); return; }
+    Rect old = position;
+    widthPt = pt;
+    auto area = screen.visible;
+    position = DesktopLayout::resize(old, area, panelW(), panelH(),
+        seat ? pack.manifest.sitXFrac : .5, seat ? pack.manifest.seatYFrac : 0,
+        !seat && !freeRoamDesktop ? std::optional<double>{floorOrigin(area)} : std::nullopt);
+    if (host) {
+        host->place(position);
+        // Re-evaluate the same ledge using the new dimensions; retain the
+        // existing grace/fall behavior if it is no longer a safe support.
+        if (seat) trackSeat(host->uptime());
+        host->requestRedraw();
+        host->syncChrome();
+    }
     savePrefs();
+}
+
+void Companion::flushDeferredWidth() {
+    if (deferredWidth && !sizeBusy() && !menuOpen) setWidth(*deferredWidth);
 }
 
 void Companion::toggleFreeRoam() {
@@ -96,14 +124,13 @@ void Companion::resetToDefaults() {
     responsive = true;
     hoverChrome = true;
     reduceMotion = false;
-    widthPt = 144;
     lastFraction = 0.82;
     stayOnSill = false;
     passHotkey = {};
     hideHotkey = {};
     reminderKind.clear();
     reminderFireAt = 0;
-    savePrefs();
+    setWidth(144);
 }
 
 void Companion::returnToFloor() {

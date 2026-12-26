@@ -244,6 +244,15 @@ struct Dialogue {
         custom = result
         return true
     }
+    func inspect(_ url: URL) -> (Bool, String) {
+        var preview = self
+        guard preview.load(url) else {
+            return (false, preview.loadIssue.isEmpty ? "缺少 dialogue.txt" : preview.loadIssue)
+        }
+        let rows = preview.custom ?? []
+        let events = Set(rows.compactMap { $0.first })
+        return (true, "格式正確 · \(rows.count) 句、\(events.count) 種事件。尚未載入，原台詞保持不變。")
+    }
     private var memory = LineMemory()
     private var lastShown = -Double.infinity
 

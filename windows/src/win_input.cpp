@@ -1,4 +1,5 @@
 #include "win_app.hpp"
+#include <commctrl.h>
 
 LRESULT CALLBACK panelProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (wmTaskbarCreated && msg == wmTaskbarCreated && gApp) {
@@ -58,14 +59,14 @@ LRESULT CALLBACK panelProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 LRESULT CALLBACK hoverProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_LBUTTONDOWN) {
         POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
-        int i = (p.x - 4) / 34;
+        int i = Product::hoverButtonAt(p.x, p.y);
         Product::hoverPress(gApp->pet.hoverMachine, i);
         SetCapture(hwnd);
         return 0;
     }
     if (msg == WM_LBUTTONUP) {
         POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
-        int i = (p.x - 4) / 34;
+        int i = Product::hoverButtonAt(p.x, p.y);
         RECT rc; GetClientRect(hwnd, &rc);
         bool inside = p.x >= 0 && p.y >= 0 && p.x < rc.right && p.y < rc.bottom;
         int activated = Product::hoverRelease(gApp->pet.hoverMachine, i, inside);
@@ -73,7 +74,10 @@ LRESULT CALLBACK hoverProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (activated == 0) showMenu(hwnd);
         else if (activated == 1) gApp->pet.togglePass();
         else if (activated == 2) gApp->pet.toggleHide();
-        else if (activated == 3) PostQuitMessage(0);
+        else if (activated == 3 &&
+            MessageBoxW(nullptr, L"結束桌寵將停止提醒。若只是暫時隱藏，請使用「收起」。",
+                        L"結束桌寵？", MB_OKCANCEL | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDOK)
+            PostQuitMessage(0);
         return 0;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
@@ -282,10 +286,26 @@ bool captureHotkey(WinApp* app, bool pass) {
 void showRecovery(WinApp* app) {
     std::wstring text = W(app->pet.recoverySummary());
     if (!app->hotkeyError.empty()) text += L"\n" + W(app->hotkeyError);
-    int cmd = MessageBoxW(app->trayWnd, (text + L"\n\n是：顯示角色\n否：恢復互動\n取消：關閉此提示").c_str(),
-                          L"桌寵 · 恢復控制", MB_YESNOCANCEL | MB_ICONINFORMATION);
-    if (cmd == IDYES && !app->pet.recoverShowCharacter())
+    static const TASKDIALOG_BUTTON buttons[] = {{101, L"顯示角色"}, {102, L"恢復互動"}};
+    TASKDIALOGCONFIG dialog{};
+    dialog.cbSize = sizeof(dialog);
+    dialog.hwndParent = app->panel && IsWindowVisible(app->panel) ? app->panel : nullptr;
+    dialog.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION;
+    dialog.dwCommonButtons = TDCBF_CLOSE_BUTTON;
+    dialog.pszWindowTitle = L"桌寵 · 恢復控制";
+    dialog.pszMainInstruction = L"選擇要恢復的功能";
+    dialog.pszContent = text.c_str();
+    dialog.cButtons = 2;
+    dialog.pButtons = buttons;
+    dialog.nDefaultButton = IDCLOSE;
+    int cmd = IDCLOSE;
+    if (FAILED(TaskDialogIndirect(&dialog, &cmd, nullptr, nullptr))) {
+        MessageBoxW(nullptr, L"請從系統匣選單選擇「顯示角色」或「恢復互動」。",
+                    L"桌寵 · 恢復控制", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    if (cmd == 101 && !app->pet.recoverShowCharacter())
         MessageBoxW(app->trayWnd, W(app->pet.recoverySummary()).c_str(), L"仍在避讓", MB_OK | MB_ICONINFORMATION);
-    else if (cmd == IDNO && !app->pet.recoverInteraction())
+    else if (cmd == 102 && !app->pet.recoverInteraction())
         MessageBoxW(app->trayWnd, W(app->pet.recoverySummary()).c_str(), L"仍在穿透", MB_OK | MB_ICONINFORMATION);
 }

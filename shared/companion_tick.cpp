@@ -29,6 +29,7 @@ void Companion::tick() {
     double dt = playback;
     previousTime = now;
     if (menuOpen) return;
+    flushDeferredWidth();
     maybeShowIntro(now);
     motionClock = now;
     life.tick(dt);

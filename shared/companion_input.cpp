@@ -30,31 +30,20 @@ void Companion::confirmTap() {
     anticipation.reset();
     double now = host->uptime();
     if (interactive() && seatedTap == seat.has_value() && !held && !passThrough() && !menuOpen && !dragged) {
+        bool spoken = false;
         if (canClick()) {
-            std::string key = grabbedDialogue.empty() ? Rules::zoneName(grabbedZone) : grabbedDialogue;
-            bool tease = tapRepeat.note(key, now);
-            bool spoken = speak(tease ? "repeat" : key);
-            if (!spoken) {
-                switch (grabbedZone) {
-                case PetTouch::Head:
-                case PetTouch::Beret: break;
-                case PetTouch::LeftShoe:
-                case PetTouch::RightShoe: respond("!"); break;
-                case PetTouch::Shoulder: respond("✦"); break;
-                case PetTouch::Coat: respond("♪"); break;
-                }
-            }
-        } else {
-            switch (grabbedZone) {
-            case PetTouch::Head:
-            case PetTouch::Beret: break;
-            case PetTouch::LeftShoe:
-            case PetTouch::RightShoe: respond("!"); break;
-            case PetTouch::Shoulder: respond("✦"); break;
-            case PetTouch::Coat: respond("♪"); break;
-            }
+            const std::string key = grabbedDialogue.empty() ? Rules::zoneName(grabbedZone) : grabbedDialogue;
+            spoken = speak(tapRepeat.note(key, now) ? "repeat" : key);
         }
-        if (!seat) trigger(canClick() && pack.hasClip(touchReply(grabbedZone)) ? touchReply(grabbedZone) : "greeting");
+        if (!spoken) respond(tapGlyph(grabbedZone));
+        if (!canClick()) return;
+        const auto reply = tapAction(grabbedZone, seat.has_value(), pack);
+        // Ordinary taps do not enqueue long animations behind current
+        // activities. Explicit menu actions/double clicks still may queue.
+        if (reply.empty()) return;
+        if (seat && state == PetState::Perched && activeClipID != reply)
+            enterState(PetState::Perched, reply, now);
+        else if (!seat && state == PetState::Idle) trigger(reply);
     }
 }
 
@@ -74,27 +63,17 @@ void Companion::tap(int count) {
         return;
     }
     PetTouch zone = canClick() && (pack.hasPoses || !pack.characterZones.empty()) ? grabbedZone : PetTouch::Coat;
-    if (quiet()) {
-        switch (zone) {
-        case PetTouch::Head:
-        case PetTouch::Beret: break;
-        case PetTouch::LeftShoe:
-        case PetTouch::RightShoe: respond("!"); break;
-        case PetTouch::Shoulder: respond("✦"); break;
-        case PetTouch::Coat: respond("♪"); break;
-        }
-    }
+    // Immediate acknowledgement does not affect the dialogue cooldown or
+    // commit a single-click action before the double-click window closes.
+    if (!canClick() || quiet() || state == PetState::Action ||
+        tapAction(zone, seat.has_value(), pack).empty()) respond(tapGlyph(zone));
     seatedTap = seat.has_value();
     singleTapUntil = now + host->doubleClickInterval();
     if (seat) {
         standAt = std::max(standAt, now + 6);
-        if (state == PetState::Perched && canClick() && pack.hasPoses) {
-            std::string id = (zone == PetTouch::LeftShoe || zone == PetTouch::RightShoe) ? "swing" : "seatpat";
-            if (pack.hasClip(id) && activeClipID != id) enterState(PetState::Perched, id, now);
-        }
         return;
     }
-    if (state == PetState::Idle && canClick() && pack.hasPoses) {
+    if (state == PetState::Idle && canClick() && pack.hasPoses && !tapAction(zone, false, pack).empty()) {
         anticipation = {"look", now};
         pack.prefetch("look");
     }
@@ -103,7 +82,7 @@ void Companion::tap(int count) {
 
 void Companion::trigger(const std::string& clipID) {
     singleTapUntil = 0;
-    if (refuge || (shielded && *shielded) || (clipID == "stretch" && !pack.stretchEnabled())) return;
+    if (refuge || (shielded && *shielded) || !pack.hasClip(clipID) || (clipID == "stretch" && !pack.stretchEnabled())) return;
     double now = host->uptime();
     social.rest();
     if (state == PetState::Action) {
