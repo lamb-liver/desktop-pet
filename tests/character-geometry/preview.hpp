@@ -127,7 +127,7 @@ struct Preview {
     void follow() {
         if(!switching && route==4 && !restart && app.panel && placeSeat()) {
             host.WinHost::place(app.pet.position);
-            if(host.dirty) submitFrame(host,int(std::lround(p.position.x)));
+            if(host.dirty) submitFrame(host,int(std::lround(app.pet.position.x)));
         }
     }
     void reset() {
