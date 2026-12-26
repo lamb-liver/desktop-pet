@@ -33,7 +33,7 @@ struct PanelFrame {
     double age, duration, x, y, drift, battery;
 
     std::optional<PanelStamp> stamp() const {
-        if (!glyph.empty() || pose.blending() || !pose.current) return {};
+        if (!glyph.empty() || pose.blending() || !pose.current || pose.releaseStrength>0) return {};
         return PanelStamp{pose.current, pose.index, width, height, pose.flip, guide, shelf,
                           baseline, shadow, pose.transform};
     }

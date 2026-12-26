@@ -51,6 +51,8 @@ extension Companion3D {
 
     func grab(_ point: CGPoint, clicks: Int? = nil) {
         guard status.interactive, !passThrough else { return }
+        view.releasePose=nil
+        view.releaseStrength=0
         cancelPendingTurn()
         let f=panel.frame
         let hit = PetTouch.zone(x:(point.x-f.minX)/f.width,y:(point.y-f.minY)/f.height,seated:seat != nil, pack: pack)

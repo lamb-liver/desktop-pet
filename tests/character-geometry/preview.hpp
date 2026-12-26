@@ -18,40 +18,74 @@ struct Preview {
         status=text;
         SetDlgItemTextW(dialog,101,status.c_str());
     }
-    void init() {
-        gApp=&app;
-        app.host.app=host.app=&app;
-        auto& p=app.pet;
-        p.host=&host;
-        p.platform=Safety::Platform::Windows;
-        // Loading may take seconds on the first read. Only the worker
-        // touches Companion until get() returns. HWND work stays here.
-        for(int id=102;id<=107;id++) EnableWindow(GetDlgItem(dialog,id),FALSE);
-        const auto folder=exeDir()+L"\\phoenix-fantasy";
-        const bool fio=dirExists(folder) && MessageBoxW(dialog,
-            L"要測試菲歐妮・空想症候群嗎？選「否」使用德蕾琪娜。",
-            L"選擇測試角色",MB_YESNO|MB_ICONQUESTION)==IDYES;
-        SetWindowTextW(dialog,fio ? L"菲歐妮  ·  0.10.2 動作實測" : L"德蕾琪娜  ·  0.10.2 動作實測");
-        auto loading=std::async(std::launch::async,[&p,folder,fio]() {
-            if(!p.loadPack(U(exeDir()+L"\\pack"),U(exeDir()+L"\\Extras"))) return false;
-            return !fio || p.tryExternalPack(U(folder),p.builtinExtrasDir);
+    StrideLab lab;
+    std::vector<PackListing> choices;
+    int selected=-1, requested=0;
+    bool switching=false;
+    double period() const {return lab.tuned() && lab.balanced() && route!=4 ? 1./60:1./30;}
+    void selectPack() {
+        if(requested==selected) return;
+        int choice=requested;
+        if(choice<0 || choice>=int(choices.size())) {requested=selected;return;}
+        switching=true;
+        message(L"載入角色中…");
+        for(int id:{102,103,105,106,107,109,110}) EnableWindow(GetDlgItem(dialog,id),FALSE);
+        // Validate independently; a failed load keeps the old animation alive.
+        PetPack next;
+        FootProfile profile;
+        auto loading=std::async(std::launch::async,[&]() {
+            try {
+                if(!next.load(choices[choice].path,U(exeDir()+L"\\Extras"))) return false;
+                profile.measure(next);
+                return true;
+            } catch(const std::exception& e) {next.error=e.what();return false;}
         });
         while(loading.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready) {
             MSG msg;
             while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) {
                 if(!IsDialogMessageW(dialog,&msg)) {TranslateMessage(&msg); DispatchMessageW(&msg);}
             }
-            if(done) {
-                ShowWindow(dialog,SW_HIDE);
-                loading.wait();
-                return;
-            }
+            if(done) {ShowWindow(dialog,SW_HIDE);loading.wait();return;}
             MsgWaitForMultipleObjects(0,nullptr,FALSE,40,QS_ALLINPUT);
         }
-        require(loading.get(),"pack / Extras");
-        for(int id=102;id<=107;id++) EnableWindow(GetDlgItem(dialog,id),TRUE);
-        p.useContactClock=true;
-        require(p.contactClock()==(fio ? &Gait::phoenix : &Gait::dereqina),"Unexpected gait profile / FIO-01 contact");
+        auto& p=app.pet;
+        if(loading.get()) {
+            p.activatePack(next,choices[choice].path,choices[choice].id,U(exeDir()+L"\\Extras"));
+            p.useContactClock=false;
+            lab.feet=profile;
+            selected=choice;
+            host.dirty=true;
+            restart=true;
+        } else {
+            require(selected>=0,"pack / Extras");
+            requested=selected;
+            SendDlgItemMessageW(dialog,109,CB_SETCURSEL,selected,0);
+            message(L"保留目前角色");
+            MessageBoxW(dialog,W(next.error).c_str(),L"角色載入失敗，保留目前角色",MB_OK|MB_ICONWARNING);
+        }
+        switching=false;
+        for(int id:{102,103,105,106,107,109,110}) EnableWindow(GetDlgItem(dialog,id),TRUE);
+        EnableWindow(GetDlgItem(dialog,105),route!=4);
+        EnableWindow(GetDlgItem(dialog,110),route!=4 && lab.feet.valid);
+        deadline=mono();
+    }
+    void init() {
+        gApp=&app;
+        app.host.app=host.app=&app;
+        auto& p=app.pet;
+        p.host=&host;
+        p.platform=Safety::Platform::Windows;
+        PackListing builtin;
+        builtin.id="dereqina"; builtin.name="德蕾琪娜"; builtin.builtin=true; builtin.path=U(exeDir()+L"\\pack");
+        p.builtinPackDir=builtin.path; p.builtinExtrasDir=U(exeDir()+L"\\Extras");
+        choices.push_back(builtin);
+        for(const auto& item:scanCharacterPacks(U(exeDir()+L"\\packs"),""))
+            if(item.problem.empty()) choices.push_back(item);
+        for(const auto& item:choices)
+            SendDlgItemMessageW(dialog,109,CB_ADDSTRING,0,LPARAM(W(item.name).c_str()));
+        SendDlgItemMessageW(dialog,109,CB_SETCURSEL,0,0);
+        selectPack();
+        if(done) return;
         p.seenIntro=true;
         p.start(host.clock);
         p.mode=CompanionMode::Free;
@@ -91,9 +125,9 @@ struct Preview {
         return true;
     }
     void follow() {
-        if(route==4 && !restart && app.panel && placeSeat()) {
+        if(!switching && route==4 && !restart && app.panel && placeSeat()) {
             host.WinHost::place(app.pet.position);
-            if(host.dirty) presentStep(host);
+            if(host.dirty) submitFrame(host,int(std::lround(app.pet.position.x)));
         }
     }
     void reset() {
@@ -110,10 +144,13 @@ struct Preview {
         p.stayOnSill=p.insideShelf=false;
         p.cancelPendingTurn();
         p.rest(host.clock);
-        host.batch=route==4;
-        p.useContactClock=route!=4 && IsDlgButtonChecked(dialog,104)!=BST_CHECKED;
-        EnableWindow(GetDlgItem(dialog,104),route!=4);
-        EnableWindow(GetDlgItem(dialog,105),route<4);
+        p.useContactClock=false;
+        lab.braking=false;
+        int option=int(SendDlgItemMessageW(dialog,110,CB_GETCURSEL,0,0));
+        lab.mode=lab.feet.valid?StrideLab::Mode(std::clamp(option,0,3)):StrideLab::Original;
+        host.batch=route==4 || lab.tuned();
+        EnableWindow(GetDlgItem(dialog,110),route!=4 && lab.feet.valid);
+        EnableWindow(GetDlgItem(dialog,105),route!=4);
         SetDlgItemTextW(dialog,108,route==4?L"拖動面板試坐窗沿。靠近邊界時會暫時隱藏角色。":
             L"角色在桌面下方自動來回走動。切換選項會重新播放。");
         ShowWindow(app.panel,SW_SHOWNOACTIVATE);
@@ -145,18 +182,19 @@ struct Preview {
         host.WinHost::place(p.position);
         require(p.planWalk(left?area.x:maxX,area,host.clock),"screen size");
         host.dirty=true;
+        if(host.batch) submitFrame(host,lab.x(p));
     }
     void step() {
         auto& p=app.pet;
         if(restart) reset();
-        const double dt=host.interval();
+        const double dt=period();
 
         if(paused) { message(L"已暫停"); return; }
         if(route==4) {
             if(!placeSeat()) return;
             host.clock+=dt;
             host.advance();
-            presentStep(host);
+            submitFrame(host,int(std::lround(p.position.x)));
             message(p.state==PetState::SitDown?L"坐下中":L"坐窗沿    ·    跟隨控制面板");
             return;
         }
@@ -184,10 +222,11 @@ struct Preview {
             bool home=(route==1 || route==2) && left!=(route==1);
             if(pending<0 && (manual || (!route && progress>=p.strideSpeed() && p.shownIndex%9>=6)
                     || (home && p.walkElapsed>=1.2))) pending=host.clock;
-            if(pending>=0) {
+            if(pending>=0 && !lab.late(p)) {
                 double destination=left?area.maxX()-p.panelW():area.x;
                 if(std::abs(destination-p.position.x)>p.strideSpeed()*1.2+2) {
-                    require(p.planWalk(destination,area,host.clock),"reverse request");
+                    require(lab.turn(p,destination,host.clock),"turn");
+                    if(host.batch) {host.dirty=true;submitFrame(host,lab.x(p));}
                     left=!left;
                     pending=-1;
                     manual=false;
@@ -195,9 +234,10 @@ struct Preview {
             }
         }
         host.clock+=dt;
-        host.advance();
-        std::wstring label=p.useContactClock?L"0.10.2 候選    ":L"原版對照    ";
-        if(manual || pending>=0 || (p.deferredWalk && p.state==PetState::Walk)) label+=L"準備反向";
+        lab.advance(p,host.clock,pending>=0);
+        if(host.batch) submitFrame(host,lab.x(p));
+        std::wstring label=host.batch?L"C 線優化    ":L"原版對照    ";
+        if(manual || pending>=0) label+=L"準備反向";
         else if(p.state==PetState::StopWalk) label+=L"收步";
         else if(p.state==PetState::StartWalk) label+=L"起步";
         else if(p.state==PetState::Walk) label+=p.facingLeft?L"←  向左走":L"向右走  →";
@@ -215,6 +255,9 @@ static INT_PTR CALLBACK controller(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         for(auto item:{L"小",L"中",L"大"}) SendDlgItemMessageW(w,103,CB_ADDSTRING,0,LPARAM(item));
         SendDlgItemMessageW(w,102,CB_SETCURSEL,0,0);
         SendDlgItemMessageW(w,103,CB_SETCURSEL,1,0);
+        for(auto item:{L"原版",L"鎖腳",L"平衡",L"半步實驗"})
+            SendDlgItemMessageW(w,110,CB_ADDSTRING,0,LPARAM(item));
+        SendDlgItemMessageW(w,110,CB_SETCURSEL,2,0);
         return TRUE;
     }
     if(!d) return FALSE;
@@ -231,8 +274,11 @@ static INT_PTR CALLBACK controller(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     if(msg!=WM_COMMAND) return FALSE;
     switch(LOWORD(wp)) {
         case IDCANCEL:d->done=true;break;
-        case 102:case 103:if(HIWORD(wp)==CBN_SELCHANGE) d->restart=true;break;
-        case 104:case 107:d->restart=true;break;
+        case 109:
+            if(HIWORD(wp)==CBN_SELCHANGE) d->requested=int(SendDlgItemMessageW(w,109,CB_GETCURSEL,0,0));
+            break;
+        case 110:case 102:case 103:if(HIWORD(wp)==CBN_SELCHANGE) d->restart=true;break;
+        case 107:d->restart=true;break;
         case 105:d->manual=true;d->paused=false;SetDlgItemTextW(w,106,L"暫停");break;
         case 106:d->paused=!d->paused;d->deadline=mono();SetDlgItemTextW(w,106,d->paused?L"繼續":L"暫停");break;
         default:return FALSE;
@@ -259,9 +305,11 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) try {
             if(!IsDialogMessageW(d.dialog,&msg)) {TranslateMessage(&msg); DispatchMessageW(&msg);}
         }
         if(d.done) break;
+        if(d.requested!=d.selected) d.selectPack();
+        if(d.done) break;
         if(d.restart || mono()>=d.deadline) {
             d.step();
-            double next=d.host.interval();
+            double next=d.period();
             d.deadline+=next;
             if(d.deadline<mono()-next) d.deadline=mono()+next;
         }

@@ -75,6 +75,9 @@ inline bool dirExists(const std::wstring& p) {
 struct WinApp;
 struct WinHost : Host {
     WinApp* app = nullptr;
+    bool batchWalk=false, walkDirty=false;
+    std::optional<Rect> walkPlacement;
+    void animationTick();
     double uptime() override;
     double unixNow() override;
     Pt cursor() override;

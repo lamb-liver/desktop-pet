@@ -331,21 +331,26 @@ tick(1)
 Thread.sleep(forTimeInterval:0.35)
 tick(84)
 print("PASS seat pat, repeated tap, swing, pause")
-for (x,y,id) in [(0.50,0.87,"nuzzle"),(0.45,0.12,"boot"),(0.55,0.12,"leftboot"),(0.62,0.58,"tuck"),(0.50,0.55,"greeting")] {
+for (x,y,id) in [(0.50,0.87,"nuzzle"),(0.45,0.12,"boot"),(0.55,0.12,"leftboot"),(0.62,0.58,"tuck"),(0.50,0.55,"idle")] {
     resetPose()
     clickPet(x,y)
     tick()
-    if id=="tuck" || id=="greeting" {
+    if id=="tuck" {
         check(p.state == .idle && p.view.sample!.clip.spec.id=="idle" && p.view.emote == nil,"neutral anticipation stays text-ready "+id)
+    }
+    if id=="idle" {
+        check(p.state == .idle && p.view.sample!.clip.spec.id=="idle","body acknowledgement does not begin a long action")
+        if p.emotesEnabled && !p.quiet && !p.passThrough { check(p.view.emote != nil, "body acknowledgement is immediate") }
     }
     RunLoop.main.run(until:Date(timeIntervalSinceNow:NSEvent.doubleClickInterval+0.05))
     check(p.activeClipID==id,"touch "+id)
-    if id=="tuck" || id=="greeting" {tick(); check(p.frameIndex < 7,"play full gesture after neutral glance")}
+    if id=="tuck" {tick(); check(p.frameIndex < 7,"play full gesture after neutral glance")}
+    if id=="idle" { check(p.queuedAction == nil,"body acknowledgement never queues a greeting") }
 }
 resetPose()
 clickPet(0.5,0.55);tick(1);clickPet(0.5,0.55,times:2)
 RunLoop.main.run(until:Date(timeIntervalSinceNow:NSEvent.doubleClickInterval+0.04))
-check(p.activeClipID=="stretch","double-click cancels wave")
+check(p.activeClipID=="stretch","double-click still requests explicit stretch")
 print("PASS five zones, anticipatory motion, double-click")
 for sign:Double in [-1,1] {
     var physics=FollowThrough()

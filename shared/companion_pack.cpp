@@ -131,6 +131,7 @@ void Companion::activatePack(PetPack& next, std::string path, std::string id, st
     shown.reset();
     prevShown.reset();
     releaseBridge.reset();
+    releasePose={};
     anticipation.reset();
     queuedAction.reset();
     visit.reset(); seat.reset(); walkGoal.reset(); deferredWalk.reset();

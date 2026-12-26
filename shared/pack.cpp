@@ -230,6 +230,7 @@ void PetPack::adopt(PetPack& other) {
     error = std::move(other.error);
     croppedFrames = std::move(other.croppedFrames);
     snapshots = std::move(other.snapshots);
+    releasePoses = std::move(other.releasePoses);
     cache = std::move(other.cache);
     failed = std::move(other.failed);
 }
@@ -237,6 +238,8 @@ void PetPack::adopt(PetPack& other) {
 bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
     error.clear();
     snapshots.clear();
+    releasePoses.clear();
+    std::string releaseRoot;
     cache = ClipCache{};
     failed.clear();
     hasPoses = false;
@@ -460,6 +463,7 @@ bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
             snapshots[spec.id] = std::move(snap);
         }
         hasPoses = true;
+        releaseRoot = extrasDir;
         error.clear();
     }
 
@@ -505,14 +509,60 @@ bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
             for (auto& kv : extraSnaps) snapshots[kv.first] = std::move(kv.second);
             externalGrab = snapshots.count("wriggle") != 0;
             hasPoses = externalGrab || snapshots.count("nuzzle");
+            releaseRoot = localExtras;
         }
     }
 
+    if (!releaseRoot.empty()) loadReleasePoses(releaseRoot);
     croppedFrames = snapshots["stretch"].cropped;
     LoadedClip idle;
     if (!decodeInto("idle", idle)) { error = "無法解碼 idle"; return false; }
     cache.insert("idle", std::make_shared<LoadedClip>(std::move(idle)));
     return true;
+}
+
+// Optional author-generated calibration, bound to exact sprite+mask bytes.
+// Invalid, absent, stale or unknown packs preserve the original release path.
+void PetPack::loadReleasePoses(const std::string& root) {
+    std::vector<uint8_t> bytes;
+    if (!readFile(joinPath(root,"release-pose.json"), bytes, 200000)) return;
+    try {
+        Json j=parseJson(std::string(bytes.begin(),bytes.end()));
+        if(j.num("version")!=1) return;
+        Sha256 digest;
+        for(const auto& required:std::vector<std::pair<std::string,int>>{{"wriggle",24},{"wind",240},{"settle",9}}) {
+            auto it=snapshots.find(required.first);
+            if(it==snapshots.end() || it->second.spec.frames!=required.second || it->second.spec.fps!=15) return;
+            for(const auto& row:it->second.frames) digest.update(row.data(),row.size());
+            const auto& mask=it->second.compressedMask;
+            digest.update(mask.data(),mask.size());
+        }
+        if(j.str("sourceDigest")!=digest.hex()) return;
+        std::map<std::string,std::vector<ReleasePoseOffset>> ready;
+        for(const auto& key:std::vector<std::pair<std::string,int>>{{"wriggle",24},{"wind",240}}) {
+            auto* entries=j.get(key.first);
+            if(!entries || entries->type!=Json::ARR || int(entries->a.size())!=key.second) return;
+            auto& poses=ready[key.first];
+            for(const auto& entry:entries->a) {
+                ReleasePoseOffset pose;
+                if(entry.type!=Json::NUL) {
+                    if(entry.type!=Json::ARR || entry.a.size()!=8) return;
+                    for(int k=0;k<8;++k) if(entry.a[k].type!=Json::NUM || !std::isfinite(entry.a[k].n) ||
+                        std::abs(entry.a[k].n)>(k%2?0.06:0.084)) return;
+                    for(int k=0;k<4;++k) pose.bands[k]={entry.a[k*2].n,entry.a[k*2+1].n};
+                    pose.enabled=true;
+                }
+                poses.push_back(pose);
+            }
+        }
+        releasePoses=std::move(ready);
+    } catch(...) { releasePoses.clear(); }
+}
+
+ReleasePoseOffset PetPack::releasePoseFor(const std::string& clip,int phase) const {
+    auto it=releasePoses.find(clip);
+    if(it==releasePoses.end() || phase<0 || size_t(phase)>=it->second.size()) return {};
+    return it->second[phase];
 }
 
 bool PetPack::decodeInto(const std::string& id, LoadedClip& out) {

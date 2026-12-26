@@ -8,6 +8,17 @@ func characterPackChecks() throws {
     check(hash == "1a90fe627dd028e0fa062be83a3400f8ae04bcd5c8799b110595fa13c58dd16b", "builtin manifest hash unchanged")
 
     let builtin = try PetPack(rootURL: packRoot)
+    for (pack,expected) in [(builtin,199),(try PetPack(rootURL:packRoot.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("packs/phoenix-fantasy")),254)] {
+        let count = ["wriggle","wind"].reduce(0) { n,id in
+            n + (0..<(id=="wind" ? 240:24)).filter { pack.releasePose(id,$0) != nil }.count
+        }
+        check(count==expected, "release calibration matches exact shipped frames")
+        if let pose=pack.releasePose("wind",107) {
+            let sample=pack.clip("settle").images[0]
+            check(pose.warped(sample,strength:1) != nil, "release warp renders")
+            check(ReleasePoseOffset.strength(0.20)==0, "release offset zero at 200ms")
+        } else { check(false,"wind case 5 phase 12 has calibration") }
+    }
     check(builtin.manifest.frameWidth == 288 && builtin.manifest.frameHeight == 312, "builtin size")
     check(builtin.characterId == "dereqina" && builtin.hitZones.hasBeret, "builtin character")
     check(builtin.specCount == 29 && builtin.hasClip("tilt") && builtin.hasClip("seattilt") && builtin.hasClip("twirl"),

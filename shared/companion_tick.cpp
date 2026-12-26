@@ -165,9 +165,11 @@ void Companion::tick() {
     int fadeKey = int(crossfade * 40);
     int tiltKey = int(dragTilt * 10);
     int squashKey = int(squash.scaleY * 100);
-    bool poseChanged = shownIndex != lastDrawnIndex || fadeKey != lastDrawnFade || tiltKey != lastDrawnTilt ||
+    int releaseWarpKey=int(releasePoseStrength()*100);
+    bool poseChanged = releaseWarpKey != lastDrawnReleaseWarp || shownIndex != lastDrawnIndex || fadeKey != lastDrawnFade || tiltKey != lastDrawnTilt ||
                        squashKey != lastDrawnSquash || shownFlip != lastDrawnFlip || !emoteGlyph.empty();
     if (poseChanged) {
+        lastDrawnReleaseWarp=releaseWarpKey;
         lastDrawnIndex = shownIndex;
         lastDrawnFade = fadeKey;
         lastDrawnTilt = tiltKey;

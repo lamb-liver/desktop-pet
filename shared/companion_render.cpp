@@ -12,8 +12,12 @@
 
 #include "companion_rng.hpp"
 
+double Companion::releasePoseStrength() const {
+    return releasePose.enabled && !held && !motionReduced() && releaseBridge=="settle" &&
+           shown && shown->spec.id=="settle" ? ReleasePoseOffset::strength(clipTime) : 0;
+}
 SpritePose Companion::spritePose() const {
-    return {shown, prevShown, shownIndex, prevIndex, shownFlip, prevFlip, crossfade, spriteXform()};
+    return {shown, prevShown, shownIndex, prevIndex, shownFlip, prevFlip, crossfade, spriteXform(), releasePose, releasePoseStrength()};
 }
 
 double Companion::visibleAlpha(Pt local) const {
