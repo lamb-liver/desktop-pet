@@ -7,6 +7,7 @@ import plistlib
 import re
 import shutil
 import tarfile
+import unicodedata
 import zipfile
 from pathlib import Path
 
@@ -84,36 +85,53 @@ def make_pack(out):
     check_zip(dest, "pack", v)
     print(f"{dest.name} {digest(dest)}")
 
+def zip_entries(z, kind):
+    entries = {}
+    for info in z.infolist():
+        name = info.filename
+        # ditto may store UTF-8 names without setting the ZIP UTF-8 bit.
+        # Python then decodes them as CP437; recover the original bytes.
+        if kind == "macos":
+            if not info.flag_bits & 0x800:
+                try:
+                    name = name.encode("cp437").decode("utf-8")
+                except (UnicodeEncodeError, UnicodeDecodeError):
+                    pass
+            name = unicodedata.normalize("NFC", name)
+        if name in entries:
+            raise ValueError(f"duplicate archive entry: {name}")
+        entries[name] = info
+    return entries
+
 def check_zip(path, kind, v):
     with zipfile.ZipFile(path) as z:
-        names = z.namelist()
-        if len(names) != len(set(names)):
-            raise ValueError(f"{path.name}: duplicate entries")
+        entries = zip_entries(z, kind)
+        names = set(entries)
         bad = z.testzip()
         if bad:
             raise ValueError(f"{path.name}: bad CRC for {bad}")
         if kind == "windows":
             require(names, ["DesktopPet.exe", "pack/manifest.json", "Extras/manifest.json",
                             "Extras/release-pose.json", "fonts/OFL.txt", "NOTICE.txt", "README.md"], path.name)
-            if z.open("DesktopPet.exe").read(2) != b"MZ":
+            if z.open(entries["DesktopPet.exe"]).read(2) != b"MZ":
                 raise ValueError("Windows executable is not PE")
-            notice = z.read("NOTICE.txt")
+            notice = z.read(entries["NOTICE.txt"])
         elif kind == "macos":
             app = "桌寵.app/Contents/"
             require(names, [app + "MacOS/DesktopPet", app + "Info.plist",
                             app + "Resources/pack/manifest.json", app + "Resources/Extras/manifest.json",
                             app + "Resources/Extras/release-pose.json", app + "Resources/fonts/OFL.txt",
                             app + "Resources/NOTICE.txt", app + "_CodeSignature/CodeResources"], path.name)
-            info = plistlib.loads(z.read(app + "Info.plist"))
+            info = plistlib.loads(z.read(entries[app + "Info.plist"]))
             if info["CFBundleShortVersionString"] != v or info["CFBundleVersion"] != v:
                 raise ValueError("macOS packaged version mismatch")
-            notice = z.read(app + "Resources/NOTICE.txt")
+            notice = z.read(entries[app + "Resources/NOTICE.txt"])
         elif kind == "pack":
             prefix = PACK + "/"
             require(names, [prefix + "manifest.json", prefix + "character.json", prefix + "dialogue.json",
                             prefix + "Extras/manifest.json", prefix + "Extras/release-pose.json",
                             "NOTICE.txt", "README.txt"], path.name)
-            meta = json.loads(z.read(prefix + "character.json"))
+            meta = json.loads(z.read(entries[prefix + "character.json"]))
             if meta["id"] != PACK:
                 raise ValueError("unexpected character ID")
             # All source paths and bytes must match; no extra files in the archive.
@@ -121,9 +139,9 @@ def check_zip(path, kind, v):
             if set(names) != {name for _, name in expected} | {"NOTICE.txt", "README.txt"}:
                 raise ValueError("character archive contents differ from checkout")
             for source, name in expected:
-                if hashlib.sha256(z.read(name)).hexdigest() != digest(source):
+                if hashlib.sha256(z.read(entries[name])).hexdigest() != digest(source):
                     raise ValueError(f"character archive differs: {name}")
-            notice = z.read("NOTICE.txt")
+            notice = z.read(entries["NOTICE.txt"])
         else:
             raise ValueError(kind)
         if notice != (ROOT / "macos/NOTICE.txt").read_bytes():

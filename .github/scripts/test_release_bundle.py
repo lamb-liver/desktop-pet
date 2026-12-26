@@ -1,5 +1,6 @@
 import tempfile
 import tarfile
+import struct
 import unittest
 import zipfile
 import io
@@ -30,6 +31,34 @@ class ReleaseBundleTests(unittest.TestCase):
                 z.writestr("DesktopPet.exe", b"MZ")
             with self.assertRaisesRegex(ValueError, "missing pack/manifest.json"):
                 bundle.check_zip(path, "windows", bundle.version())
+
+    def test_ditto_utf8_without_zip_flag(self):
+        # Recreate a common macOS ditto filename encoding: UTF-8 filename
+        # bytes without bit 11 in the local and central ZIP headers.
+        v = bundle.version()
+        notice = (bundle.ROOT / "macos/NOTICE.txt").read_bytes()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "mac.zip"
+            root = "桌寵.app/Contents/"
+            entries = {"MacOS/DesktopPet": b"fixture", "Info.plist": plistlib.dumps({
+                "CFBundleVersion": v, "CFBundleShortVersionString": v}),
+                "Resources/pack/manifest.json": b"{}", "Resources/Extras/manifest.json": b"{}",
+                "Resources/Extras/release-pose.json": b"{}", "Resources/fonts/OFL.txt": b"",
+                "Resources/NOTICE.txt": notice, "_CodeSignature/CodeResources": b"fixture"}
+            with zipfile.ZipFile(path, "w") as z:
+                for entry, contents in entries.items():
+                    z.writestr(root + entry, contents)
+            raw = bytearray(path.read_bytes())
+            for marker, offset in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):
+                start = 0
+                while (pos := raw.find(marker, start)) != -1:
+                    flags, = struct.unpack_from("<H", raw, pos + offset)
+                    struct.pack_into("<H", raw, pos + offset, flags & ~0x800)
+                    start = pos + 4
+            path.write_bytes(raw)
+            with zipfile.ZipFile(path) as z:
+                self.assertNotIn(root + "Info.plist", z.namelist())
+            bundle.check_zip(path, "macos", v)
 
     def test_full_fixture_and_hashes(self):
         v = bundle.version()
