@@ -96,7 +96,7 @@ jobs:
         run: |
           node --test tools/character-export/*.test.mjs tests/character-geometry/geometry.test.mjs
           node tests/character-geometry/run.mjs > /dev/null
-          node tests/character-geometry/run.mjs docs/0.10/results/C/FIO-01-contact.json > /dev/null
+          node tests/character-geometry/run.mjs tests/character-geometry/fixtures/FIO-01-contact.json > /dev/null
       - name: Check Windows geometry probe against current host headers
         run: |
           x86_64-w64-mingw32-g++-posix -std=c++17 -fsyntax-only -fno-access-control \
@@ -177,7 +177,7 @@ jobs:
           fi
           gh release create "$tag" release-stage/* \
             --repo "$GH_REPO" --verify-tag --draft \
-            --title "桌寵 $tag" --notes-file "docs/releases/$tag.md"
+            --title "桌寵 $tag" --notes-file ".github/releases/$tag.md"
           gh release view "$tag" --repo "$GH_REPO" --json isDraft,assets,url > release-draft.json
           python3 - <<'PYTHON'
           import json

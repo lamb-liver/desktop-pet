@@ -81,7 +81,7 @@ def make_pack(out):
         for path, name in files:
             z.write(path, name)
         z.write(ROOT / "macos/NOTICE.txt", "NOTICE.txt")
-        z.write(ROOT / "docs/releases/phoenix-fantasy.txt", "README.txt")
+        z.write(ROOT / ".github/releases/phoenix-fantasy.txt", "README.txt")
     check_zip(dest, "pack", v)
     print(f"{dest.name} {digest(dest)}")
 

@@ -8,7 +8,7 @@
 2. 記錄應用程式版號、提交 SHA、CI 執行紀錄、三平台產物和 SHA-256。角色包內部版號與應用程式版號分開記錄。記下資料遷移與回退限制。
 3. 核對授權、乾淨安裝、保留偏好升級與實機操作。推送、打標籤及公開發行分別按授權執行。保留各版完整產物。
 
-三平台同版。標籤 CI 只建立草稿，公開前須再驗證三平台壓縮檔、選用角色包與校驗碼，並記錄實機驗收的提交。保留[0.10.5 驗收表](releases/v0.10.5-acceptance.md)與[發行說明](releases/v0.10.5.md)。
+三平台同版。標籤說明放在 `.github/releases/vX.Y.Z.md`，選用角色包的隨附說明在 `.github/releases/phoenix-fantasy.txt`。標籤 CI 只建立草稿，公開前須再驗證三平台壓縮檔、選用角色包與校驗碼，並記錄實機驗收的提交。保留[0.10.5 驗收表](https://github.com/lamb-liver/desktop-pet/blob/v0.10.5/docs/releases/v0.10.5-acceptance.md)與[發行說明](../.github/releases/v0.10.5.md)。
 
 ## 回到指定版本
 

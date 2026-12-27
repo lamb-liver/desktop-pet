@@ -62,7 +62,7 @@ macOS 實錄 · 10 秒 · 使用 AppKit 測試視窗模擬拖曳 · [下載 MP4 
 
 <a id="updates"></a>
 
-**v0.10.5 更新**　整合雙角色步態、懸吊與十組風吹的手部 C 版、200 ms 放手銜接，以及 Linux 關窗穩定性和提醒操作。升級保留原有設定與台詞。[本版更新](docs/releases/v0.10.5.md) · [完整發行紀錄](https://github.com/lamb-liver/desktop-pet/releases)
+**v0.10.5 更新**　整合雙角色步態、懸吊與十組風吹的手部 C 版、200 ms 放手銜接，以及 Linux 關窗穩定性和提醒操作。升級保留原有設定與台詞。[本版更新](.github/releases/v0.10.5.md) · [完整發行紀錄](https://github.com/lamb-liver/desktop-pet/releases)
 
 ## 第一次見面，試試這三個動作
 
@@ -205,7 +205,7 @@ macOS 版不要求螢幕錄製權限。桌寵沒有遙測或自動上傳截圖�
 | 自行建置與測試 | [macOS 建置](macos/README.md#建置與啟動) · [Windows 交叉編譯](windows/README.md#從原始碼重建) · [Linux 建置](linux/README.md#建置) · [CI](.github/workflows/ci.yml) |
 | 了解程式與動作設計 | [專案架構](docs/architecture.md) · [渲染規格](docs/render-spec.md) · [角色筆記](docs/character-notes.md) · [角色包格式](docs/character-pack.md) |
 | 追蹤更新 | [更新規劃](docs/roadmap.md) · [版本紀錄](CHANGELOG.md) · [驗收清單](docs/acceptance.md) |
-| 查閱測試 | [v0.10.5 發行驗收](docs/releases/v0.10.5-acceptance.md) · [Linux 操作驗收](docs/0.10/results/C/v0.10.5-player.md) · [雙角色手部 C 版](docs/0.10/results/C/hand-C/README.md) · [v0.10.4 整合驗證](docs/0.10/results/C/v0.10.4-rev3-p2.md) · [Windows 效能量測與測試條件](docs/windows-performance.md) |
+| 查閱測試 | [v0.10.5 發行驗收](https://github.com/lamb-liver/desktop-pet/blob/v0.10.5/docs/releases/v0.10.5-acceptance.md) · [Linux 操作驗收](https://github.com/lamb-liver/desktop-pet/blob/v0.10.5/docs/0.10/results/C/v0.10.5-player.md) · [雙角色手部 C 版](https://github.com/lamb-liver/desktop-pet/blob/v0.10.5/docs/0.10/results/C/hand-C/README.md) · [v0.10.4 整合驗證](https://github.com/lamb-liver/desktop-pet/blob/v0.10.5/docs/0.10/results/C/v0.10.4-rev3-p2.md) · [Windows 效能量測與測試條件](docs/windows-performance.md) |
 
 <a id="rights"></a>
 ## 授權與素材權利
