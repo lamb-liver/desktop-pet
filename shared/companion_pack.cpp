@@ -43,6 +43,8 @@ std::string Companion::dialogueFilePath() const {
 void Companion::applyPackDialogue() {
     singleTapUntil = 0;
     tapRepeat.reset();
+    dialogue = Rules::Dialogue{};
+    dialogue.speech = pack.speech;
     dialogue.useBuiltin = currentPackId == "dereqina";
     dialogue.packDefault = pack.packDialogue;
     dialogue.zoneEvents.clear();

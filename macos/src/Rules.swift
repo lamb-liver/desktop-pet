@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 import CoreGraphics
 
 // Same companion rules as shared/rules.hpp. macOS stays standalone Swift and
@@ -88,8 +89,12 @@ struct GrabSpeech {
     var began = -Double.infinity
     var active = false
     var liftSpoken = false
+    var triedStruggle = false
+    var triedHold = false
 
     mutating func begin(_ now: Double) {
+        triedStruggle = false
+        triedHold = false
         began = now
         active = true
         liftSpoken = false
@@ -114,6 +119,19 @@ struct GrabSpeech {
         if resigned(now) { return "hold" }
         if !liftSpoken && heldFor(now) >= Rules.heldPoseDelay { return "struggle" }
         return nil
+    }
+
+    mutating func takeHeldEvent(_ now: Double, oncePerPhase: Bool) -> String? {
+        guard let event = holdEvent(now) else { return nil }
+        if !oncePerPhase { return event }
+        if event == "hold" {
+            guard !triedHold else { return nil }
+            triedHold = true
+        } else {
+            guard !triedStruggle else { return nil }
+            triedStruggle = true
+        }
+        return event
     }
 
     func releaseEvent(perched: Bool, now: Double) -> String? {
@@ -174,11 +192,39 @@ struct TapRepeat {
     }
 }
 
+struct SpeechPolicy {
+    var chance: [String:Int] = [:]
+    var specialPercent = 0
+    var oncePerPhase = false
+    var specialRows = Set<String>()
+    var enabled = false
+
+    init(_ raw: Any? = nil) {
+        func percent(_ value: Any?) -> Int? {
+            guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
+                  (0...100).contains(n.doubleValue), n.doubleValue == Double(n.intValue)
+            else { return nil }
+            return n.intValue
+        }
+        guard let config = raw as? [String:Any], percent(config["version"]) == 1 else { return }
+        enabled = true
+        if let flag = config["oncePerPhase"] as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() {
+            oncePerPhase = flag.boolValue
+        }
+        specialPercent = percent(config["specialPercent"]) ?? 0
+        if let rates = config["chance"] as? [String:Any] {
+            chance = rates.compactMapValues { percent($0) }
+        }
+    }
+}
+
 // The raw-string delimiters let C++ embed the same versioned resource.
 struct Dialogue {
     private let builtIn: [[String]]
     private var custom: [[String]]?
     private var packDefault: [[String]]?
+    private var speech = SpeechPolicy()
+    var oncePerPhase: Bool { custom == nil && speech.oncePerPhase }
     private var zoneEvents: [String] = []
     private var defaults: [[String]] { packDefault ?? builtIn }
     private var rows: [[String]] { custom ?? defaults }
@@ -199,7 +245,10 @@ struct Dialogue {
     private(set) var loadIssue = ""
     mutating func restore() { custom = nil; loadIssue = "" }
 
-    mutating func usePackDefault(_ text: String, builtin: Bool, events: [String]) {
+    mutating func usePackDefault(_ text: String, builtin: Bool, events: [String], policy: SpeechPolicy = SpeechPolicy()) {
+        memory = LineMemory()
+        lastShown = -Double.infinity
+        speech = policy
         var seen = Set<String>()
         zoneEvents = events
             .filter { !$0.contains("|") && !$0.contains(where: { $0.isNewline }) && seen.insert($0).inserted }
@@ -262,14 +311,22 @@ struct Dialogue {
         }.filter { $0.count == 3 }
     }
 
-    func candidate(_ event: String, hour: Int, now: Double) -> String? {
+    func candidate(_ event: String, hour: Int, now: Double, voiceRoll: Int? = nil, tierRoll: Int? = nil) -> String? {
         guard now - lastShown >= Rules.lineCooldown else { return nil }
+        if custom == nil, let rate = speech.chance[event],
+           (voiceRoll ?? Int.random(in: 0..<100)) >= rate { return nil }
+        let tiers = custom == nil && !speech.specialRows.isEmpty
+        let preferSpecial = tiers && (tierRoll ?? Int.random(in: 0..<100)) < speech.specialPercent
         let period = Rules.dayPart(hour).rawValue
         for group in Rules.lineGroups(event) {
             let choices = rows.filter {
                 $0[0] == group && ($0[1] == "*" || $0[1] == period) && !memory.recent($0[2])
             }
-            if let row = choices.randomElement() { return row[2] }
+            if tiers {
+                func special(_ row: [String]) -> Bool { speech.specialRows.contains(row.joined(separator: "|")) }
+                if preferSpecial, let row = choices.filter(special).randomElement() { return row[2] }
+                if let row = choices.filter({ !special($0) }).randomElement() { return row[2] }
+            } else if let row = choices.randomElement() { return row[2] }
         }
         return nil
     }

@@ -1,6 +1,7 @@
 #pragma once
 #include "physics.hpp"
 #include "clip_cache.hpp"
+#include "speech_policy.hpp"
 #include "release_pose.hpp"
 #include <cstdint>
 #include <map>
@@ -64,6 +65,7 @@ public:
     HitZones hitZones;
     std::vector<CharacterZone> characterZones;
     std::string packDialogue, dialogueWarning;
+    SpeechPolicy speech;
     static constexpr int maxCachedClips = ClipCache::capacity;
     bool hasPoses = false;
     bool externalGrab = false;

@@ -10,6 +10,20 @@ enum PolishTests {
     }
 
     static func main() {
+        var speech = SpeechPolicy(["version":1, "chance":["head":50], "specialPercent":12, "oncePerPhase":true] as [String:Any])
+        speech.specialRows = ["head|*|rare"]
+        var demo = Dialogue(source:"")
+        demo.usePackDefault("head|*|plain\nhead|*|rare", builtin:false, events:[], policy:speech)
+        check(demo.candidate("head",hour:12,now:0,voiceRoll:50,tierRoll:0) == nil, "quiet roll")
+        check(demo.candidate("head",hour:12,now:0,voiceRoll:49,tierRoll:11) == "rare", "rare line")
+        check(demo.candidate("head",hour:12,now:0,voiceRoll:49,tierRoll:12) == "plain", "ordinary line")
+        var longGrab = GrabSpeech()
+        longGrab.begin(10)
+        check(longGrab.takeHeldEvent(16,oncePerPhase:demo.oncePerPhase) == "hold", "first hold")
+        check(longGrab.takeHeldEvent(40,oncePerPhase:demo.oncePerPhase) == nil, "one hold per grab")
+        demo.shown("plain", now:40)
+        demo.usePackDefault("head|*|plain", builtin:false, events:[])
+        check(!demo.oncePerPhase && demo.candidate("head",hour:12,now:40,voiceRoll:99) == "plain", "pack isolation")
         check(!Polish.allowCrossfade(prevFlip: true, nextFlip: false, prevClip: "walk", nextClip: "walk",
                                      instantImpact: false, reduceMotion: false), "opposing walk crossfade blocked")
         check(Polish.allowCrossfade(prevFlip: true, nextFlip: true, prevClip: "walk", nextClip: "stop",

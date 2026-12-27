@@ -36,7 +36,7 @@ extension Companion3D {
     }
 
     func speakHeld(now: Double) {
-        if let event = grabSpeech.holdEvent(now) { speak(event) }
+        if let event = grabSpeech.takeHeldEvent(now, oncePerPhase: dialogue.oncePerPhase) { speak(event) }
     }
 
     func setupDiscoverabilityChrome() {

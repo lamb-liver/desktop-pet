@@ -1850,6 +1850,22 @@ int main(int argc, char** argv) {
         if (int(pet2.panelH()) != int(panelHeight(pet2.widthPt, 24, 32))) return fail("switched panel uses pack size");
         if (pet2.dialogue.packDefault.find("帽子專用句") == std::string::npos) return fail("switched pack dialogue");
         if (pet2.dialogue.candidate("hat",12,10,0) != "target") return fail("first switch custom hat");
+        // Isolated third pack with an opt-in rule. Leave both existing profiles untouched.
+        auto quietFixture = root / "quiet-sample";
+        writePack(quietFixture,24,32,R"({"id":"quiet-sample"})",
+            R"({"_delivery":{"version":1,"oncePerPhase":true,"chance":{"hat":0}},"hat":["quiet"]})");
+        pet2.dialogue.shown("target",10);
+        pet2.requestExternalPack(quietFixture.u8string());
+        if (!finishSelection() || pet2.currentPackId!="quiet-sample" ||
+            !pet2.dialogue.speech.oncePerPhase || !pet2.dialogue.custom.empty() ||
+            pet2.dialoguePreferenceKey()!="pet.pack.quiet-sample.dialogue.builtin" ||
+            !pet2.dialogue.candidate("hat",12,20,0).empty()) return fail("isolated speech profile");
+        pet2.prefs.setFlag(pet2.dialoguePreferenceKey(),true);
+        pet2.dialogue.shown("quiet",20);
+        pet2.requestPack(listed.front());
+        if (!finishSelection() || pet2.currentPackId!="squarecat" ||
+            pet2.dialogue.speech.oncePerPhase || !pet2.dialogue.speech.chance.empty() ||
+            pet2.dialogue.candidate("hat",12,20,0)!="target") return fail("restore prior dialogue and cooldown");
         std::filesystem::remove(customPath);
         if (!pet2.prepareDialogueFile() || !DialogueFile::load(pet2.dialogue, customPath) ||
             pet2.dialogue.candidate("hat",12,10,0) != "帽子專用句") return fail("pack-specific template");
