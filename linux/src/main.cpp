@@ -34,7 +34,10 @@ int main(int argc, char** argv) {
 
     gdk_set_allowed_backends("x11");
     g_set_application_name(DEREQINA_PRODUCT);
-    gtk_init(&argc, &argv);
+    if (!gtk_init_check(&argc, &argv)) {
+        std::fprintf(stderr, "ERROR: 無法開啟 X11 顯示。請在 X11 或支援 XWayland 的圖形桌面執行；可先用 --version 與 --self-test 驗證安裝。\n");
+        return 1;
+    }
     if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
         std::fprintf(stderr, "ERROR: libcurl 初始化失敗\n");
         return 1;

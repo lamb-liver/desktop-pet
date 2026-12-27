@@ -13,7 +13,7 @@ Product::StatusInput winStatus() {
         double left = *pet.snoozeUntil - pet.host->unixNow();
         if (left < 86400 * 30) in.hideMinutesLeft = std::max(1, int(std::ceil(left / 60.0)));
     }
-    in.hiddenByAvoidance = (pet.shielded && *pet.shielded) && !pet.snoozeUntil;
+    in.hiddenByAvoidance = ((pet.shielded && *pet.shielded) || pet.refuge.has_value()) && !pet.snoozeUntil;
     in.passManual = pet.lockClickThrough;
     in.passTimed = pet.temporaryUntil.has_value();
     in.quietMode = false; // modeTitle already indicates quiet; user clicks still work
@@ -178,6 +178,11 @@ static int selectedReminder(HWND dlg) {
 
 static void refreshPetSettings(HWND dlg) {
     auto& pet = gApp->pet;
+    bool water = pet.hasRecurringReminder("water",2700), rest = pet.hasRecurringReminder("rest",3600);
+    EnableWindow(GetDlgItem(dlg, IDC_PET_EVERYWATER), !water);
+    EnableWindow(GetDlgItem(dlg, IDC_PET_EVERYREST), !rest);
+    SetDlgItemTextW(dlg, IDC_PET_EVERYWATER, water ? L"每 45 分喝水（已建立）" : L"每 45 分喝水");
+    SetDlgItemTextW(dlg, IDC_PET_EVERYREST, rest ? L"每 60 分休息（已建立）" : L"每 60 分休息");
     auto detail = pet.packProgress.empty() ? (pet.packError.empty() ? pet.packDetails() : pet.packError) : pet.packProgress;
     SetDlgItemTextW(dlg, IDC_PET_PACKINFO, W(detail).c_str());
     HWND list = GetDlgItem(dlg, IDC_PET_TASKS);

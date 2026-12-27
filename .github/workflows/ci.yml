@@ -25,6 +25,10 @@ jobs:
         run: cd macos && sh build_p0.sh
       - name: Run macOS controller regression tests with isolated preferences
         run: python3 macos/verification/test.py macos/pack
+      - name: AppKit import, reminder and recovery regressions
+        run: |
+          python3 macos/verification/test.py macos/pack --dialog
+          python3 macos/verification/test.py macos/pack --recovery
       - name: Replay companion behavior
         run: python3 macos/verification/test.py macos/pack --replay
       - uses: actions/upload-artifact@v4
@@ -45,9 +49,17 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             g++ pkg-config libgtk-3-dev libx11-dev zlib1g-dev \
             libcurl4-openssl-dev libsecret-1-dev \
-            xvfb xauth xfwm4 x11-utils xdotool python3-pil imagemagick
+            xvfb xauth xfwm4 x11-utils xdotool python3-pil imagemagick desktop-file-utils libglib2.0-bin
       - name: Build, unit tests, and pack self-test
         run: cd linux && sh build.sh
+      - name: User install and headless diagnostic
+        run: |
+          set -eu
+          sh linux/tests/install_script.sh
+          if env -u DISPLAY linux/desktop-pet > /tmp/pet-no-display.log 2>&1; then
+            echo "unexpected launch without display"; exit 1
+          fi
+          grep -q '無法開啟 X11 顯示' /tmp/pet-no-display.log
       - name: Regression for closed X11 foreground windows
         run: |
           set -eu

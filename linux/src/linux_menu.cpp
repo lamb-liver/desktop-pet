@@ -26,7 +26,7 @@ Product::StatusInput linuxStatus(LinuxApp* app) {
         double left = *app->pet.snoozeUntil - app->pet.host->unixNow();
         if (left < 86400 * 30) in.hideMinutesLeft = std::max(1, int(std::ceil(left / 60.0)));
     }
-    in.hiddenByAvoidance = (app->pet.shielded && *app->pet.shielded) && !app->pet.snoozeUntil;
+    in.hiddenByAvoidance = ((app->pet.shielded && *app->pet.shielded) || app->pet.refuge.has_value()) && !app->pet.snoozeUntil;
     in.passManual = app->pet.lockClickThrough;
     in.passTimed = app->pet.temporaryUntil.has_value();
     in.quietMode = false; // modeTitle already indicates quiet; user clicks still work
@@ -64,9 +64,12 @@ void rebuildMenu(LinuxApp* app) {
         else if (recovery == "查看生效規則…" || recovery == "編輯此規則…")
             addItem(app->menu, recovery.c_str(), G_CALLBACK(+[](GtkWidget*, gpointer d) {
                 auto* app = static_cast<LinuxApp*>(d);
-                GtkWidget* dlg = gtk_message_dialog_new(nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_INFO, GTK_BUTTONS_OK, "%s", app->pet.recoverySummary().c_str());
-                gtk_dialog_run(GTK_DIALOG(dlg));
+                GtkWidget* dlg = gtk_message_dialog_new(app->settingsWindow ? GTK_WINDOW(app->settingsWindow) : nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_INFO, GTK_BUTTONS_NONE, "%s", app->pet.recoverySummary().c_str());
+                gtk_dialog_add_button(GTK_DIALOG(dlg), "前往桌面設定", GTK_RESPONSE_ACCEPT);
+                gtk_dialog_add_button(GTK_DIALOG(dlg), "關閉", GTK_RESPONSE_CLOSE);
+                bool settings = gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT;
                 gtk_widget_destroy(dlg);
+                if (settings) showDesktopSettings(app);
             }), app);
         else if (recovery == "取消下一個動作") addItem(app->menu, "取消下一個動作", G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->pet.queuedAction.reset(); }), app);
     }
@@ -334,8 +337,9 @@ void requestReminder(LinuxApp* app, const std::string& kind, double minutes) {
 }
 
 void promptManualEnergy(LinuxApp* app) {
-    GtkWidget* dlg = gtk_dialog_new_with_buttons("絕區零電量回滿提醒", nullptr, GTK_DIALOG_MODAL,
+    GtkWidget* dlg = gtk_dialog_new_with_buttons("絕區零電量回滿提醒", app->settingsWindow ? GTK_WINDOW(app->settingsWindow) : nullptr, GTK_DIALOG_MODAL,
                                                  "開始倒數", GTK_RESPONSE_ACCEPT, "取消", GTK_RESPONSE_CANCEL, nullptr);
+    if (app->settingsWindow) gtk_window_set_position(GTK_WINDOW(dlg), GTK_WIN_POS_CENTER_ON_PARENT);
     gtk_window_set_default_size(GTK_WINDOW(dlg), 380, 160);
     GtkWidget* box = gtk_dialog_get_content_area(GTK_DIALOG(dlg));
     gtk_container_set_border_width(GTK_CONTAINER(box), 10);

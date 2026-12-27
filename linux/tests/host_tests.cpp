@@ -1251,7 +1251,12 @@ int main(int argc, char** argv) {
         host.front = 99;
         blocked.host = &host;
         blocked.start(host.now);
+        blocked.reminders = {{1,"zzzBattery",host.unix - 1}};
+        blocked.syncReminder();
         blocked.refreshActivity();
+        if (blocked.reminders.size() != 1 || !blocked.reminderBanner.empty() ||
+            blocked.recoverySummary().find("有到期提醒") == std::string::npos)
+            return fail("protection scan before due reminder and deferred recovery reason");
         blocked.toggleHide();
         if (blocked.recoverShowCharacter()) return fail("fullscreen still blocks reveal");
     }
@@ -1564,7 +1569,7 @@ int main(int argc, char** argv) {
         scheduled.cancelReminder();
         scheduled.remind("water",45,true);
         scheduled.remind("rest",60,true);
-        if (scheduled.remind("water",45,true) || scheduled.reminders.size() != 2)
+        if (!scheduled.hasRecurringReminder("water",2700) || scheduled.remind("water",45,true) || scheduled.reminders.size() != 2)
             return fail("duplicate recurring reminder rejected");
         if (!scheduled.applyManualEnergy("239") || scheduled.reminders.size() != 3 ||
             scheduled.reminderKind != "zzzBattery") return fail("parallel manual reminder");

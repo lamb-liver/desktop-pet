@@ -43,6 +43,9 @@ void Companion::applyProtection(bool hide, double now, bool immediate) {
 }
 
 void Companion::restOnDisplay(const ScreenInfo& display, double now) {
+    if (!refuge || refuge->x != display.visible.x || refuge->y != display.visible.y ||
+        refuge->w != display.visible.w || refuge->h != display.visible.h)
+        host->hideChrome();
     refuge = display.visible;
     screen = display;
     shielded = false;
@@ -56,11 +59,10 @@ void Companion::refreshActivity(bool immediate) {
     if (!host) return;
     double now = host->uptime();
     onBatteryPower = host->onBattery();
-    checkReminders(now);
-    if (snoozeUntil && host->unixNow() < *snoozeUntil) { applyProtection(true, now); return; }
+    if (snoozeUntil && host->unixNow() < *snoozeUntil) { applyProtection(true, now); checkReminders(now); return; }
     if (snoozeUntil) snoozeUntil.reset();
     auto screens = host->screens();
-    if (screens.empty()) { applyProtection(true, now); return; }
+    if (screens.empty()) { applyProtection(true, now); checkReminders(now); return; }
     screen = screens.front();
     for (auto& s : screens) if (s.visible.contains(position.midX(), position.minY() + 4) || s.frame.contains(position.midX(), position.midY())) screen = s;
     auto wins = host->windows();
@@ -88,4 +90,5 @@ void Companion::refreshActivity(bool immediate) {
     if (route.kind == GameShield::Destination::Normal) applyProtection(false, now, immediate);
     else if (route.kind == GameShield::Destination::Hidden) applyProtection(true, now);
     else restOnDisplay(screens[std::min(route.index, int(screens.size()) - 1)], now);
+    checkReminders(now);
 }

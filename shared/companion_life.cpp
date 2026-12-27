@@ -197,11 +197,15 @@ void Companion::checkReminders(double now) {
     emoteGlyph.clear();
 }
 
+bool Companion::hasRecurringReminder(const std::string& kind, double interval) const {
+    return interval > 0 && std::any_of(reminders.begin(), reminders.end(), [&](const Reminder& r) {
+        return r.kind == kind && r.interval == interval;
+    });
+}
+
 bool Companion::remind(const std::string& kind, double minutes, bool repeat) {
     double seconds = std::max(1.0, minutes * 60);
-    if (repeat && std::any_of(reminders.begin(), reminders.end(), [&](const Reminder& r) {
-        return r.kind == kind && r.interval == seconds;
-    })) {
+    if (repeat && hasRecurringReminder(kind, seconds)) {
         if (host && interactive() && !refuge) host->showHint("已有相同循環提醒，請在提醒清單管理", "info", 4, false, 1);
         return false;
     }

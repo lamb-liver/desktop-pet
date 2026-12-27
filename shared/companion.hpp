@@ -258,6 +258,7 @@ struct Companion {
     bool sizeBusy() const;
     void flushDeferredWidth();
     void trigger(const std::string& clip);
+    bool hasRecurringReminder(const std::string& kind, double interval) const;
     bool remind(const std::string& kind, double minutes, bool repeat = false);
     void cancelReminder();
     std::string reminderStatus() const;
