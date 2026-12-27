@@ -55,6 +55,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         return 0;
     }
 
+    struct ShellApartment {
+        HRESULT result = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        ~ShellApartment() { if (SUCCEEDED(result)) CoUninitialize(); }
+    } apartment;
     WinApp app;
     gApp = &app;
     app.host.app = &app;
@@ -72,13 +76,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     }
     app.pet.loadPrefs(app.host.configDir() + "\\settings.json");
     app.pet.loadDialoguePreferences();
-    if (app.pet.packFallbackNotice) {
-        int choice = MessageBoxW(nullptr, W(Polish::packFallbackMessage(app.pet.packError)).c_str(),
-                                 L"影格包無法使用", MB_YESNO | MB_ICONWARNING);
-        if (choice == IDYES) app.pet.restoreBuiltinPack();
-        else app.pet.restoreBuiltinPack();
-        app.pet.packFallbackNotice = false;
-    }
+    if (app.pet.packFallbackNotice && !probe) resolveStartupPack(app.pet);
     app.pet.start(mono());
 
     app.panel = makeLayered(L"Dereqina3DPanel", L"桌寵", panelProc);

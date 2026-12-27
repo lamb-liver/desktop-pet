@@ -119,10 +119,10 @@ LRESULT CALLBACK trayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         selecting.pollPack();
         if (selecting.manualPackPending && selecting.packProgress.empty()) {
             selecting.manualPackPending = false;
-            if (!selecting.packError.empty() &&
-                MessageBoxW(hwnd, W(Polish::packFallbackMessage(selecting.packError)).c_str(),
-                            L"未更換影格包", MB_YESNO | MB_ICONWARNING) == IDYES)
-                selecting.requestPack(selecting.builtinListing());
+            if (!selecting.packError.empty()) {
+                auto text = W(selecting.packError) + L"\n\n已保留原角色。請從「角色」重新選擇資料夾。";
+                MessageBoxW(hwnd, text.c_str(), L"未更換角色", MB_OK | MB_ICONWARNING);
+            }
         }
         static double lastTick = 0;
         static std::vector<double> tickMs;
@@ -167,6 +167,7 @@ LRESULT CALLBACK trayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (gApp->recoverEvent && WaitForSingleObject(gApp->recoverEvent, 0) == WAIT_OBJECT_0)
             showRecovery(gApp);
         if (gApp->quitAfter > 0 && now - gApp->start >= gApp->quitAfter) {
+            if (tickMs.empty()) std::fprintf(stderr, "tick n=0 timer=%d shielded=%d refuge=%d\n", int(gApp->animationTimer), int(gApp->pet.shielded.value_or(false)), int(gApp->pet.refuge.has_value()));
             if (!tickMs.empty()) {
                 auto gaps = tickMs;
                 std::sort(gaps.begin(), gaps.end());
@@ -281,31 +282,4 @@ bool captureHotkey(WinApp* app, bool pass) {
         }
     }
     return false;
-}
-
-void showRecovery(WinApp* app) {
-    std::wstring text = W(app->pet.recoverySummary());
-    if (!app->hotkeyError.empty()) text += L"\n" + W(app->hotkeyError);
-    static const TASKDIALOG_BUTTON buttons[] = {{101, L"顯示角色"}, {102, L"恢復互動"}};
-    TASKDIALOGCONFIG dialog{};
-    dialog.cbSize = sizeof(dialog);
-    dialog.hwndParent = app->panel && IsWindowVisible(app->panel) ? app->panel : nullptr;
-    dialog.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION;
-    dialog.dwCommonButtons = TDCBF_CLOSE_BUTTON;
-    dialog.pszWindowTitle = L"桌寵 · 恢復控制";
-    dialog.pszMainInstruction = L"選擇要恢復的功能";
-    dialog.pszContent = text.c_str();
-    dialog.cButtons = 2;
-    dialog.pButtons = buttons;
-    dialog.nDefaultButton = IDCLOSE;
-    int cmd = IDCLOSE;
-    if (FAILED(TaskDialogIndirect(&dialog, &cmd, nullptr, nullptr))) {
-        MessageBoxW(nullptr, L"請從系統匣選單選擇「顯示角色」或「恢復互動」。",
-                    L"桌寵 · 恢復控制", MB_OK | MB_ICONINFORMATION);
-        return;
-    }
-    if (cmd == 101 && !app->pet.recoverShowCharacter())
-        MessageBoxW(app->trayWnd, W(app->pet.recoverySummary()).c_str(), L"仍在避讓", MB_OK | MB_ICONINFORMATION);
-    else if (cmd == 102 && !app->pet.recoverInteraction())
-        MessageBoxW(app->trayWnd, W(app->pet.recoverySummary()).c_str(), L"仍在穿透", MB_OK | MB_ICONINFORMATION);
 }

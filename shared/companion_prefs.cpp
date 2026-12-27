@@ -60,6 +60,7 @@ void Companion::loadPrefs(const std::string& file) {
     batteryPill = prefs.flag("pet.hoyolab.hoverPill", true);
     showCloseButton = prefs.flag("showCloseButton", false);
     social.contacts = std::min(8, std::max(0, prefs.integer("pet.contacts.v1", 0)));
+    seenDragTip = prefs.flag("pet.seenDragTip", false);
     seenIntro = prefs.flag("pet.seenIntroHint", false);
     lastMorning = prefs.str("pet.lastMorningGreetDay");
     reminderKind = prefs.str("pet.reminder.kind");
@@ -115,6 +116,7 @@ void Companion::savePrefs() {
     prefs.setFlag("pet.hoyolab.hoverPill", batteryPill);
     prefs.setFlag("showCloseButton", showCloseButton);
     prefs.setInt("pet.contacts.v1", social.contacts);
+    prefs.setFlag("pet.seenDragTip", seenDragTip);
     prefs.setFlag("pet.seenIntroHint", seenIntro);
     if (!lastMorning.empty()) prefs.setStr("pet.lastMorningGreetDay", lastMorning);
     if (!reminderKind.empty()) {
@@ -128,11 +130,14 @@ void Companion::savePrefs() {
         prefs.remove("pet.reminder.due");
         prefs.remove("pet.reminder.delivered");
     }
-    if (!packDir.empty() && packDir != builtinPackDir) prefs.setStr("pet.packPath", packDir);
-    else prefs.remove("pet.packPath");
-    if (packDir == builtinPackDir || currentPackId.empty() || currentPackId == "dereqina")
-        prefs.setStr("pet.activePackId", "dereqina");
-    else prefs.setStr("pet.activePackId", sanitizePackId(currentPackId));
+    // A temporary fallback must survive autosave and normal shutdown.
+    if (!preservePackChoice) {
+        if (!packDir.empty() && packDir != builtinPackDir) prefs.setStr("pet.packPath", packDir);
+        else prefs.remove("pet.packPath");
+        if (packDir == builtinPackDir || currentPackId.empty() || currentPackId == "dereqina")
+            prefs.setStr("pet.activePackId", "dereqina");
+        else prefs.setStr("pet.activePackId", sanitizePackId(currentPackId));
+    }
     prefs.setFlag("pet.hoyolab.enabled", hoyolabLinked);
     prefs.setFlag("pet.hoyolab.bundledCredentials", hoyolabBundledCredentials);
     prefs.setStr("pet.hoyolab.role", hoyolabRole);

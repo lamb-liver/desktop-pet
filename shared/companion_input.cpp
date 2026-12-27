@@ -65,8 +65,8 @@ void Companion::tap(int count) {
     PetTouch zone = canClick() && (pack.hasPoses || !pack.characterZones.empty()) ? grabbedZone : PetTouch::Coat;
     // Immediate acknowledgement does not affect the dialogue cooldown or
     // commit a single-click action before the double-click window closes.
-    if (!canClick() || quiet() || state == PetState::Action ||
-        tapAction(zone, seat.has_value(), pack).empty()) respond(tapGlyph(zone));
+    if (emoteGlyph != "heart" && (!canClick() || quiet() || state == PetState::Action ||
+        tapAction(zone, seat.has_value(), pack).empty())) respond(tapGlyph(zone));
     seatedTap = seat.has_value();
     singleTapUntil = now + host->doubleClickInterval();
     if (seat) {
@@ -130,6 +130,15 @@ void Companion::grab(Pt p) {
     social.rest();
     if (canClick() && pack.hasPoses) pack.prefetch("look");
     emoteGlyph.clear();
+    if (grabbedZone == PetTouch::Head || grabbedZone == PetTouch::Beret) {
+        respond("heart");
+        if (!emoteGlyph.empty()) {
+            // Draw a visible first frame even before the next animation tick.
+            emoteDuration = 0.36;
+            emoteAge = 0.06;
+            host->requestRedraw();
+        }
+    }
     strokes.interrupt();
     if (grabMayStroke) strokes.sample((p.x - position.x) / panelW(), host->uptime());
     singleTapUntil = 0;
@@ -176,8 +185,13 @@ void Companion::drag(Pt p) {
         if (!exceeded) return;
     }
     if (!dragged) {
+        if (emoteGlyph == "heart") { emoteGlyph.clear(); lastDrawnIndex = -1; }
         grabSpeech.begin(now);
-        grabSpeech.noteLift(speak("lift"));
+        if (!seenDragTip && !quiet() && interactive() && !passThrough() && platform == Safety::Platform::Windows) {
+            seenDragTip = true;
+            host->showHint("拖到視窗上緣，看到導引線就放手", "info", 3, false, 1);
+            grabSpeech.noteLift(false);
+        } else grabSpeech.noteLift(speak("lift"));
         tapRepeat.reset();
         pack.prefetch("rise");
         if (pack.hasPoses && canClick() && !lowPower() && !motionReduced()) pack.prefetch("wind");
