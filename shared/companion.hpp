@@ -311,7 +311,7 @@ struct Companion {
 
 private:
     std::string playbackID(const std::string& id) const;
-    void enterState(PetState next, const std::string& clip, double now, int firstFrame = 0);
+    void enterState(PetState next, const std::string& clip, double now, int firstFrame = 0, bool plannedStop = false);
     void dropToFloor(double now, DropCause cause = DropCause::Interrupted, double downward = 0, double horizontal = 0);
     void finishLanding(const Rect& area, double now, bool keepY = false);
     void advanceDrop(const Rect& area, double now);

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build 桌寵 0.10.6 for Linux.
+# Build 桌寵 0.10.7 for Linux.
 # Debian/Ubuntu: sudo apt install g++ pkg-config libgtk-3-dev libx11-dev zlib1g-dev libcurl4-openssl-dev libsecret-1-dev
 set -e
 cd "$(dirname "$0")"

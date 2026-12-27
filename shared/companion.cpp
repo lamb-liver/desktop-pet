@@ -57,7 +57,7 @@ void Companion::setSample(const ClipHandle& clip, int index, bool flip) {
     shownFlip = flip;
 }
 
-void Companion::enterState(PetState next, const std::string& clip, double now, int firstFrame) {
+void Companion::enterState(PetState next, const std::string& clip, double now, int firstFrame, bool plannedStop) {
     if (next != PetState::StopWalk && next != PetState::Idle) cancelPendingTurn();
     if (next != PetState::Falling && next != PetState::Landing) drop.reset();
     if (next != PetState::Walk && next != PetState::StartWalk && next != PetState::StopWalk) walkGoal.reset();
@@ -103,7 +103,10 @@ void Companion::enterState(PetState next, const std::string& clip, double now, i
         shown->spec.id != c.spec.id && !shown->mask.empty() && !c.mask.empty()) {
         target = closestFrame(0, c.spec.frames - 1, 1);
     }
-    if (next == PetState::StopWalk && firstFrame == 0 && state == PetState::Walk &&
+    // Only interruptions may skip part of the planned braking distance.
+    if (next == PetState::StopWalk && plannedStop) {
+        target = 0;
+    } else if (next == PetState::StopWalk && firstFrame == 0 && state == PetState::Walk &&
         shown && contactClock()) {
         const auto brake = Gait::brake(*contactClock(), shownIndex, facingLeft, deferredWalk.has_value());
         target = brake.pose;

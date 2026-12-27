@@ -4,7 +4,7 @@ import CoreGraphics
 
 // Tick loop, playback, cursor handling, and state machine.
 extension Companion3D {
-    func enterState(_ next: PetState, clip id: String, now: Double, firstFrame: Int = 0, autonomous: Bool = false, interruption: CompanionTransitions.Exit? = nil) {
+    func enterState(_ next: PetState, clip id: String, now: Double, firstFrame: Int = 0, autonomous: Bool = false, interruption: CompanionTransitions.Exit? = nil, plannedStop: Bool = false) {
         patAt = nil
         if next != .startWalk && next != .walk && next != .stopWalk { approaching=nil }
         if next != .falling && next != .landing { drop = nil }
@@ -27,7 +27,7 @@ extension Companion3D {
             var change = targetFrame.difference(from: source, threshold: pack.manifest.alphaThreshold)
             // A manual interruption need not coincide with double support.
             // Find the closest part of the deceleration, including a partial turn.
-            if pack.hasPoses && next == .stopWalk && firstFrame == 0 && c.spec.frames >= 18 {
+            if pack.hasPoses && next == .stopWalk && !plannedStop && firstFrame == 0 && c.spec.frames >= 18 {
                 let early = state == .startWalk && source.index < 8
                 let indices = early ? 10...17 : 0...9
                 var score = Double.infinity
@@ -123,6 +123,8 @@ extension Companion3D {
         case .idle, .falling, .landing: break
         }
     }
+
+    private var walkDuration: Double { max(0.20, Double(walkCycles) * 0.6) }
 
     var stopDistance: CGFloat { strideSpeed * 10/30 }
 
@@ -435,7 +437,14 @@ extension Companion3D {
         if let shown = view.sample, shown.clip.spec.id == asset { clip = shown.clip }
         else { clip = pack.clip(asset) }
         if inDescent || hop != nil { clipTime += min(dt,0.05) }
-        else if state == .walk { clipTime += dt * stridePlaybackRate(horizontalSpeed: walkSpeed, cruiseSpeed: Double(strideSpeed)) }
+        else if state == .walk, let rect = screen?.visibleFrame {
+            // Apply edge braking once. Pose and displacement must use the same
+            // elapsed time even when the rate changes between adjacent ticks.
+            let edge = facingLeft ? position.x - rect.minX : rect.maxX - panel.frame.width - position.x
+            let rate = max(0.22, edgeApproachFactor(remainingToEdge: edge, panelW: panel.frame.width))
+            walkSpeed = Double(strideSpeed) * rate
+            clipTime = min(walkDuration, walkElapsed + dt * rate)
+        }
         else { clipTime += dt }
         let finished: Bool
         if let hop, state == .hopping {
@@ -448,7 +457,7 @@ extension Companion3D {
             (frameIndex, finished) = CompanionSchedule.sample(
                 clip.spec, time: clipTime, phase: phaseOffset,
                 stretchLimit: activeClipID == "stretch" ? pack.stretchLimit : nil,
-                alignFrames: pack.builtInPoses && !effectiveLowPower
+                alignFrames: (pack.builtInPoses || walking) && !effectiveLowPower
             )
         }
         if view.prevImage != nil {
@@ -645,7 +654,7 @@ extension Companion3D {
             walkSpeed = Double(strideSpeed) * (startT <= 0 ? 0.08 : (startT <= 16 ? min(1, startT / 16) : 1))
             if finished {
                 walkSpeed = Double(strideSpeed)
-                if walkCycles==0 { beginStopWalk(now: now) }
+                if walkCycles == 0 { enterState(.stopWalk, clip:"stop", now:now, plannedStop:true) }
                 else { enterState(.walk,clip:"walk",now:now) }
             }
 
@@ -690,17 +699,15 @@ extension Companion3D {
                 return
             }
             let sign: CGFloat = facingLeft ? -1 : 1
-            let travelTime=max(0.20, Double(walkCycles)*0.6)
-            // Cruise after start; only brake for the screen edge. Goal arrival is
-            // handled by the authored stop clip so speed stays continuous.
-            let edgeRemain = facingLeft ? Double(position.x-rect.minX) : Double(rect.maxX-panel.frame.width-position.x)
-            let factor=max(0.22, edgeApproachFactor(remainingToEdge: edgeRemain, panelW: Double(panel.frame.width)))
-            walkSpeed = Double(strideSpeed) * factor
-            walkElapsed=min(travelTime, walkElapsed + dt * factor)
-            position.x=walkOrigin+sign*walkSpan*CGFloat(walkElapsed/max(0.001,travelTime))
+            walkElapsed = clipTime
+            position.x = walkOrigin + sign * walkSpan * CGFloat(walkElapsed / walkDuration)
             position.x=max(rect.minX,min(rect.maxX-panel.frame.width,position.x))
             panel.setFrameOrigin(screen.map { alignedOrigin(position, on: $0) } ?? position)
-            if walkElapsed >= travelTime { beginStopWalk(now: now) }
+            if walkElapsed >= walkDuration - 1e-8 {
+                // The planned distance includes the entire braking curve.
+                // Closest-pose matching is only for interrupted strides.
+                enterState(.stopWalk, clip:"stop", now:now, plannedStop:true)
+            }
 
         case .idle:
             advanceIdle(in: rect, now: now, dt: dt)

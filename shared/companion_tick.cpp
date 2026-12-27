@@ -61,7 +61,9 @@ void Companion::tick() {
     std::string asset = playbackID(activeClipID);
     auto clipHandle = pack.acquire(asset);
     const auto& clip = *clipHandle;
-    const bool sync = state == PetState::Walk && walkGoal && contactClock();
+    const bool cruising = state == PetState::Walk && walkGoal;
+    const bool sync = cruising && contactClock();
+    const double travelTime = std::max(.20, walkCycles * Gait::halfSeconds);
     Gait::Step step{};
     if (sync) {
         step = Gait::advance(*contactClock(), walkElapsed, dt, walkCycles, facingLeft);
@@ -69,7 +71,21 @@ void Companion::tick() {
     }
     else if (drop || hop) clipTime += std::min(playback, 0.05);
     else if (state == PetState::StartWalk || state == PetState::StopWalk) clipTime += dt;
-    else if (state == PetState::Walk) clipTime += dt * stridePlaybackRate(walkSpeed, strideSpeed());
+    else if (cruising) {
+        // The shipped start and stop clips already accelerate and brake.
+        // Custom packs retain their previous easing. Use one elapsed time
+        // for frame selection and travel, including at a screen edge.
+        const auto& area = screen.visible;
+        double edge = facingLeft ? position.x - area.minX() : area.maxX() - panelW() - position.x;
+        double rate = std::max(.22, edgeApproachFactor(edge, panelW()));
+        if (!packGait) {
+            edge = std::min(edge, std::abs(*walkGoal - position.x));
+            double ease = walkEaseFactor(walkElapsed, travelTime - walkElapsed);
+            rate = std::max(.16, ease * edgeApproachFactor(edge, panelW()));
+        }
+        walkSpeed = strideSpeed() * rate;
+        clipTime = std::min(travelTime, walkElapsed + dt * rate);
+    }
     else clipTime += playback;
     double dur = double(clip.spec.frames) / std::max(1.0, clip.spec.fps);
     bool finished = false;
@@ -85,13 +101,16 @@ void Companion::tick() {
         frameIndex = int(std::lround(std::max(0.0, std::min(end, std::min(t, last - t)))));
     } else if (sync) {
         frameIndex = step.sample % clip.spec.frames;
+    } else if (walking()) {
+        int sample = Gait::frame(clipTime, clip.spec.fps);
+        frameIndex = clip.spec.loop ? (phaseOffset + sample) % clip.spec.frames
+                                    : std::min(clip.spec.frames - 1, sample);
+        finished = !clip.spec.loop && clipTime >= dur - 1e-8;
     } else if (clip.spec.loop) {
         frameIndex = (phaseOffset + int(std::fmod(clipTime, dur) * clip.spec.fps)) % std::max(1, clip.spec.frames);
     } else {
-        const bool locked = (state == PetState::StartWalk || state == PetState::StopWalk) && contactClock();
-        int sample = locked ? Gait::frame(clipTime) : int(clipTime * clip.spec.fps);
-        finished = locked ? sample >= clip.spec.frames : clipTime >= dur;
-        frameIndex = std::min(clip.spec.frames - 1, sample);
+        finished = clipTime >= dur;
+        frameIndex = std::min(clip.spec.frames - 1, int(clipTime * clip.spec.fps));
     }
     if (prevShown) {
         crossfadeElapsed += playback;
@@ -261,7 +280,7 @@ void Companion::tick() {
         if (finished) {
             if (deferredWalk) {
                 enterState(PetState::StopWalk, "stop", now);
-            } else if (walkCycles == 0) enterState(PetState::StopWalk, "stop", now);
+            } else if (walkCycles == 0) enterState(PetState::StopWalk, "stop", now, 0, true);
             else enterState(PetState::Walk, "walk", now);
         }
         break;
@@ -298,16 +317,8 @@ void Companion::tick() {
             return;
         }
         double sign = facingLeft ? -1 : 1;
-        double travelTime = std::max(0.20, walkCycles * 0.6);
-        double remainingTime = std::max(0.0, travelTime - walkElapsed);
-        double ease = walkEaseFactor(walkElapsed, remainingTime);
-        double edgeRemain = facingLeft ? position.x - area.minX() : area.maxX() - panelW() - position.x;
-        if (walkGoal) edgeRemain = std::min(edgeRemain, std::abs(*walkGoal - position.x));
-        // Start and stop already contain acceleration. A second ramp here
-        // would hold the first walking pose for several hundred milliseconds.
-        double factor = sync ? 1.0 : std::max(0.16, ease * edgeApproachFactor(edgeRemain, panelW()));
-        walkSpeed = strideSpeed() * factor;
-        walkElapsed = sync ? step.elapsed : std::min(travelTime, walkElapsed + dt * factor);
+        if (sync) walkSpeed = strideSpeed();
+        walkElapsed = clipTime;
         double travel = sync ? step.distance * panelW() / pack.manifest.frameWidth
                              : walkSpan * (walkElapsed / travelTime);
         double x = clampd(walkOrigin + sign * travel, area.minX(), area.maxX() - panelW());
@@ -327,7 +338,7 @@ void Companion::tick() {
             enterState(PetState::StopWalk, "stop", now);
             break;
         }
-        if (walkElapsed >= travelTime - (sync ? 1e-8 : 0)) enterState(PetState::StopWalk, "stop", now);
+        if (walkElapsed >= travelTime - 1e-8) enterState(PetState::StopWalk, "stop", now, 0, true);
         break;
     }
     case PetState::Idle:

@@ -38,8 +38,10 @@ struct Turn {
     bool ready(double dt) { remaining -= dt; return remaining <= 0; }
 };
 
-inline int frame(double seconds) {
-    return int(std::floor(seconds * fps + 1e-8));
+// Tolerate slightly early timer firings when choosing a pose. Never add
+// this allowance to elapsed time or the end-of-clip deadline.
+inline int frame(double seconds, double rate = fps) {
+    return int(std::floor((seconds + std::min(.003, .1 / rate)) * rate));
 }
 inline bool late(int index) { return index % halfCycle >= firstLateFrame; }
 

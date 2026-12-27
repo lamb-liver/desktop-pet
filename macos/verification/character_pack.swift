@@ -9,6 +9,7 @@ func characterPackChecks() throws {
 
     let builtin = try PetPack(rootURL: packRoot)
     for (pack,expected) in [(builtin,199),(try PetPack(rootURL:packRoot.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("packs/phoenix-fantasy")),257)] {
+        verifyWalkClock(pack)
         let count = ["wriggle","wind"].reduce(0) { n,id in
             n + (0..<(id=="wind" ? 240:24)).filter { pack.releasePose(id,$0) != nil }.count
         }

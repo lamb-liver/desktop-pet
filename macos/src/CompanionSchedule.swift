@@ -76,7 +76,8 @@ enum CompanionSchedule {
         // A slightly early 30 Hz tick can hold a 15 fps step for three ticks
         // and the next for one. Allow 3 ms on frame selection only. Movement
         // and completion still use the unmodified clock.
-        let presentation = alignFrames ? time + frameTolerance : time
+        // Respect the pack's own fps. Never advance by more than a tenth of a frame.
+        let presentation = alignFrames ? time + min(frameTolerance, 0.1 / clip.fps) : time
         if clip.loop {
             let t = presentation.truncatingRemainder(dividingBy: clip.duration)
             return ((phase + Int(t * clip.fps)) % clip.frames, false)

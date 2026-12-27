@@ -1,11 +1,11 @@
-# 桌寵 0.10.6 · Windows
+# 桌寵 0.10.7 · Windows
 
 1. 對 ZIP 按右鍵選「全部解壓縮」。保留所有資料夾，雙擊 DesktopPet.exe。
 2. 輕點頭或帽子看愛心，雙擊伸懶腰。按住拖到其他視窗上緣，等導引線出現再放手。
 3. 右鍵點她 →「角色」可換人。菲歐妮另行下載，解壓後請保留 phoenix-fantasy 資料夾。
 4. 暫時不想被打擾可選「立即收起」。找不到或點不到她？重開 DesktopPet.exe，選「顯示角色」或「恢復互動」。要完全退出請選「結束桌寵」。
 
-Win32 x64 分層視窗、系統匣、認證管理員、WinHTTP。版本字串 `0.10.6`。需求：Windows 10 1703 以上或 Windows 11，64 位元。資訊清單宣告 Per-Monitor V2 DPI。
+Win32 x64 分層視窗、系統匣、認證管理員、WinHTTP。版本字串 `0.10.7`。需求：Windows 10 1703 以上或 Windows 11，64 位元。資訊清單宣告 Per-Monitor V2 DPI。
 
 與 macOS 共用 `macos/pack` 與 `macos/Extras`。`DesktopPet.exe` 必須與 `pack`、`Extras` 放在同一層。
 

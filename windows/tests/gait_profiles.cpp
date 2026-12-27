@@ -29,6 +29,10 @@ int main(int argc, char** argv) {
     pack.manifest.fps = 30;
     assert(!Gait::resolve(pack, false));
 
+    for (double fps : {12., 15., 24., 30.}) {
+        assert(Gait::frame(1/fps - .002, fps) == 1);
+        assert(Gait::frame(1/fps - .004, fps) == 0);
+    }
     for (const auto* p : {&Gait::dereqina, &Gait::phoenix}) {
         for (bool left : {false, true}) {
             const auto plan = Gait::plan(p, p->speed, 1, 3.6*p->speed, 1000, left);
@@ -41,6 +45,12 @@ int main(int argc, char** argv) {
                 assert(Gait::late(step.sample) == (step.sample%9 >= 6));
                 assert(step.distance == p->distance(step.sample, left));
                 elapsed = step.elapsed;
+            }
+            for (int tick = 1; tick < 36; ++tick) {
+                const double jitter = tick % 4 < 2 ? -.002 : .002;
+                const auto s = Gait::advance(*p, 0, tick/30. + jitter, 2, left);
+                assert(s.sample == tick/2 && s.distance == p->distance(tick/2, left));
+                assert(s.elapsed == tick/30. + jitter);
             }
             const auto end = Gait::advance(*p, elapsed, .2, 2, left);
             assert(end.sample == 18 && std::abs(end.distance-p->speed*1.2)<1e-8);

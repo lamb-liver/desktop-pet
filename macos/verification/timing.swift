@@ -80,3 +80,53 @@ do {
     }
 }
 print("PASS suspended grip, reversal, timing, inverse mask and release")
+
+// Exercise the controller, not only the frame sampler. A deliberately slow
+// clock is separate from the power policy, which stops autonomous walking.
+func verifyWalkClock(_ pack: PetPack) {
+    let saved = p.pack, mode = p.mode, uptime = PetRuntime.uptime
+    defer {
+        PetRuntime.uptime = uptime
+        p.pack = saved
+        p.setMode(mode)
+        resetPose()
+    }
+    p.pack = pack
+    p.setMode(.free)
+    var now = uptime()
+    PetRuntime.uptime = { now }
+    for width in [144,216] {
+        for left in [false,true] {
+            for rate in [30,8] {
+                resetPose(width)
+                let origin = p.position.x, sign: CGFloat = left ? -1 : 1
+                p.facingLeft = left
+                p.previousTime = now
+                check(p.planWalk(to:origin + sign * p.strideSpeed * 2.4, in:area, now:now), "walk clock plan")
+                let goal = p.walkGoal!
+                let start = now
+                var steps = 0, braked = false
+                for n in 1...200 {
+                    let previous = p.position.x, before = p.state
+                    let jitter = [0.0,-0.002,0.001,0.002][n % 4]
+                    now = start + Double(n)/Double(rate) + jitter
+                    p.tick()
+                    check((p.position.x - previous)*sign >= -1e-6, "no backwards correction")
+                    if p.state == .walk {
+                        check(abs(p.walkElapsed-p.clipTime) < 1e-8, "single clock for pose and travel")
+                        if rate == 30 { check(p.frameIndex == steps / 2, "even cruise under jitter") }
+                        steps += 1
+                    }
+                    if before == .walk && p.state == .stopWalk {
+                        check(p.frameIndex == 0 && p.clipTime == 0, "brake from first pose")
+                        braked = true
+                    }
+                    if p.state == .idle { break }
+                }
+                check(steps > 0 && braked && p.state == .idle && abs(p.position.x-goal) < 1e-5,
+                      "complete gait distance at both sampling rates")
+            }
+        }
+    }
+    print("PASS gait clock",pack.characterId,"144/216 pt, left/right, 30/8 Hz")
+}

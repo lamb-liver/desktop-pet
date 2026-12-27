@@ -1,5 +1,5 @@
 菲歐妮・空想症候群（phoenix-fantasy）角色包
-適用於桌寵 v0.10.6 程式，與同版發行包配對。角色包的內部版本仍為 0.10.0，並非程式版號。
+適用於桌寵 v0.10.7 程式，與同版發行包配對。角色包的內部版本仍為 0.10.0，並非程式版號。
 
 1. 完整解壓 ZIP，保留 phoenix-fantasy 資料夾（內含 manifest.json、character.json、dialogue.json、frames、masks、Extras）。
 2. 桌寵右鍵「角色包 → 打開角色包資料夾」，將整個 phoenix-fantasy 資料夾放入。

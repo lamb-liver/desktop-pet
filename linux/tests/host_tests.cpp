@@ -1165,6 +1165,35 @@ int main(int argc, char** argv) {
         StubHost host;
         turn.host = &host;
         turn.start(host.now);
+        // Continuous and contact-locked walks must reach the same clock
+        // boundary with no long first pose and no skipped braking frame.
+        for (bool locked : {false, true}) {
+            turn.useContactClock = locked;
+            turn.position.x = turn.walkOrigin = 700;
+            turn.facingLeft = false;
+            turn.walkCycles = 1;
+            turn.walkSpan = 50.6 * .6;
+            turn.walkGoal = 700 + turn.walkSpan + 50.6 / 3;
+            turn.walkElapsed = turn.clipTime = 0;
+            turn.phaseOffset = 0;
+            turn.state = PetState::Walk;
+            turn.activeClipID = "walk";
+            turn.mode = CompanionMode::Free;
+            const double t = turn.previousTime = host.now;
+            for (int i = 1; i <= 18; i++) {
+                const double time = i/30. + (i % 4 < 2 ? -.002 : .002);
+                host.now = t + time;
+                turn.tick();
+                if (i < 18 && (turn.frameIndex != i/2 || std::abs(turn.walkElapsed - time) > 1e-7))
+                    return fail("uneven walk cadence");
+                if (i < 18 && !locked && std::abs(turn.position.x - 700 - 50.6*time) > 1e-6)
+                    return fail("pose and travel clocks differ");
+            }
+            if (turn.state != PetState::StopWalk || turn.frameIndex != 0 ||
+                std::abs(turn.position.x - 700 - turn.walkSpan) > 1e-6)
+                return fail("natural braking must start at frame zero");
+        }
+        turn.useContactClock = false;
         turn.position.x = 700;
         turn.state = PetState::StopWalk;
         turn.activeClipID = "stop";
