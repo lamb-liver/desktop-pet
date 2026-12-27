@@ -78,6 +78,7 @@ struct WinHost : Host {
     bool batchWalk=false, walkDirty=false;
     std::optional<Rect> walkPlacement;
     void animationTick();
+    void syncSettingsLevel();
     double uptime() override;
     double unixNow() override;
     Pt cursor() override;
@@ -93,6 +94,9 @@ struct WinHost : Host {
     void setPassThrough(bool pass) override;
     void requestRedraw() override;
     void showHint(const std::string& text, const std::string& glyph, double seconds, bool battery, double frac) override;
+    Pt doubleClickTolerance() const override {
+        return {GetSystemMetrics(SM_CXDOUBLECLK) * .5, GetSystemMetrics(SM_CYDOUBLECLK) * .5};
+    }
     double doubleClickInterval() const override { return GetDoubleClickTime() / 1000.0; }
     bool showDialogue(const std::string& text, bool notice, bool battery) override;
     void announcePass(bool passing) override;
@@ -128,6 +132,7 @@ struct WinApp {
     WinHost host;
     Companion pet;
     NoteRequestManager notes;
+    HWND settings = nullptr;
     HWND panel = nullptr, hover = nullptr, hint = nullptr, trayWnd = nullptr;
     Canvas canvas;
     std::optional<PanelStamp> panelStamp;

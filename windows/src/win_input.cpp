@@ -10,10 +10,12 @@ LRESULT CALLBACK panelProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     auto* app = gApp;
     switch (msg) {
+    case WM_LBUTTONDBLCLK:
     case WM_LBUTTONDOWN: {
         POINT p; GetCursorPos(&p);
         int virtH = GetSystemMetrics(SM_CYVIRTUALSCREEN), virtY = GetSystemMetrics(SM_YVIRTUALSCREEN);
         app->pet.grab({double(p.x), desktopYUp(virtY, virtH, p.y)});
+        app->pet.pendingClicks = msg == WM_LBUTTONDBLCLK ? 2 : 1;
         SetCapture(hwnd);
         return 0;
     }
@@ -28,16 +30,7 @@ LRESULT CALLBACK panelProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         POINT p; GetCursorPos(&p);
         int virtH = GetSystemMetrics(SM_CYVIRTUALSCREEN), virtY = GetSystemMetrics(SM_YVIRTUALSCREEN);
         ReleaseCapture();
-        app->pet.release(1, {double(p.x), desktopYUp(virtY, virtH, p.y)});
-        return 0;
-    }
-    case WM_LBUTTONDBLCLK: {
-        POINT p; GetCursorPos(&p);
-        int virtH = GetSystemMetrics(SM_CYVIRTUALSCREEN), virtY = GetSystemMetrics(SM_YVIRTUALSCREEN);
-        // Windows sends DBLCLK in place of the second button-down.
-        Pt point{double(p.x), desktopYUp(virtY, virtH, p.y)};
-        app->pet.grab(point);
-        app->pet.release(2, point);
+        app->pet.release(app->pet.pendingClicks, {double(p.x), desktopYUp(virtY, virtH, p.y)});
         return 0;
     }
     case WM_RBUTTONUP: showMenu(hwnd); return 0;
@@ -48,7 +41,8 @@ LRESULT CALLBACK panelProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         RECT r; GetClientRect(hwnd, &r);
         double nx = r.right ? double(p.x) / r.right : 0;
         double ny = r.bottom ? 1.0 - double(p.y) / r.bottom : 0;
-        if (app->pet.visibleAlpha({nx * app->pet.panelW(), ny * app->pet.panelH()}) * 255 <= app->pet.pack.manifest.alphaThreshold)
+        if (!app->pet.nearTapAnchor(app->host.cursor()) &&
+            app->pet.visibleAlpha({nx * app->pet.panelW(), ny * app->pet.panelH()}) * 255 <= app->pet.pack.manifest.alphaThreshold)
             return HTTRANSPARENT;
         return HTCLIENT;
     }
@@ -74,10 +68,6 @@ LRESULT CALLBACK hoverProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (activated == 0) showMenu(hwnd);
         else if (activated == 1) gApp->pet.togglePass();
         else if (activated == 2) gApp->pet.toggleHide();
-        else if (activated == 3 &&
-            MessageBoxW(nullptr, L"結束桌寵將停止提醒。若只是暫時隱藏，請使用「收起」。",
-                        L"結束桌寵？", MB_OKCANCEL | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDOK)
-            PostQuitMessage(0);
         return 0;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);

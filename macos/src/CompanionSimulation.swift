@@ -87,6 +87,7 @@ extension Companion3D {
         if releaseBridge != nil {
             view.endBlend()
         }
+        if next == .action && id == "stretch" { stretchGuardUntil = now + 0.3 }
         state = next
         autonomousAction = next == .action && autonomous
         activeClipID = id
@@ -277,7 +278,7 @@ extension Companion3D {
 
     func handleStroke(at cursor: CGPoint, now:Double) -> Bool {
         let pressed = held != nil
-        guard strokesEnabled, !quiet, !reduceMotionEnabled, canRespond, canPatHead(),
+        guard hoverBar?.tracking != true, pendingTap == nil, strokesEnabled, !quiet, !reduceMotionEnabled, canRespond, canPatHead(),
               pressed || !effectiveLowPower, view.prevImage == nil, panel.frame.contains(cursor) else {
             interaction.interrupt()
             return false
@@ -346,6 +347,7 @@ extension Companion3D {
     func acceptsPointer(at cursor: CGPoint) -> Bool {
         guard status.interactive, !passThrough, panel.frame.contains(cursor) else { return false }
         if isProtectedTitlebar(cursor) { return false }
+        if nearTapAnchor(cursor) { return true }
         let point = view.convert(panel.convertPoint(fromScreen: cursor), from: nil)
         return view.visibleAlpha(at: point) * 255 > CGFloat(pack.manifest.alphaThreshold)
     }

@@ -149,6 +149,12 @@ final class Companion3D: NSObject, NSApplicationDelegate {
     var singleTap: Timer?
 
     var pendingTap: PetTouch?
+    var tapAnchor: CGPoint?
+    var tapSeatID: CGWindowID?
+    var tapDeadline = 0.0
+    var tapActionID: String?
+    var interruptTapOnRelease: String?
+    var stretchGuardUntil = 0.0
     var grabbedDialogue = ""
     var pendingDialogue = ""
 
@@ -206,13 +212,13 @@ final class Companion3D: NSObject, NSApplicationDelegate {
 
     var lastPointer = CGPoint.zero
 
-    var dragged = false
+    var dragged = false { didSet { if dragged != oldValue { settingsWindow?.updateLevel() } } }
 
     var interaction = CompanionInteraction()
 
     var seat: (id: CGWindowID, fraction: CGFloat)? {
         didSet {
-            if oldValue?.id != seat?.id { stayOnSill = false }
+            if oldValue?.id != seat?.id { stayOnSill = false; settingsWindow?.updateLevel() }
             if seat == nil { view.insideShelf = false }
             if oldValue?.id != seat?.id && closePanel?.isVisible == true { positionCloseButton() }
         }

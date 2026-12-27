@@ -43,6 +43,7 @@ struct Host {
     virtual void requestRedraw() = 0;
     virtual void showHint(const std::string& text, const std::string& glyph, double seconds, bool battery, double frac) = 0;
     virtual bool showDialogue(const std::string& text, bool notice, bool battery) = 0;
+    virtual Pt doubleClickTolerance() const { return {4, 4}; }
     virtual double doubleClickInterval() const { return 0.35; }
     virtual void announcePass(bool passing) = 0;
     virtual void syncChrome() = 0;
@@ -119,12 +120,15 @@ struct Companion {
     std::optional<std::string> grabStrokeReply;
     PetTouch grabbedZone = PetTouch::Coat;
     std::string grabbedDialogue = "coat";
-    std::optional<std::pair<std::string, double>> anticipation;
+    bool secondAtAnchor = false;
+    std::string tapActionID;
+    double stretchGuardUntil = 0;
     Rules::Dialogue dialogue;
     Rules::TapRepeat tapRepeat;
     Rules::GrabSpeech grabSpeech;
     double singleTapUntil = 0;
-    bool seatedTap = false;
+    std::optional<unsigned long long> tapSeatID;
+    bool sameTapSeat() const { return seat ? tapSeatID == seat->id : !tapSeatID; }
     int pendingClicks = 0;
     std::string previousLife;
     bool emotesEnabled = true, lifeEnabled = true, strokesEnabled = true, responsive = true, exploreEnabled = true;
@@ -254,6 +258,7 @@ struct Companion {
     void maybeShowIntro(double now);
     void returnToFloor();
     void refreshActivity(bool immediate = false);
+    bool nearTapAnchor(Pt cursor) const;
     bool hitTest(Pt cursor) const;
     double visibleAlpha(Pt local) const;
     PanelFrame panelFrame() const;

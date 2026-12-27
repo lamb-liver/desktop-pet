@@ -8,9 +8,9 @@
 
 namespace Product {
 
-inline constexpr double kHoverDelay = 0.30;
+inline constexpr double kHoverDelay = 0.80;
 inline constexpr double kDismissHysteresis = 0.22;
-inline constexpr int kHoverButtonCount = 4;
+inline constexpr int kHoverButtonCount = 3;
 inline constexpr int kHoverButtonWidth = 34;
 inline constexpr int kHoverBarWidth = kHoverButtonWidth * kHoverButtonCount + 8;
 inline constexpr int kHoverBarHeight = 32;

@@ -11,6 +11,8 @@
 #include <utility>
 
 void Companion::togglePass() {
+    singleTapUntil = 0;
+    tapRepeat.reset();
     if (temporaryUntil) temporaryUntil.reset();
     else lockClickThrough = !lockClickThrough;
     savePrefs();

@@ -1,6 +1,15 @@
 import AppKit
 
 extension Companion3D: NSMenuDelegate {
+    @objc private func confirmQuitFromPet() {
+        let confirm = NSAlert()
+        confirm.messageText = "結束桌寵？"
+        confirm.informativeText = "結束桌寵將停止提醒。若只是暫時隱藏，請使用「收起」。"
+        confirm.addButton(withTitle: "取消")
+        confirm.addButton(withTitle: "結束桌寵")
+        if confirm.runModal() == .alertSecondButtonReturn { quitApp() }
+    }
+
     // Build only on opening. Each root owns its submenus and reads the same state.
     func menuWillOpen(_ menu: NSMenu) { menuOpen = true }
     func menuDidClose(_ menu: NSMenu) {
@@ -236,6 +245,7 @@ extension Companion3D: NSMenuDelegate {
             m.addItem(.separator())
             add(m, "設定…", "slider.horizontal.3", #selector(openSettings)).keyEquivalent = ","
             add(m, "操作說明", "info", #selector(showUsageHelp))
+            add(m, "結束桌寵", "power", #selector(confirmQuitFromPet))
             return
         }
 

@@ -1,4 +1,5 @@
 #include "draw.hpp"
+#include "product.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -402,16 +403,14 @@ void drawEmoteBadge(Canvas& c, const std::string& glyph, double age, double dura
 
 void drawHoverBar(Canvas& c, int hoverIndex, bool passing) {
     c.clear();
-    c.fillRoundRect(0.75, 0.75, c.w - 1.5, c.h - 1.5, 9, 19, 21, 18, 235);
-    c.strokeRoundRect(0.75, 0.75, c.w - 1.5, c.h - 1.5, 9, 1.1, 159, 174, 159, 175);
-    const char* glyphs[4] = {"menu", passing ? "passoff" : "pass", "hide", "power"};
-    for (int i = 0; i < 4; i++) {
-        double x = 4 + i * 34;
-        if (hoverIndex == i) c.fillRoundRect(x + 1, 3, 32, c.h - 6, 6, 174, 196, 178, 55);
-        uint8_t r = 240, g = 240, b = 240;
-        if (i == 3) { r = 255; g = 115; b = 107; }
-        else if (hoverIndex == i) { r = 0xC6; g = 0xF6; b = 0x00; }
-        drawGlyphMark(c, glyphs[i], int(x + 17), c.h / 2, 14, r, g, b);
+    c.fillRoundRect(0.75, 0.75, c.w - 1.5, c.h - 1.5, 9, 53, 53, 65, 226);
+    c.strokeRoundRect(0.75, 0.75, c.w - 1.5, c.h - 1.5, 9, 1.1, 199, 194, 211, 130);
+    const char* glyphs[] = {"menu", passing ? "passoff" : "pass", "hide"};
+    static_assert(sizeof(glyphs) / sizeof(*glyphs) == Product::kHoverButtonCount);
+    for (int i = 0; i < Product::kHoverButtonCount; i++) {
+        double x = 4 + i * Product::kHoverButtonWidth;
+        if (hoverIndex == i) c.fillRoundRect(x + 1, 3, 32, c.h - 6, 6, 200, 194, 220, 65);
+        drawGlyphMark(c, glyphs[i], int(x + 17), c.h / 2, 14, 245, 242, 249);
         if (i > 0) c.fillRect(int(x), 8, 1, c.h - 16, 255, 255, 255, 30);
     }
 }

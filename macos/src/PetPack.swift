@@ -49,6 +49,7 @@ struct CharacterZone {
     var standMinY = 0.0, standMaxY = 1.0
     var seatMinY = 0.0, seatMaxY = 1.0
     var minX = 0.0, maxX = 1.0
+    var seatMinX: Double?, seatMaxX: Double?
     var action = "click"
     var dialogue = ""
 }
@@ -57,7 +58,9 @@ func matchCharacterZone(x: CGFloat, y: CGFloat, seated: Bool, zones: [CharacterZ
     zones.first { zone in
         let y0 = seated ? zone.seatMinY : zone.standMinY
         let y1 = seated ? zone.seatMaxY : zone.standMaxY
-        return y + 1e-12 >= y0 && y - 1e-12 <= y1 && x + 1e-12 >= zone.minX && x - 1e-12 <= zone.maxX
+        let x0 = seated ? zone.seatMinX ?? zone.minX : zone.minX
+        let x1 = seated ? zone.seatMaxX ?? zone.maxX : zone.maxX
+        return y + 1e-12 >= y0 && y - 1e-12 <= y1 && x + 1e-12 >= x0 && x - 1e-12 <= x1
     }
 }
 
@@ -419,6 +422,8 @@ final class PetPack {
                         zone.seatMaxY = bound("seatMaxY", 1)
                         zone.minX = bound("minX", 0)
                         zone.maxX = bound("maxX", 1)
+                        let left = bound("seatMinX", zone.minX), right = bound("seatMaxX", zone.maxX)
+                        if left <= right { zone.seatMinX = left; zone.seatMaxX = right }
                         zone.action = item["action"] as? String ?? "click"
                         zone.dialogue = item["dialogue"] as? String ?? name
                         if zone.standMinY > zone.standMaxY { swap(&zone.standMinY, &zone.standMaxY) }

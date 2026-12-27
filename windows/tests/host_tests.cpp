@@ -23,12 +23,12 @@ static bool desktopAndHoverTests() {
         return Product::updateHover(bar, {now,overlay.showHoverBar,nearPet,onBar,false}) &&
                !overlay.hoverIgnoresMouse;
     };
-    if (hover(0,true,false,false) || !hover(0.4,true,false,false) ||
-        !hover(0.5,false,true,false) || !keepHoverPosition(true,true,false)) return false;
+    if (hover(0,true,false,false) || !hover(0.9,true,false,false) ||
+        !hover(1.0,false,true,false) || !keepHoverPosition(true,true,false)) return false;
     Product::hoverPress(bar,0);
-    if (!keepHoverPosition(true,false,true) || !hover(0.6,false,true,false) ||
+    if (!keepHoverPosition(true,false,true) || !hover(1.1,false,true,false) ||
         Product::hoverRelease(bar,0,true) != 0) return false;
-    return !keepHoverPosition(true,false,false) && !hover(0.7,false,true,true);
+    return !keepHoverPosition(true,false,false) && !hover(1.2,false,true,true);
 }
 
 static bool winDecideTests() {

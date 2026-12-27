@@ -34,7 +34,6 @@ void Companion::applyProtection(bool hide, double now, bool immediate) {
         queuedAction.reset();
         singleTapUntil = 0;
         tapRepeat.reset();
-        anticipation.reset();
     } else {
         if (wasResting || (!freeRoamDesktop && !seat && position.y > floorOrigin(screen.visible) + 0.5 && state != PetState::Falling))
             dropToFloor(now);

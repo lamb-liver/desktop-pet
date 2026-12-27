@@ -162,6 +162,8 @@ void showRecovery(WinApp* app) {
 static INT_PTR CALLBACK settingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM) {
     auto& pet = gApp->pet;
     if (msg == WM_INITDIALOG) {
+        gApp->settings = dlg;
+        gApp->winsAt = -1;
         CheckDlgButton(dlg, IDC_APPROACH, pet.approachCursor ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(dlg, IDC_FULLSCREEN, pet.avoidFullscreen ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(dlg, IDC_SILL, pet.seekSill ? BST_CHECKED : BST_UNCHECKED);
@@ -170,6 +172,10 @@ static INT_PTR CALLBACK settingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM) {
                                    : L"\nHoYoLAB 尚未連動";
         SetDlgItemTextW(dlg, IDC_STATUS, status.c_str());
         return TRUE;
+    }
+    if (msg == WM_DESTROY && gApp->settings == dlg) {
+        gApp->settings = nullptr;
+        gApp->winsAt = -1;
     }
     if (msg != WM_COMMAND) return FALSE;
     if (LOWORD(wp) == IDOK) {
@@ -187,6 +193,7 @@ static INT_PTR CALLBACK settingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM) {
 }
 
 void showSettings(HWND hwnd) {
+    if (gApp->settings) { SetForegroundWindow(gApp->settings); return; }
     DialogBoxW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_SETTINGS), hwnd, settingsProc);
 }
 

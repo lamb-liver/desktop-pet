@@ -49,7 +49,7 @@ void Companion::tick() {
     }
     if (held) {
         if (dragged) updateHeldPose(now);
-        else if (canClick() && pack.hasPoses && !seat) {
+        else if (state == PetState::Idle && !secondAtAnchor && canClick() && pack.hasPoses && !seat) {
             auto lookHandle = pack.acquire("look");
             const auto& look = *lookHandle;
             if (look.spec.id == "look") setSample(lookHandle, std::min(look.spec.frames - 1, 2), false);
@@ -134,11 +134,6 @@ void Companion::tick() {
         } else social.watching = 0;
         // Leaving gaze keeps clipTime so idle breathing does not restart.
     }
-    if (anticipation && state == PetState::Idle && canClick()) {
-        auto cHandle = pack.acquire("look");
-        const auto& c = *cHandle;
-        if (c.spec.id == "look") setSample(cHandle, std::min(c.spec.frames - 1, 3), false);
-    }
     if (!emoteGlyph.empty()) {
         emoteAge += playback;
         if (emoteAge >= emoteDuration) { emoteGlyph.clear(); lastDrawnIndex = -1; }
@@ -191,7 +186,7 @@ void Companion::tick() {
     }
     if (handleWelcome(cursor, now, dt)) return;
     if (handlePetting(cursor, now)) return;
-    if (strokesEnabled && canClick() && state == PetState::Idle && !seat && singleTapUntil <= 0 && position.contains(cursor.x, cursor.y) &&
+    if (!Product::hoverVisible(hoverMachine) && strokesEnabled && canClick() && state == PetState::Idle && !seat && singleTapUntil <= 0 && position.contains(cursor.x, cursor.y) &&
         Polish::pettingAllowed(true, host->buttons() != 0, host->buttons() != 0, lastCursorSpeed, pettingDwell)) {
         double lx = (cursor.x - position.x) / panelW(), ly = (cursor.y - position.y) / panelH();
         if (headPatPack(lx, ly, false, pack) && visibleAlpha({cursor.x - position.x, cursor.y - position.y}) * 255 > pack.manifest.alphaThreshold) {
@@ -396,7 +391,7 @@ void Companion::tick() {
 bool Companion::handlePetting(Pt cursor, double now) {
     if (position.contains(cursor.x, cursor.y)) pettingDwell += 0.03;
     else pettingDwell = 0;
-    if (!strokesEnabled || !canClick() || lowPower() || motionReduced() || state != PetState::Idle || seat || held ||
+    if (Product::hoverVisible(hoverMachine) || !strokesEnabled || !canClick() || lowPower() || motionReduced() || state != PetState::Idle || seat || held ||
         singleTapUntil > 0 || host->buttons() != 0 || !position.contains(cursor.x, cursor.y) ||
         !Polish::pettingAllowed(true, false, false, lastCursorSpeed, pettingDwell)) {
         petting.interrupt();

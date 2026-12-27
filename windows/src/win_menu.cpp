@@ -2,6 +2,7 @@
 #include <filesystem>
 
 void showMenu(HWND hwnd) {
+    gApp->pet.singleTapUntil = 0;
     HMENU m = CreatePopupMenu();
     auto status = winStatus();
     AppendMenuW(m, MF_STRING | MF_GRAYED, 0, W(Product::statusSummary(status)).c_str());

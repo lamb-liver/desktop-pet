@@ -70,6 +70,7 @@ void Companion::enterState(PetState next, const std::string& clip, double now, i
         else enterState(PetState::Idle, "idle", now);
         return;
     }
+    if (next == PetState::Action && clip == "stretch") stretchGuardUntil = now + .30;
     strokes.interrupt();
     bool flip = !pack.hasRightGait() && !facingLeft && (clip == "start" || clip == "walk" || clip == "stop");
     int target = std::min(c.spec.frames - 1, std::max(0, firstFrame));

@@ -288,6 +288,11 @@ struct LinuxHost : Host {
         if (hoverPass && app->hover) gtk_widget_hide(app->hover);
     }
     void requestRedraw() override { if (app->panel) gtk_widget_queue_draw(app->panel); }
+    Pt doubleClickTolerance() const override {
+        int distance = 4;
+        g_object_get(gtk_settings_get_default(), "gtk-double-click-distance", &distance, nullptr);
+        return {double(distance), double(distance)};
+    }
     double doubleClickInterval() const override {
         int ms = 350;
         g_object_get(gtk_settings_get_default(), "gtk-double-click-time", &ms, nullptr);

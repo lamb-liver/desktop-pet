@@ -314,6 +314,8 @@ bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
                         zone.seatMaxY = bound("seatMaxY", 1);
                         zone.minX = bound("minX", 0);
                         zone.maxX = bound("maxX", 1);
+                        zone.seatMinX = bound("seatMinX", zone.minX);
+                        zone.seatMaxX = bound("seatMaxX", zone.maxX);
                         zone.action = item.str("action", "click");
                         zone.dialogue = item.str("dialogue", zone.name);
                         if (zone.standMinY > zone.standMaxY) std::swap(zone.standMinY, zone.standMaxY);

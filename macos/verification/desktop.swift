@@ -186,9 +186,24 @@ func runDesktopChecks() {
         p.syncMenu()
         now += 4
         p.updateHoverChrome(cursor:head, now:now)
-        p.updateHoverChrome(cursor:head, now:now+0.4)
+        p.updateHoverChrome(cursor:head, now:now+1)
+        check(!bar.isVisible || bar.ignoresMouseEvents, "head cannot reveal toolbar")
+        let frame = p.panel.frame
+        let body = (1...49).lazy.compactMap { i -> CGPoint? in
+            let pt = CGPoint(x:frame.midX,y:frame.midY-CGFloat(i)*frame.height/100)
+            return p.acceptsPointer(at:pt) ? pt : nil
+        }.first
+        check(body != nil, "seated lower-body target")
+        mockCursor = body!
+        p.updateHoverChrome(cursor:body!, now:now+1.1)
+        p.updateHoverChrome(cursor:body!, now:now+1.8)
+        check(!bar.isVisible || bar.ignoresMouseEvents, "no early toolbar")
+        p.updateHoverChrome(cursor:body!, now:now+1.92)
+        check(bar.isVisible && !bar.ignoresMouseEvents && !bar.frame.intersects(frame), "side toolbar")
+        check(!p.handleStroke(at:head,now:now+1.94), "toolbar blocks stroke")
         // Keep this optional control over the counter instead of the desktop corner.
-        p.closePanel.setFrameOrigin(CGPoint(x:box.midX+120,y:box.maxY))
+        let closeX = bar.frame.midX > frame.midX ? box.minX + 10 : box.maxX - 118
+        p.closePanel.setFrameOrigin(CGPoint(x:closeX,y:box.maxY))
         check(p.updateHit(at:head), "positive pet control")
         let closePoint = center(p.closePanel), barPoint = center(bar)
         requireTarget(head,p.panel)
@@ -196,8 +211,8 @@ func runDesktopChecks() {
         requireTarget(barPoint,bar)
         if source == "timed" {
             let away = CGPoint(x:area.minX,y:area.minY)
-            p.updateHoverChrome(cursor:away,now:now+1)
-            p.updateHoverChrome(cursor:away,now:now+2)
+            p.updateHoverChrome(cursor:away,now:now+2.1)
+            p.updateHoverChrome(cursor:away,now:now+2.6)
             check(bar.ignoresMouseEvents, "fading toolbar releases clicks")
         }
         switch source {
@@ -267,5 +282,61 @@ func runDesktopChecks() {
     }
     print("PASS editor receives",expected.count,"local keys during walk, reminder, seating and hide/reveal")
 
+    host.orderOut(nil)
+    p.move(to:display,fraction:0.5)
+    p.requestWidth(144)
+    p.pinned = true
+    p.applyPinnedLevels()
+    let settings = SettingsWindowController(companion:p)
+    p.settingsWindow = settings
+    let window = settings.window!
+    defer { window.orderOut(nil) }
+    window.setFrameOrigin(CGPoint(x:area.midX-window.frame.width/2,y:area.minY+24))
+    window.orderFrontRegardless()
+    // Exercise the actual key notification handler without activating the test app.
+    let focus = Notification(name:NSWindow.didBecomeKeyNotification,object:window)
+    settings.windowDidBecomeKey(focus)
+    check(window.level.rawValue > p.panel.level.rawValue, "settings raise before drag")
+    let supportID = CGWindowID(window.windowNumber)
+    PetRuntime.windows = nil
+    let goal = CGPoint(x:window.frame.midX,y:window.frame.maxY)
+    let grip = center(p.panel)
+    p.grab(grip,clicks:1)
+    p.drag(goal)
+    check(window.level == .normal, "settings lower on drag")
+    RunLoop.main.run(until:Date(timeIntervalSinceNow:0.06))
+    check(p.windowRects().contains { $0.0 == supportID }, "real settings ledge")
+    p.release(clicks:1,at:goal)
+    tick(85)
+    check(p.seat?.id == supportID, "release onto settings")
+    settings.windowDidBecomeKey(focus)
+    check(window.level == .normal && p.panel.level.rawValue > window.level.rawValue, "focus keeps settings below pet")
+    window.setFrameOrigin(CGPoint(x:window.frame.minX+14,y:window.frame.minY))
+    check(p.trackSeat(now:PetRuntime.uptime()+1) && p.seat?.id == supportID, "follow own window")
+    p.move(to:display,fraction:0.5)
+    settings.windowDidBecomeKey(focus)
+    check(window.level.rawValue > p.panel.level.rawValue, "restore key settings level")
+    var resized = window.frame
+    resized.size.width -= 60
+    resized.size.height -= 32
+    window.setFrame(resized,display:true)
+    p.grab(center(p.panel),clicks:1)
+    let settingsEdge = CGPoint(x:window.frame.midX,y:window.frame.maxY)
+    p.drag(settingsEdge)
+    check(p.perch.preview?.id == supportID, "preview uses current settings frame before WindowServer catches up")
+    p.release(clicks:1,at:settingsEdge)
+    tick(85)
+    check(p.seat?.id == supportID, "seat on resized settings")
+    resized.size.width += 40
+    window.setFrame(resized,display:true)
+    RunLoop.main.run(until:Date(timeIntervalSinceNow:0.05))
+    let t = PetRuntime.uptime()
+    check(p.trackSeat(now:t+1) && abs(p.trackedWindow.width-window.frame.width)<1, "follow settings resize")
+    window.close()
+    RunLoop.main.run(until:Date(timeIntervalSinceNow:0.05))
+    check(p.seat == nil && p.drop != nil, "closed settings release the pet")
+    tick(120)
+    check(p.drop == nil && p.state == .idle, "land after closing settings")
+    print("PASS settings drag, real ledge, focus, follow, resize, release and close")
 }
 runDesktopChecks()

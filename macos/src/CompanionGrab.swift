@@ -26,6 +26,11 @@ extension Companion3D {
     func cancelTap() {
         patAt = nil
         pendingTap = nil
+        pendingDialogue = ""
+        tapAnchor = nil
+        tapSeatID = nil
+        tapActionID = nil
+        interruptTapOnRelease = nil
         candidate = nil
         singleTap?.invalidate()
         singleTap = nil
@@ -33,20 +38,21 @@ extension Companion3D {
 
     func confirmTap() {
         guard let zone = pendingTap else { return }
+        let sameSeat = tapSeatID == seat?.id
+        let key = pendingDialogue.isEmpty ? zone.name : pendingDialogue
         cancelTap()
-        guard status.interactive, held == nil, !passThrough, !menuOpen else { return }
-        var spoken = false
+        guard sameSeat, status.interactive, held == nil, !passThrough, !menuOpen else { return }
         if canRespond {
-            let now = PetRuntime.uptime()
-            social.contact(now)
-            let key = pack.characterZones.isEmpty || pendingDialogue.isEmpty ? zone.name : pendingDialogue
-            spoken = speak(tapRepeat.note(key, now: now) ? "repeat" : key)
+            social.contact(PetRuntime.uptime())
+            _ = speak(tapRepeat.note(key, now: PetRuntime.uptime()) ? "repeat" : key)
         }
-        if !spoken { acknowledgeTap(zone) }
-        guard canRespond, let reply = zone.tapAction(seated: seat != nil, hasClip: { pack.hasClip($0) }) else { return }
-        if seat != nil {
-            if state == .perched { seatedReply(zone) }
-        } else if state == .idle { triggerAction(reply) }
+    }
+
+    // AppKit supplies the system click count. Only retain a small target
+    // around the first opaque hit during the double-click interval.
+    func nearTapAnchor(_ point: CGPoint) -> Bool {
+        guard pendingTap != nil, tapSeatID == seat?.id, let anchor = tapAnchor, PetRuntime.uptime() <= tapDeadline else { return false }
+        return abs(anchor.x - point.x) <= 4 && abs(anchor.y - point.y) <= 4
     }
 
     func grab(_ point: CGPoint, clicks: Int? = nil) {
@@ -55,19 +61,24 @@ extension Companion3D {
         view.releaseStrength=0
         cancelPendingTurn()
         let f=panel.frame
-        let hit = PetTouch.zone(x:(point.x-f.minX)/f.width,y:(point.y-f.minY)/f.height,seated:seat != nil, pack: pack)
-        let grabbedZone = hit.0
-        grabbedDialogue = hit.1
         let now = PetRuntime.uptime()
-        let zone: PetTouch = canRespond && (pack.hasPoses || !pack.characterZones.isEmpty) ? grabbedZone : .coat
-        let matching = pendingTap == zone && (clicks == nil || clicks == 2)
+        let matching = nearTapAnchor(point) && (clicks == nil || clicks == 2)
+        let hit = PetTouch.zone(x:(point.x-f.minX)/f.width, y:(point.y-f.minY)/f.height,
+                                seated:seat != nil, pack:pack, size:f.size)
+        let zone: PetTouch = matching ? (pendingTap ?? hit.0) :
+            (canRespond && (pack.hasPoses || !pack.characterZones.isEmpty) ? hit.0 : .coat)
+        let interrupt = matching ? tapActionID : nil
         if !matching { confirmTap() }
         cancelTap()
+        interruptTapOnRelease = interrupt
+        grabbedDialogue = hit.1
         curiosity.reset(5)
         motionResponse=FollowThrough()
         social.rest()
         if canRespond && pack.hasPoses { pack.prefetch("wriggle") }
-        view.emote = nil
+        if state != .action || activeClipID != "stretch" || now >= stretchGuardUntil {
+            view.emote = nil
+        }
         clearPreview()
         if hop != nil { dropToFloor(now: PetRuntime.uptime()) }
         // AppKit can round a fractional model origin. Scale the offset from the
@@ -95,7 +106,7 @@ extension Companion3D {
     func drag(_ point: CGPoint) {
         guard var offset = held, !interaction.wonStroke else { return }
         if !dragged {
-            let head = strokesEnabled && !quiet && !reduceMotionEnabled && canRespond &&
+            let head = hoverBar?.tracking != true && strokesEnabled && !quiet && !reduceMotionEnabled && canRespond &&
                 candidate?.zone.isHeadPat == true && pointerOverHead(point) && canPatHead()
             guard interaction.startsDrag(dx:point.x-grabStart.x, dy:point.y-grabStart.y,
                                          width:panel.frame.width, allowHead:head) else {
@@ -240,7 +251,7 @@ extension Companion3D {
             saveRecent(at:drop.map { $0.horizontal(at:$0.contactTime) })
             return
         }
-        defer { candidate = nil }
+        defer { candidate = nil; interruptTapOnRelease = nil }
         guard !consumed, !inDescent, state != .rising, let candidate,
               let count = candidate.count(reported:clicks, released:now, interval:NSEvent.doubleClickInterval)
         else { return }

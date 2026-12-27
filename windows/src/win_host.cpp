@@ -73,7 +73,7 @@ BOOL CALLBACK enumWins(HWND hwnd, LPARAM lp) {
     RECT r{};
     if (!windowFrame(hwnd, r)) return TRUE;
     DWORD pid = 0; GetWindowThreadProcessId(hwnd, &pid);
-    if (pid == GetCurrentProcessId()) return TRUE; // exclude our settings and dialogs too
+    if (pid == GetCurrentProcessId() && hwnd != gApp->settings) return TRUE;
     int virtH = GetSystemMetrics(SM_CYVIRTUALSCREEN);
     int virtY = GetSystemMetrics(SM_YVIRTUALSCREEN);
     ActivityWindow w;
@@ -102,7 +102,22 @@ BOOL CALLBACK enumWins(HWND hwnd, LPARAM lp) {
     return TRUE;
 }
 
+// Only the settings dialog can temporarily become a normal-level ledge.
+// Leave account, recovery and confirmation dialogs above the pet.
+void WinHost::syncSettingsLevel() {
+    HWND window = app->settings;
+    if (!window) return;
+    const bool supporting = app->pet.seat && app->pet.seat->id == reinterpret_cast<unsigned long long>(window);
+    const bool raise = !app->pet.dragged && !supporting;
+    if (((GetWindowLongW(window, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0) == raise) return;
+    if (SetWindowPos(window, raise ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+                     SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE)) {
+        app->winsAt = -1;
+    }
+}
+
 std::vector<ActivityWindow> WinHost::windows() {
+    syncSettingsLevel();
     double now = uptime();
     if (app->winsAt >= 0 && now - app->winsAt < 0.25) return app->cachedWins;
     std::vector<ActivityWindow> out;
@@ -404,15 +419,24 @@ void WinHost::announcePass(bool passing) {
 }
 void WinHost::syncChrome() {
     if (!app->panel) return;
+    syncSettingsLevel();
     POINT p; GetCursorPos(&p);
     RECT r; GetWindowRect(app->panel, &r);
-    bool nearby = p.x >= r.left - 14 && p.x <= r.right + 14 && p.y >= r.top - 14 && p.y <= r.bottom + 14;
+    const Pt c = cursor();
+    const bool nearby = c.y <= app->pet.position.midY() && app->pet.hitTest(c);
     auto overlay = Safety::resolveOverlay(app->pet.lockClickThrough,
                                           app->pet.temporaryUntil && app->pet.host && app->pet.host->unixNow() < *app->pet.temporaryUntil,
                                           false, !app->pet.interactive(), app->pet.hoverChrome, app->pet.interactive(),
                                           app->pet.held.has_value(), app->pet.menuOpen);
-    int hx = (r.left + r.right) / 2 - Product::kHoverBarWidth / 2, hy = r.top - Product::kHoverBarHeight - 6;
-    if (hy < 2) { hx = r.right + 8; hy = (r.top + r.bottom) / 2; }
+    MONITORINFO monitor{};
+    monitor.cbSize = sizeof(monitor);
+    GetMonitorInfoW(MonitorFromWindow(app->panel, MONITOR_DEFAULTTONEAREST), &monitor);
+    const RECT& work = monitor.rcWork;
+    const int w = Product::kHoverBarWidth, h = Product::kHoverBarHeight;
+    int hx = r.right + 8 + w <= work.right ? r.right + 8 : r.left - w - 8;
+    int hy = r.top + int((r.bottom - r.top) * .82) - h;
+    hx = int(clampd(hx, work.left, work.right - w));
+    hy = int(clampd(hy, work.top, work.bottom - h));
     RECT hr{};
     const bool visible = app->hover && IsWindowVisible(app->hover) && GetWindowRect(app->hover, &hr);
     const bool onBar = visible && PtInRect(&hr, p);
@@ -420,7 +444,7 @@ void WinHost::syncChrome() {
         hx = hr.left;
         hy = hr.top;
     }
-    bool toward = Product::towardToolbar(p.x, p.y, (r.left + r.right) / 2.0, r.top, hx, hy, hx + Product::kHoverBarWidth, hy + Product::kHoverBarHeight);
+    bool toward = Product::towardToolbar(p.x, p.y, (r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0, hx, hy, hx + Product::kHoverBarWidth, hy + Product::kHoverBarHeight);
     Product::HoverSample sample;
     sample.now = app->pet.host ? app->pet.host->uptime() : 0;
     sample.allowed = overlay.showHoverBar && !app->pet.dragged;

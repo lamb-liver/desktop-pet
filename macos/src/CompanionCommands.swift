@@ -54,6 +54,7 @@ extension Companion3D {
     func applyPinnedLevels() {
         let petLevel = pinnedPetLevel
         panel?.level = petLevel
+        settingsWindow?.updateLevel()
         closePanel?.level = pinned ? NSWindow.Level(rawValue: petLevel.rawValue + 1) : .normal
         hoverPanel?.level = pinned ? NSWindow.Level(rawValue: petLevel.rawValue + 2) : .normal
         hintPanel?.level = pinned ? NSWindow.Level(rawValue: petLevel.rawValue + 2) : .normal

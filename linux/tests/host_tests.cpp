@@ -179,15 +179,24 @@ int main(int argc, char** argv) {
     }
     if (pet.pack.characterId != "dereqina") return fail("character id");
     if (std::abs(pet.pack.hitZones.standHeadY - 0.765) > 1e-9) return fail("character hit zones");
-    if (!pet.pack.hitZones.hasBeret() || std::abs(pet.pack.hitZones.standBeretY - 0.80) > 1e-9 ||
-        std::abs(pet.pack.hitZones.seatBeretY - 0.63) > 1e-9)
+    if (!pet.pack.hitZones.hasBeret() || std::abs(pet.pack.hitZones.standBeretY - 0.90) > 1e-9 ||
+        std::abs(pet.pack.hitZones.seatBeretY - 0.73) > 1e-9)
         return fail("built-in beret zones");
     if (touchZone(0.5, 0.90, false, pet.pack.hitZones) != PetTouch::Beret ||
         touchZone(0.5, 0.78, false, pet.pack.hitZones) != PetTouch::Head)
         return fail("pack stand beret split");
-    if (touchZone(0.5, 0.70, true, pet.pack.hitZones) != PetTouch::Beret ||
+    if (touchZone(0.5, 0.74, true, pet.pack.hitZones) != PetTouch::Beret ||
         touchZone(0.5, 0.60, true, pet.pack.hitZones) != PetTouch::Head)
         return fail("pack seat beret split");
+    if (!faceContains(.5, .84, false, 216, 234) || !faceContains(.37, .67, true, 144, 156) ||
+        faceContains(.50, .67, true, 144, 156) || !faceContains(.42, .81, false, 108, 117) ||
+        faceContains(.42, .81, false, 216, 234) || faceContains(.5, .9, false, 108, 117))
+        return fail("face position, small size tolerance and brim boundary");
+    CharacterZone face;
+    face.minX = .44; face.maxX = .56;
+    face.seatMinX = .33; face.seatMaxX = .42;
+    if (!matchCharacterZone(.37,.67,true,{face}) || matchCharacterZone(.37,.67,false,{face}))
+        return fail("independent seated x bounds");
     DropPlan seatedDrop(DropCause::LostSupport, 180, 1, 40, 0, 100, 80, 0, 1800);
     if (seatedDrop.pose(0) >= 12) return fail("seated fall starts from the sit pose");
     if (seatedDrop.pose(0.20) < 15) return fail("seated fall reaches half-standing by 0.2s");
@@ -410,24 +419,24 @@ int main(int argc, char** argv) {
     sample.nearCharacter = true;
     sample.now = 1.0;
     if (Product::updateHover(hover, sample)) return fail("delay starts again");
-    sample.now = 1.31;
+    sample.now = 1.81;
     if (!Product::updateHover(hover, sample) || hover.phase != Product::HoverPhase::Visible)
-        return fail("reveal after 300ms");
+        return fail("reveal after 800ms");
     sample.nearCharacter = false;
     sample.towardBar = true;
-    sample.now = 1.40;
+    sample.now = 1.90;
     if (!Product::updateHover(hover, sample)) return fail("grace triangle keeps toolbar");
     sample.towardBar = false;
-    sample.now = 1.50;
+    sample.now = 2.00;
     if (!Product::updateHover(hover, sample) || hover.phase != Product::HoverPhase::Dismissing)
         return fail("hysteresis starts");
-    sample.now = 1.60;
+    sample.now = 2.10;
     if (!Product::updateHover(hover, sample)) return fail("still visible during hysteresis");
-    sample.now = 1.80;
+    sample.now = 2.30;
     if (Product::updateHover(hover, sample)) return fail("dismiss after hysteresis");
     hover = {};
     if (Product::hoverButtonAt(3, 10) != -1 || Product::hoverButtonAt(4, 10) != 0 ||
-        Product::hoverButtonAt(139, 10) != 3 || Product::hoverButtonAt(140, 10) != -1 ||
+        Product::hoverButtonAt(105, 10) != 2 || Product::hoverButtonAt(106, 10) != -1 ||
         Product::hoverButtonAt(50, -1) != -1) return fail("hover padding and boundaries");
     Product::hoverPress(hover, 2);
     if (Product::hoverRelease(hover, 2, false) != -1) return fail("drag out cancels");
@@ -916,13 +925,29 @@ int main(int argc, char** argv) {
         confirm(hat, hatHost);
         if (hatHost.lines.size() != 1) return fail("beret single click speech");
         const std::string beretLine = hatHost.lines.back();
-        if (beretLine != "這頂貝雷帽戴著剛好。" && beretLine != "帽子還穩穩的。" &&
+        if (beretLine != "嗯？我的帽子歪了嗎？" && beretLine != "這頂貝雷帽戴著剛好。" && beretLine != "帽子還穩穩的。" &&
             beretLine != "輕一點，帽緣有點軟。" && beretLine != "你是在看我的帽子嗎？")
             return fail("beret uses hat lines");
-        clickAt(hat, 0.50, 0.90, 2);
+        for (int i = 0; i < 120 && hat.state == PetState::Action; ++i) {
+            hatHost.now += 1.0/30;
+            hat.tick();
+        }
+        clickAt(hat, 0.50, 0.899, 1);
+        if (hat.nearTapAnchor({hat.grabStart.x + 16, hat.grabStart.y})) return fail("anchor too wide");
+        if (hat.activeClipID != "nuzzle" || hat.clipTime <= 0) return fail("first click immediate nuzzle");
+        hatHost.now += .1;
+        clickAt(hat, 0.50, 0.901, 2);
+        if (hat.activeClipID != "stretch" || hat.queuedAction || hat.grabbedZone != PetTouch::Head)
+            return fail("double click retains initial head across brim");
+        clickAt(hat, 0.50, 0.90, 1);
+        if (hat.singleTapUntil || hat.queuedAction || hat.activeClipID != "stretch") return fail("third click guard");
         confirm(hat, hatHost);
         if (hatHost.lines.size() != 1) return fail("double click stays silent");
         if (hat.tapRepeat.count != 0) return fail("double click clears repeat");
+        clickAt(hat, 0.50, 0.84, 1);
+        if (hat.grabbedDialogue != "face" || hat.grabbedZone != PetTouch::Head || hat.queuedAction)
+            return fail("face feedback while busy");
+        confirm(hat, hatHost);
 
         clickAt(hat, 0.50, 0.90, 1);
         confirm(hat, hatHost);

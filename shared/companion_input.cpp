@@ -25,59 +25,62 @@ void Companion::respond(const std::string& glyph) {
     emoteDrift = 3;
 }
 
+bool Companion::nearTapAnchor(Pt p) const {
+    if (singleTapUntil <= 0 || host->uptime() > singleTapUntil || !sameTapSeat()) return false;
+    const Pt tolerance = host->doubleClickTolerance();
+    return std::abs(p.x - grabStart.x) <= tolerance.x && std::abs(p.y - grabStart.y) <= tolerance.y;
+}
+
 void Companion::confirmTap() {
     singleTapUntil = 0;
-    anticipation.reset();
-    double now = host->uptime();
-    if (interactive() && seatedTap == seat.has_value() && !held && !passThrough() && !menuOpen && !dragged) {
-        bool spoken = false;
-        if (canClick()) {
-            const std::string key = grabbedDialogue.empty() ? Rules::zoneName(grabbedZone) : grabbedDialogue;
-            spoken = speak(tapRepeat.note(key, now) ? "repeat" : key);
-        }
-        if (!spoken) respond(tapGlyph(grabbedZone));
-        if (!canClick()) return;
-        const auto reply = tapAction(grabbedZone, seat.has_value(), pack);
-        // Ordinary taps do not enqueue long animations behind current
-        // activities. Explicit menu actions/double clicks still may queue.
-        if (reply.empty()) return;
-        if (seat && state == PetState::Perched && activeClipID != reply)
-            enterState(PetState::Perched, reply, now);
-        else if (!seat && state == PetState::Idle) trigger(reply);
+    tapActionID.clear();
+    if (interactive() && sameTapSeat() && !held && !passThrough() && !menuOpen && !dragged && canClick()) {
+        if (social.contact(host->uptime())) savePrefs();
+        const std::string key = grabbedDialogue.empty() ? Rules::zoneName(grabbedZone) : grabbedDialogue;
+        speak(tapRepeat.note(key, host->uptime()) ? "repeat" : key);
     }
 }
 
 void Companion::tap(int count) {
-    singleTapUntil = 0;
-    anticipation.reset();
-    double now = host->uptime();
-    if (canClick() && count == 1 && social.contact(now)) savePrefs();
+    const double now = host->uptime();
+    if (state == PetState::Action && activeClipID == "stretch" && now < stretchGuardUntil) return;
     inactivity.note(now);
     life.noteInteraction();
-    if (count >= 2) {
+    if (count == 2 && secondAtAnchor) {
         tapRepeat.reset();
-        if (count == 2 && pack.stretchEnabled()) {
-            trigger("stretch");
+        if (pack.stretchEnabled()) {
+            // Only the action started by our first click may be interrupted.
+            if (state == PetState::Action && activeClipID == tapActionID)
+                enterState(PetState::Action, "stretch", now);
+            else if (state != PetState::Action) trigger("stretch");
             respond("✦");
         }
         return;
     }
     PetTouch zone = canClick() && (pack.hasPoses || !pack.characterZones.empty()) ? grabbedZone : PetTouch::Coat;
-    // Immediate acknowledgement does not affect the dialogue cooldown or
-    // commit a single-click action before the double-click window closes.
-    if (emoteGlyph != "heart" && (!canClick() || quiet() || state == PetState::Action ||
-        tapAction(zone, seat.has_value(), pack).empty())) respond(tapGlyph(zone));
-    seatedTap = seat.has_value();
+    if (emoteGlyph != "heart") {
+        respond(tapGlyph(zone));
+        if (!emoteGlyph.empty()) {
+            emoteAge = .06;
+            emoteDuration = .38;
+            host->requestRedraw();
+        }
+    }
+    tapSeatID = seat ? std::optional{seat->id} : std::nullopt;
+    tapActionID.clear();
+    if (seat) standAt = std::max(standAt, now + 6);
+    const auto reply = tapAction(zone, seat.has_value(), pack);
+    if (canClick() && !reply.empty()) {
+        if (seat && state == PetState::Perched && activeClipID != reply)
+            enterState(PetState::Perched, reply, now);
+        else if (!seat && state == PetState::Idle) {
+            visit.reset();
+            facingLeft = false;
+            enterState(PetState::Action, reply, now, reply == "nuzzle" ? 2 : 0);
+            tapActionID = reply;
+        }
+    }
     singleTapUntil = now + host->doubleClickInterval();
-    if (seat) {
-        standAt = std::max(standAt, now + 6);
-        return;
-    }
-    if (state == PetState::Idle && canClick() && pack.hasPoses && !tapAction(zone, false, pack).empty()) {
-        anticipation = {"look", now};
-        pack.prefetch("look");
-    }
-    pendingClicks = 1;
 }
 
 void Companion::trigger(const std::string& clipID) {
@@ -116,21 +119,30 @@ void Companion::grab(Pt p) {
         cancelPendingTurn();
         visit.reset();
     }
+    secondAtAnchor = nearTapAnchor(p);
+    pendingClicks = 1;
+    if (!secondAtAnchor && singleTapUntil > 0) confirmTap();
     grabMayStroke = grabMoved = false;
     grabStrokeReply.reset();
-    {
+    if (!secondAtAnchor) {
         double nx = (p.x - position.x) / panelW(), ny = (p.y - position.y) / panelH();
         grabbedZone = touchPack(nx, ny, seat.has_value(), pack);
         grabbedDialogue = touchDialogueKey(nx, ny, seat.has_value(), pack);
-        grabMayStroke = strokesEnabled && canClick() && !motionReduced() && !lowPower() &&
+        if (currentPackId == "dereqina" && pack.characterZones.empty() && pack.hitZones.hasBeret() &&
+            faceContains(nx, ny, seat.has_value(), panelW(), panelH())) {
+            grabbedZone = PetTouch::Head;
+            grabbedDialogue = "face";
+        }
+        grabMayStroke = !Product::hoverVisible(hoverMachine) && strokesEnabled && canClick() && !motionReduced() && !lowPower() &&
             state == PetState::Idle && !seat && headPatPack(nx, ny, false, pack) && hitTest(p);
     }
     curiosity.reset(5);
     motion = FollowThrough();
     social.rest();
     if (canClick() && pack.hasPoses) pack.prefetch("look");
-    emoteGlyph.clear();
-    if (grabbedZone == PetTouch::Head || grabbedZone == PetTouch::Beret) {
+    const bool protectedStretch = state == PetState::Action && activeClipID == "stretch" && host->uptime() < stretchGuardUntil;
+    if (!protectedStretch) emoteGlyph.clear();
+    if (!protectedStretch && (grabbedZone == PetTouch::Head || grabbedZone == PetTouch::Beret)) {
         respond("heart");
         if (!emoteGlyph.empty()) {
             // Draw a visible first frame even before the next animation tick.
@@ -142,7 +154,6 @@ void Companion::grab(Pt p) {
     strokes.interrupt();
     if (grabMayStroke) strokes.sample((p.x - position.x) / panelW(), host->uptime());
     singleTapUntil = 0;
-    anticipation.reset();
     queuedAction.reset();
     preview.reset();
     sillGuide.reset();
@@ -203,7 +214,6 @@ void Companion::drag(Pt p) {
         lastGrabUpdate = now;
         liftTime = fromSeat ? now - Rules::kHeldPoseDelay : now;
         singleTapUntil = 0;
-        anticipation.reset();
         queuedAction.reset();
     }
     lastPointer = p;

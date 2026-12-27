@@ -53,10 +53,18 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
     func windowDidBecomeKey(_ notification: Notification) {
         companion?.refreshLoginItemStatus()
-        if companion?.pinned == true {
-            // Temporarily stay above the character and its chrome while
-            // settings are the active window, without changing pin preference.
-            window?.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 3)
+        updateLevel(becomingKey: true)
+    }
+
+    // Ledges must be normal-level windows, including during drag preview.
+    func updateLevel(becomingKey: Bool = false) {
+        guard let window, let pet = companion else { return }
+        let support = window.windowNumber > 0 && pet.seat?.id == CGWindowID(exactly: window.windowNumber)
+        let raise = (becomingKey || window.isKeyWindow) && pet.pinned && !pet.dragged && !support
+        let level: NSWindow.Level = raise ? .init(rawValue: NSWindow.Level.statusBar.rawValue + 3) : .normal
+        if window.level != level { window.level = level }
+        if support && !pet.pinned && pet.panel?.isVisible == true {
+            pet.panel.order(.above, relativeTo: window.windowNumber)
         }
     }
 
@@ -65,7 +73,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     }
 
     func windowWillClose(_ notification: Notification) {
-        companion?.settingsWindow = nil
+        guard let pet = companion else { return }
+        pet.settingsWindow = nil
+        // WindowServer can keep the closing window in its list during the fade.
+        if let window, let seat = pet.seat, CGWindowID(exactly: window.windowNumber) == seat.id {
+            pet.dropToFloor(now: PetRuntime.uptime(), cause: .lostSupport)
+        }
     }
 
     private func build() {
@@ -249,7 +262,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         motionNotice = notice
         stack.addArrangedSubview(notice)
         updateMotionNotice()
-        stack.addArrangedSubview(note("工具列會在停留約 0.3 秒後出現。按下後拖出按鈕範圍會取消。"))
+        stack.addArrangedSubview(note("游標停在下半身約 0.8 秒後，工具列會出現在腳邊。按下後拖出按鈕範圍會取消。"))
     }
 
     func updateMotionNotice() {

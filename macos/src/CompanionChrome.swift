@@ -106,13 +106,8 @@ extension Companion3D {
         guard let hp = hoverPanel, let panel else { return }
         let size = hp.frame.size
         let area = (screen ?? PetRuntime.screens().first)?.visibleFrame ?? panel.frame
-        var origin = NSPoint(x: panel.frame.midX - size.width / 2, y: panel.frame.maxY + 6)
-        let faceTop = panel.frame.minY + panel.frame.height * 0.62
-        if origin.y + size.height > area.maxY || origin.y < faceTop {
-            origin = NSPoint(x: panel.frame.maxX + 8, y: panel.frame.minY + panel.frame.height * 0.18)
-            if origin.x + size.width > area.maxX { origin.x = panel.frame.minX - size.width - 8 }
-            if origin.y + size.height > area.maxY { origin.y = area.maxY - size.height - 2 }
-        }
+        var origin = NSPoint(x: panel.frame.maxX + 8, y: panel.frame.minY + panel.frame.height * 0.18)
+        if origin.x + size.width > area.maxX { origin.x = panel.frame.minX - size.width - 8 }
         origin.x = min(max(area.minX + 2, origin.x), area.maxX - size.width - 2)
         origin.y = min(max(area.minY + 2, origin.y), area.maxY - size.height - 2)
         origin = avoidingTitlebar(origin, size:size, in:area)
@@ -133,13 +128,13 @@ extension Companion3D {
         let alert = NSAlert()
         alert.messageText = "桌寵 · 操作說明"
         alert.informativeText = """
-        • 開啟選單：在她身上按右鍵或 Control 點按、把滑鼠停在她身上再按頭頂的「⋯」，或點螢幕頂端狀態列的角色圖示。
+        • 開啟選單：在她身上按右鍵或 Control 點按、把滑鼠停在下半身再按腳邊的「⋯」，或點螢幕頂端狀態列的角色圖示。
         • 互動：點貝雷帽、頭、衣袖、靴子或身體有不同反應；把游標停在帽子或頭頂輕輕來回，或輕點頭頂，就可以摸頭。坐下時也可以摸頭。雙擊同一部位會伸懶腰。
         • 拖曳：按住她拖到窗沿或架子邊緣，出現青色導引線時放手就會坐下。
         • 滑鼠穿透與收起：預設不佔用系統快捷鍵，可在設定裡指定。穿透中請從狀態列選單恢復。
         • 找不到她或無法點擊時，再開一次 App，選「顯示角色」或「恢復互動」。
         • 她在其他螢幕時，從選單列的「大小與位置」選「移到此螢幕」。
-        • 結束：狀態列選單最下方「結束桌寵」，或懸停工具列的電源按鈕。
+        • 結束：狀態列選單最下方「結束桌寵」，或從右鍵選單結束。
         """
         alert.addButton(withTitle: "知道了")
         alert.addButton(withTitle: "重播操作提示")
@@ -165,7 +160,7 @@ extension Companion3D {
         }
         let outsideDrag = PetRuntime.buttons() != 0 && held == nil && !hoverBar.isPressingButton
         let available = overlay.showHoverBar && !dragged && !outsideDrag
-        let near = !outsideDrag && panel.frame.insetBy(dx: -14, dy: -14).contains(cursor)
+        let near = !outsideDrag && cursor.y <= panel.frame.midY && acceptsPointer(at: cursor)
         let onBar = hp.isVisible && !hp.ignoresMouseEvents && hp.alphaValue > 0.05 && hp.frame.insetBy(dx: -6, dy: -6).contains(cursor)
         let trackingBar = available && hoverBar.tracking
         if trackingBar && !hoverBar.isPressingButton { positionHoverBar() }
@@ -178,7 +173,7 @@ extension Companion3D {
         sample.onBar = onBar
         sample.towardBar = toward
         let show = hoverBar.updateHover(sample)
-        if !near {
+        if !onBar {
             lastBatteryPillAt = 0
         } else if now >= hintHideAt && batteryPillEnabled && energy.linked && !passThrough && now - lastBatteryPillAt > 8,
                   hintPanel?.isVisible != true || hintView?.batteryFraction == nil, let snapshot = energy.snapshot {
@@ -214,13 +209,6 @@ extension Companion3D {
             hotkeyTogglePassThrough()
         case 2:
             toggleHideShow()
-        case 3:
-            let confirm = NSAlert()
-            confirm.messageText = "結束桌寵？"
-            confirm.informativeText = "結束桌寵將停止提醒。若只是暫時隱藏，請使用「收起」。"
-            confirm.addButton(withTitle: "取消")
-            confirm.addButton(withTitle: "結束桌寵")
-            if confirm.runModal() == .alertSecondButtonReturn { quitApp() }
         default:
             return
         }

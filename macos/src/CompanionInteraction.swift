@@ -111,15 +111,25 @@ enum PetTouch: String {
         default: return .coat
         }
     }
-    static func zone(x:CGFloat,y:CGFloat,seated:Bool, pack: PetPack) -> (PetTouch, String) {
+    static func zone(x:CGFloat,y:CGFloat,seated:Bool, pack: PetPack, size: CGSize = CGSize(width:144,height:156)) -> (PetTouch, String) {
         if !pack.characterZones.isEmpty {
             if let hit = matchCharacterZone(x: x, y: y, seated: seated, zones: pack.characterZones) {
                 return (hit.action == "headPat" ? .head : fromName(hit.name), hit.dialogue.isEmpty ? hit.name : hit.dialogue)
             }
             return (.coat, "coat")
         }
+        if pack.builtInPoses && pack.hitZones.hasBeret && faceContains(x:x, y:y, seated:seated, size:size) {
+            return (.head, "face")
+        }
         let touch = zone(x: x, y: y, seated: seated, zones: pack.hitZones)
         return (touch, touch.name)
+    }
+    static func faceContains(x: CGFloat, y: CGFloat, seated: Bool, size: CGSize) -> Bool {
+        let pad = min(3, max(0, (144 - size.width) / 12))
+        let dx = pad / max(1, size.width), dy = pad / max(1, size.height)
+        let left: CGFloat = seated ? 0.33 : 0.44, right: CGFloat = seated ? 0.42 : 0.56
+        let low: CGFloat = seated ? 0.63 : 0.80, high: CGFloat = seated ? 0.71 : 0.875
+        return x >= left-dx && x <= right+dx && y >= low-dy && y <= min(high+dy, seated ? 0.729 : 0.899)
     }
     var reply:String {
         switch self {

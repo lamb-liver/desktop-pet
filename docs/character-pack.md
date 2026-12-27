@@ -93,7 +93,7 @@ packs/my-character/
 }
 ```
 
-座標是相對角色視窗的比例，原點在左下。`action` 用 `headPat` 或 `click`。`dialogue` 是台詞鍵，對應 `dialogue.json` 或使用者台詞檔的事件名。
+座標是相對角色視窗的比例，原點在左下。橫向範圍用 `minX`、`maxX`，預設為 0 到 1。自 0.10.6 起，坐姿可另設 `seatMinX`、`seatMaxX`，省略的欄位沿用原橫向範圍。重疊區域依陣列順序取第一個命中項。`action` 用 `headPat` 或 `click`。`dialogue` 是台詞鍵，對應 `dialogue.json` 或使用者台詞檔的事件名。
 
 ## dialogue.json
 

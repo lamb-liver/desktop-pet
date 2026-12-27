@@ -37,6 +37,7 @@ struct CharacterZone {
     double minX = 0, maxX = 1;
     std::string action = "click";
     std::string dialogue;
+    double seatMinX = -1, seatMaxX = -1;
 };
 
 struct RgbaImage {
@@ -117,10 +118,20 @@ inline const CharacterZone* matchCharacterZone(double x, double y, bool seated, 
     for (const auto& zone : zones) {
         double y0 = seated ? zone.seatMinY : zone.standMinY;
         double y1 = seated ? zone.seatMaxY : zone.standMaxY;
-        if (y + 1e-12 >= y0 && y - 1e-12 <= y1 && x + 1e-12 >= zone.minX && x - 1e-12 <= zone.maxX)
+        double x0 = seated && zone.seatMinX >= 0 ? zone.seatMinX : zone.minX;
+        double x1 = seated && zone.seatMaxX >= 0 ? zone.seatMaxX : zone.maxX;
+        if (y + 1e-12 >= y0 && y - 1e-12 <= y1 && x + 1e-12 >= x0 && x - 1e-12 <= x1)
             return &zone;
     }
     return nullptr;
+}
+
+inline bool faceContains(double x, double y, bool seated, double width, double height) {
+    const double pad = clampd((144 - width) / 12, 0, 3);
+    const double dx = pad / std::max(1.0, width), dy = pad / std::max(1.0, height);
+    return x >= (seated ? .33 : .44) - dx && x <= (seated ? .42 : .56) + dx &&
+           y >= (seated ? .63 : .80) - dy &&
+           y <= std::min((seated ? .71 : .875) + dy, seated ? .729 : .899);
 }
 
 inline PetTouch touchPack(double x, double y, bool seated, const PetPack& pack) {

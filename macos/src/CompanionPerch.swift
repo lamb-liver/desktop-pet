@@ -15,9 +15,21 @@ extension Companion3D {
         let options: CGWindowListOption = target == nil ? [.optionOnScreenOnly, .excludeDesktopElements] : [.optionIncludingWindow]
         guard let top = PetRuntime.screens().first?.frame.maxY,
               let info = CGWindowListCopyWindowInfo(options, target ?? kCGNullWindowID) else { return [] }
-        let excluded = NSApp.windows.compactMap { CGWindowID(exactly: $0.windowNumber) }
+        let excluded = [panel, closePanel, hoverPanel, hintPanel].compactMap { window in
+            window.flatMap { CGWindowID(exactly: $0.windowNumber) }
+        }
+        let settings = settingsWindow?.window
+        let settingsID = settings.flatMap { CGWindowID(exactly: $0.windowNumber) }
         return (info as NSArray).compactMap { item in
             guard let window = item as? NSDictionary else { return nil }
+            // WindowServer can still report the old size or level on mouse-up.
+            // Keep its occlusion order, but use AppKit's live geometry for our settings.
+            if let settings, let settingsID,
+               (window[kCGWindowNumber] as? NSNumber)?.uint32Value == settingsID {
+                guard settings.isVisible, !settings.isMiniaturized, settings.level == .normal,
+                      settings.alphaValue > 0.05, settings.isOnActiveSpace else { return nil }
+                return (settingsID, settings.frame)
+            }
             return WindowScan.ledge(window, top: top, excluding: excluded)
         }
     }

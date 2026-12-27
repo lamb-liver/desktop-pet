@@ -49,7 +49,7 @@ bool Companion::hitTest(Pt cursor) const {
     if (!interactive() || passThrough()) return false;
     if (titlebarBlocksHit(cursor)) return false;
     if (!position.contains(cursor.x, cursor.y)) return false;
-    return visibleAlpha({cursor.x - position.x, cursor.y - position.y}) * 255 > pack.manifest.alphaThreshold;
+    return nearTapAnchor(cursor) || visibleAlpha({cursor.x - position.x, cursor.y - position.y}) * 255 > pack.manifest.alphaThreshold;
 }
 
 PanelFrame Companion::panelFrame() const {

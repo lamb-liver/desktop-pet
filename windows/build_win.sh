@@ -1,5 +1,5 @@
 #!/bin/sh
-# 桌寵 0.10.5 Windows x64：主機端測試 → 交叉編譯 → PE 相依檢查。
+# 桌寵 0.10.6 Windows x64：主機端測試 → 交叉編譯 → PE 相依檢查。
 set -eu
 cd "$(dirname "$0")"
 PACK="${PACK:-../macos/pack}"

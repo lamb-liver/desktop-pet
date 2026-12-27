@@ -23,4 +23,4 @@ swiftc -O -parse-as-library -target arm64-apple-macos13.0 src/Safety.swift src/H
 "$tests"/dereqina-session-tests
 swiftc -parse -target arm64-apple-macos13.0 src/*.swift
 mkdir -p build
-ditto -c -k --sequesterRsrc --keepParent "$app" "build/DesktopPet-macOS-arm64-0.10.5.zip"
+ditto -c -k --sequesterRsrc --keepParent "$app" "build/DesktopPet-macOS-arm64-0.10.6.zip"

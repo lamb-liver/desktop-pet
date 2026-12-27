@@ -112,24 +112,26 @@ final class PetHoverBarView: NSView {
         case 0: return "選單"
         case 1: return (owner?.passThrough ?? false) ? "恢復互動" : "滑鼠穿透"
         case 2: return "立即收起"
-        default: return "結束桌寵"
+        default: return ""
         }
     }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let pill = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.75, dy: 0.75), xRadius: 9, yRadius: 9)
-        PetIcons.ink.setFill()
+        let highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let opaque = highContrast || NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        NSColor(srgbRed:0.20, green:0.20, blue:0.24, alpha:opaque ? 1 : 0.91).setFill()
         pill.fill()
-        PetIcons.lime.withAlphaComponent(0.85).setStroke()
+        NSColor.white.withAlphaComponent(highContrast ? 1 : 0.32).setStroke()
         pill.lineWidth = 1.2
         pill.stroke()
         let passing = owner?.passThrough ?? false
-        let glyphs: [PetGlyph] = [.menu, passing ? .passOff : .passThrough, .hide, .power]
+        let glyphs: [PetGlyph] = [.menu, passing ? .passOff : .passThrough, .hide]
         for i in 0..<Product.hoverButtonCount {
             let cell = NSRect(x: 4 + CGFloat(i) * Self.buttonWidth, y: 3, width: Self.buttonWidth, height: bounds.height - 6)
             if hoverIndex == i {
-                PetIcons.lime.withAlphaComponent(0.18).setFill()
+                NSColor.white.withAlphaComponent(0.18).setFill()
                 let highlight = NSBezierPath(roundedRect: cell.insetBy(dx: 1, dy: 0), xRadius: 6, yRadius: 6)
                 highlight.fill()
                 if NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast {
@@ -139,11 +141,8 @@ final class PetHoverBarView: NSView {
             }
             let icon = cell.insetBy(dx: 8, dy: 3)
             ctx.saveGState()
-            if i == 3 {
-                PetIcons.drawGlyph(.power, in: NSRect(x: cell.minX + 8, y: cell.midY - 8, width: 16, height: 16), color: NSColor(srgbRed: 1, green: 0.45, blue: 0.42, alpha: 1))
-            } else {
-                PetIcons.drawGlyph(glyphs[i], in: NSRect(x: icon.midX - 8.5, y: cell.midY - 8.5, width: 17, height: 17), color: hoverIndex == i ? PetIcons.lime : NSColor(calibratedWhite: 0.94, alpha: 1))
-            }
+            PetIcons.drawGlyph(glyphs[i], in: NSRect(x: icon.midX - 8.5, y: icon.midY - 8.5, width: 17, height: 17),
+                               color: hoverIndex == i ? .white : NSColor(calibratedWhite: 0.94, alpha: 1))
             ctx.restoreGState()
             if i > 0 {
                 NSColor(calibratedWhite: 1, alpha: 0.12).setFill()

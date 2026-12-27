@@ -106,28 +106,22 @@ void placeChrome(LinuxApp* app) {
     const int left = int(std::ceil(work.minX())), right = int(std::floor(work.maxX()));
     const int top = int(std::ceil(app->rootH - work.maxY())), bottom = int(std::floor(app->rootH - work.minY()));
     const int hw = Product::kHoverBarWidth, hh = Product::kHoverBarHeight;
-    int hx = px + pw / 2 - hw / 2, hy = py - hh - 6;
-    if (hy < top + 2) {
-        // Keep the bar near the upper part of the character, not over the
-        // window controls underneath a seated character.
-        if (px + pw + 8 + hw <= right) { hx = px + pw + 8; hy = py + 6; }
-        else if (px - hw - 8 >= left) { hx = px - hw - 8; hy = py + 6; }
-        else { hx = px + pw / 2 - hw / 2; hy = py + ph + 6; }
-    }
+    int hx = px + pw + 8 + hw <= right ? px + pw + 8 : px - hw - 8;
+    int hy = py + int(ph * .82) - hh;
     hx = std::clamp(hx, left, std::max(left, right - hw));
     hy = std::clamp(hy, top, std::max(top, bottom - hh));
     gtk_window_move(GTK_WINDOW(app->hover), hx, hy);
     if (app->hint && !app->talking && gtk_widget_get_visible(app->hint)) {
         const auto& area = app->pet.screen.visible;
         int x = int(clampd(px + (pw - app->hintWidth) / 2, area.minX(), area.maxX() - app->hintWidth));
-        gtk_window_move(GTK_WINDOW(app->hint), x, std::clamp(hy - 34, top, std::max(top, bottom - 30)));
+        gtk_window_move(GTK_WINDOW(app->hint), x, std::clamp(py - 34, top, std::max(top, bottom - 30)));
     }
 }
 
 void LinuxHost::syncChrome() {
     if (!app->panel) return;
     Pt c = cursor();
-    bool near = app->pet.position.insetBy(-14, -14).contains(c.x, c.y);
+    bool near = c.y <= app->pet.position.midY() && app->pet.hitTest(c);
     auto overlay = Safety::resolveOverlay(app->pet.lockClickThrough,
                                           app->pet.temporaryUntil && app->pet.host && app->pet.host->unixNow() < *app->pet.temporaryUntil,
                                           false, !app->pet.interactive(), app->pet.hoverChrome, app->pet.interactive(),
@@ -142,7 +136,7 @@ void LinuxHost::syncChrome() {
         gtk_window_get_position(GTK_WINDOW(app->panel), &px, &py);
         gtk_window_get_size(GTK_WINDOW(app->panel), &pw, &ph);
     }
-    bool toward = Product::towardToolbar(c.x, c.y, px + pw / 2.0, app->rootH - py, hx, app->rootH - (hy + hh), hx + hw, app->rootH - hy);
+    bool toward = Product::towardToolbar(c.x, c.y, px + pw / 2.0, app->rootH - py - ph / 2.0, hx, app->rootH - (hy + hh), hx + hw, app->rootH - hy);
     Product::HoverSample sample;
     sample.now = app->pet.host ? app->pet.host->uptime() : 0;
     sample.allowed = overlay.showHoverBar && !app->pet.dragged && !app->ownWindowOverlap;
@@ -257,8 +251,8 @@ gboolean onButton(GtkWidget*, GdkEventButton* e, gpointer data) {
     auto* app = static_cast<LinuxApp*>(data);
     Pt p{e->x_root, app->rootH - e->y_root};
     if (e->type == GDK_BUTTON_PRESS && e->button == 1) app->pet.grab(p);
-    else if (e->type == GDK_BUTTON_RELEASE && e->button == 1) app->pet.release(e->type == GDK_2BUTTON_PRESS ? 2 : 1, p);
-    else if (e->type == GDK_2BUTTON_PRESS && e->button == 1) app->pet.release(2, p);
+    else if (e->type == GDK_BUTTON_RELEASE && e->button == 1) app->pet.release(app->pet.pendingClicks, p);
+    else if (e->type == GDK_2BUTTON_PRESS && e->button == 1) app->pet.pendingClicks = 2;
     else if (e->type == GDK_BUTTON_PRESS && e->button == 3 && app->menu) {
         openMenu(app, (GdkEvent*)e);
     }
@@ -290,7 +284,6 @@ gboolean onHoverButton(GtkWidget*, GdkEventButton* e, gpointer data) {
     if (activated == 0 && app->menu) openMenu(app, (GdkEvent*)e);
     else if (activated == 1) app->pet.togglePass();
     else if (activated == 2) app->pet.toggleHide();
-    else if (activated == 3) confirmQuit(app);
     return TRUE;
 }
 

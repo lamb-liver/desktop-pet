@@ -2,9 +2,9 @@ import CoreGraphics
 import Foundation
 
 enum Product {
-    static let hoverDelay = 0.30
+    static let hoverDelay = 0.80
     static let dismissHysteresis = 0.22
-    static let hoverButtonCount = 4
+    static let hoverButtonCount = 3
     static let hoverButtonWidth = 34.0
     static var hoverBarWidth: Double { hoverButtonWidth * Double(hoverButtonCount) + 8 }
     static let hoverBarHeight = 32.0

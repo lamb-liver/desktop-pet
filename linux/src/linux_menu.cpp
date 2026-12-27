@@ -229,6 +229,7 @@ void rebuildMenu(LinuxApp* app) {
 void openMenu(LinuxApp* app, const GdkEvent* event, bool fromTray, guint button, guint time) {
     if (app->pet.menuOpen) return;
     rebuildMenu(app);
+    app->pet.singleTapUntil = 0;
     app->pet.menuOpen = true;
     app->pet.hoverMachine = {};
     app->hoverPressed = app->hoverIndex = -1;

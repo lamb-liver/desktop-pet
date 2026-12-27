@@ -87,17 +87,19 @@ enum ProductTests {
         sample.now = 1.0
         check(!Product.updateHover(&hover, sample), "delay starts again")
         sample.now = 1.31
-        check(Product.updateHover(&hover, sample) && hover.phase == .visible, "reveal after 300ms")
+        check(!Product.updateHover(&hover, sample), "still hidden after 300ms")
+        sample.now = 1.81
+        check(Product.updateHover(&hover, sample) && hover.phase == .visible, "reveal after 800ms")
         sample.nearCharacter = false
         sample.towardBar = true
-        sample.now = 1.40
+        sample.now = 1.90
         check(Product.updateHover(&hover, sample), "grace triangle keeps toolbar")
         sample.towardBar = false
-        sample.now = 1.50
+        sample.now = 2.00
         check(Product.updateHover(&hover, sample) && hover.phase == .dismissing, "hysteresis starts")
-        sample.now = 1.60
+        sample.now = 2.10
         check(Product.updateHover(&hover, sample), "still visible during hysteresis")
-        sample.now = 1.80
+        sample.now = 2.30
         check(!Product.updateHover(&hover, sample), "dismiss after hysteresis")
 
         hover = Product.HoverMachine()

@@ -312,7 +312,7 @@ func clickPet(_ x:Double,_ y:Double, times:Int=1) {
     p.grab(hand); p.release(clicks:times,at:hand)
 }
 clickPet(0.40,0.67)
-check(p.activeClipID=="perch","seated tap waits for double-click")
+check(p.activeClipID=="seatpat","seated tap responds immediately")
 RunLoop.main.run(until:Date(timeIntervalSinceNow:NSEvent.doubleClickInterval+0.04))
 tick(13)
 check(p.activeClipID=="seatpat" && p.seat != nil,"perched response")
@@ -336,7 +336,7 @@ for (x,y,id) in [(0.50,0.87,"nuzzle"),(0.45,0.12,"boot"),(0.55,0.12,"leftboot"),
     clickPet(x,y)
     tick()
     if id=="tuck" {
-        check(p.state == .idle && p.view.sample!.clip.spec.id=="idle" && p.view.emote == nil,"neutral anticipation stays text-ready "+id)
+        check(p.state == .action && p.activeClipID=="tuck","shoulder starts immediately "+id)
     }
     if id=="idle" {
         check(p.state == .idle && p.view.sample!.clip.spec.id=="idle","body acknowledgement does not begin a long action")

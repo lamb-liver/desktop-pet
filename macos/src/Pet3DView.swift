@@ -229,6 +229,11 @@ final class Pet3DView: NSView {
         else { needsDisplay = true }
     }
 
+    func displayFeedback() {
+        if let canvas { canvas.displayIfNeeded() }
+        else { displayIfNeeded() }
+    }
+
     private func configureCanvas() {
         let eligible = window != nil && companion?.pack?.hasPoses == true
         if eligible, let canvas {

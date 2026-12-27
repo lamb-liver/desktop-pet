@@ -5,8 +5,8 @@
   "hitZones": {
     "standHeadY": 0.765,
     "seatHeadY": 0.57,
-    "standBeretY": 0.80,
-    "seatBeretY": 0.63,
+    "standBeretY": 0.90,
+    "seatBeretY": 0.73,
     "standShoeY": 0.28,
     "seatShoeY": 0.30,
     "shoulderY": 0.42,
