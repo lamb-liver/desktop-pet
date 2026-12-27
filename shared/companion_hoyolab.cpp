@@ -58,10 +58,9 @@ bool Companion::linkHoYoLAB(const std::string& role, const std::string& server, 
                 hoyolabServer = selectedServer;
                 hoyolabError.clear();
                 energyOffline = energyAuthExpired = false;
-                lastEnergyOkAt = host->unixNow();
-                nextPoll = lastEnergyOkAt + 600;
-                energy = EnergySnapshot{role, selectedServer, note.current, note.max, note.restore, lastEnergyOkAt};
-                wasFull.reset();
+                const double fetchedAt = host->unixNow();
+                nextPoll = fetchedAt + 600;
+                energy = EnergySnapshot{role, selectedServer, note.current, note.max, note.restore, fetchedAt};
                 energyAnnouncedFull = false;
                 savePrefs();
                 // Migration: the new record replaces the two old entries in one
@@ -96,7 +95,6 @@ bool Companion::unlinkHoYoLAB() {
     hoyolabLinked = false;
     hoyolabRole.clear();
     energy.reset();
-    wasFull.reset();
     hoyolabError.clear();
     std::string deletionError;
     bool allDeleted = true;
@@ -145,7 +143,6 @@ void Companion::refreshHoYoLAB(bool force) {
         hoyolabError.clear();
         energyOffline = false;
         energyAuthExpired = false;
-        lastEnergyOkAt = host->unixNow();
         EnergySnapshot snap;
         snap.role = hoyolabRole;
         snap.server = hoyolabServer;

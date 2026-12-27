@@ -93,7 +93,6 @@ struct StrideLab {
             }
             p.walkSpeed=p.strideSpeed();
             p.walkElapsed=p.clipTime=cruise?std::min(duration,next):0;
-            p.walkCyclesDone=int(p.walkElapsed/.6);
             p.position.x=p.walkOrigin+(p.facingLeft?-1:1)*p.walkElapsed*p.walkSpan/std::max(.6,duration);
             p.frameIndex=p.shownIndex=int(std::floor(p.walkElapsed*15+1e-7))%18;
         }

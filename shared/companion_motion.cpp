@@ -117,7 +117,6 @@ bool Companion::tryPerch(Pt point, std::optional<unsigned long long> expected, c
     visit.reset();
     hop.reset();
     invalidSeatSince = -1;
-    stableSince = now;
     standAt = now + companionRnd(24, 45);
     facingLeft = false;
     enterState(PetState::SitDown, "sit", now);
@@ -217,7 +216,6 @@ bool Companion::planWalk(double x, const Rect& area, double now) {
         return true;
     }
     facingLeft = wantLeft;
-    turnGate.snap(facingLeft);
     cancelPendingTurn();
     const double edges = facingLeft ? position.x - area.minX() : right - position.x;
     const auto plan = Gait::plan(contactClock(), strideSpeed(), panelW()/pack.manifest.frameWidth,
@@ -229,8 +227,6 @@ bool Companion::planWalk(double x, const Rect& area, double now) {
     walkSpan = plan.span;
     walkOrigin = position.x + sign * plan.start;
     walkSpeed = 0;
-    lastWalkX = position.x;
-    walkCyclesDone = 0;
     midWalkPaused = false;
     enterState(PetState::StartWalk, "start", now);
     return true;

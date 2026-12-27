@@ -159,22 +159,20 @@ extension Companion3D {
         if walking && wantLeft != facingLeft {
             pendingWalkLeft = wantLeft
             deferredWalk = goal
-            turnWait = 0.22
+            turnDelay.start()
             if state != .stopWalk { beginStopWalk(now: now) }
             return true
         }
-        if wantLeft != facingLeft && turnWait <= 0 && deferredWalk == nil {
+        if wantLeft != facingLeft && turnDelay.remaining == 0 && deferredWalk == nil {
             pendingWalkLeft = wantLeft
             deferredWalk = goal
-            turnWait = 0.22
+            turnDelay.start()
             return true
         }
         facingLeft = wantLeft
-        turnGate.snap(facingLeft)
         deferredWalk = nil
-        turnWait = 0
+        turnDelay.cancel()
         walkSpeed = 0
-        midWalkPaused = false
         let stride = strideSpeed*0.6
         let edges = facingLeft ? position.x-area.minX : right-position.x
         let fixed = strideSpeed*36/30
@@ -389,12 +387,10 @@ extension Companion3D {
         if deferredWalk != nil && (!exploring || held != nil || menuOpen) {
             cancelPendingTurn()
         }
-        if let goal = deferredWalk, turnWait > 0, state == .idle {
-            turnWait -= dt
-            if turnWait <= 0, let area = screen?.visibleFrame {
+        if let goal = deferredWalk, turnDelay.remaining > 0, state == .idle {
+            if turnDelay.advance(dt), let area = screen?.visibleFrame {
                 deferredWalk = nil
                 facingLeft = pendingWalkLeft
-                turnGate.snap(facingLeft)
                 _ = planWalk(to: goal, in: area, now: now)
             }
         }
@@ -665,14 +661,6 @@ extension Companion3D {
                     queuedAction=nil; facingLeft=false; visit=nil
                     enterState(.action,clip:request,now:now)
                 } else if visit != nil { launch(in:rect,now:now) }
-                else if midWalkPaused {
-                    midWalkPaused = false
-                    rest(now)
-                    if canAutonomous {
-                        enterState(.action, clip: PetRuntime.random(0...1) < 0.55 ? "look" : "tuck", now: now, autonomous:true)
-                        respond("?", .systemTeal)
-                    }
-                }
                 else {
                     let arrived = approaching != nil
                     rest(now)
@@ -715,7 +703,7 @@ extension Companion3D {
     }
 
     private func advanceIdle(in rect: CGRect, now: Double, dt: Double) {
-        if deferredWalk != nil || turnWait > 0 { return }
+        if deferredWalk != nil || turnDelay.remaining > 0 { return }
         if !canAutonomous || singleTap != nil || interaction.awaitingReturn(at:now) { return }
         if social.away >= Rules.awayDrowsyAfter(hour: localClock().hour) && social.stage < 2 {
             social.stage=2

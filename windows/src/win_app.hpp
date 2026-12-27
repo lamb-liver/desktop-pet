@@ -148,7 +148,6 @@ struct WinApp {
     std::string hintText;
     double hintUntil = 0;
     bool hintCheck = false, talking = false;
-    UINT trayMsg = WM_APP + 1;
     double quitAfter = 0, start = 0;
     HANDLE recoverEvent = nullptr;
     HANDLE mutex = nullptr;

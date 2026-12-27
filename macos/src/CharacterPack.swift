@@ -1,5 +1,4 @@
 import AppKit
-import CryptoKit
 
 struct PackListing {
     var id: String
@@ -74,12 +73,5 @@ enum CharacterPackCatalog {
             found.append(item)
         }
         return found.sorted { $0.name == $1.name ? $0.id < $1.id : $0.name < $1.name }
-    }
-
-    static func builtinManifestHash() -> String {
-        let url = PetRuntime.resources?.appendingPathComponent("pack/manifest.json")
-            ?? URL(fileURLWithPath: "macos/pack/manifest.json")
-        guard let data = try? Data(contentsOf: url) else { return "" }
-        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 }

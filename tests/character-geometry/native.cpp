@@ -77,7 +77,6 @@ struct Probe : WinHost {
             p.walkSpeed=p.strideSpeed();
             if(cruise) {
                 p.walkElapsed=p.clipTime=std::min(duration,next);
-                p.walkCyclesDone=int(p.walkElapsed/.6);
                 p.position.x=p.walkOrigin+(p.facingLeft?-1:1)*p.walkElapsed*p.walkSpeed;
             }
         }

@@ -17,10 +17,9 @@ void Companion::loadPrefs(const std::string& file) {
     lifeEnabled = prefs.flag("lifeEnabled", true);
     strokesEnabled = prefs.flag("strokesEnabled", true);
     responsive = prefs.flag("pet.responses", true);
-    exploreEnabled = prefs.flag("pet.explore", true);
-    approachCursor = prefs.root.get("pet.approachCursor") ? prefs.flag("pet.approachCursor", true) : exploreEnabled;
-    seekSill = prefs.root.get("pet.seekSill") ? prefs.flag("pet.seekSill", true) : exploreEnabled;
-    exploreEnabled = approachCursor || seekSill;
+    const bool legacyExplore = prefs.flag("pet.explore", true);
+    approachCursor = prefs.root.get("pet.approachCursor") ? prefs.flag("pet.approachCursor", true) : legacyExplore;
+    seekSill = prefs.root.get("pet.seekSill") ? prefs.flag("pet.seekSill", true) : legacyExplore;
     lockClickThrough = prefs.flag("lockClickThrough", false);
     hoverChrome = prefs.flag("pet.hoverChrome", true);
     freeRoamDesktop = prefs.flag("pet.freeRoamDesktop", false);
@@ -59,7 +58,6 @@ void Companion::loadPrefs(const std::string& file) {
         prefs.setInt("pet.hotkeys.schema", 2);
     }
     globalHotkeys = passHotkey.assigned || hideHotkey.assigned;
-    batteryPill = prefs.flag("pet.hoyolab.hoverPill", true);
     showCloseButton = prefs.flag("showCloseButton", false);
     social.contacts = std::min(8, std::max(0, prefs.integer("pet.contacts.v1", 0)));
     seenDragTip = prefs.flag("pet.seenDragTip", false);
@@ -108,8 +106,7 @@ void Companion::savePrefs() {
     prefs.setFlag("lifeEnabled", lifeEnabled);
     prefs.setFlag("strokesEnabled", strokesEnabled);
     prefs.setFlag("pet.responses", responsive);
-    exploreEnabled = approachCursor || seekSill;
-    prefs.setFlag("pet.explore", exploreEnabled);
+    prefs.setFlag("pet.explore", approachCursor || seekSill);
     prefs.setFlag("pet.approachCursor", approachCursor);
     prefs.setFlag("pet.seekSill", seekSill);
     prefs.setFlag("lockClickThrough", lockClickThrough);
@@ -131,7 +128,6 @@ void Companion::savePrefs() {
     };
     saveChord("pet.hotkey.pass", passHotkey);
     saveChord("pet.hotkey.hide", hideHotkey);
-    prefs.setFlag("pet.hoyolab.hoverPill", batteryPill);
     prefs.setFlag("showCloseButton", showCloseButton);
     prefs.setInt("pet.contacts.v1", social.contacts);
     prefs.setFlag("pet.seenDragTip", seenDragTip);

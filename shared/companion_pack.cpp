@@ -63,7 +63,7 @@ std::vector<PackListing> Companion::listCharacterPacks() const {
     if (root.empty()) return {};
     std::error_code error;
     std::filesystem::create_directories(std::filesystem::u8path(root), error);
-    return scanCharacterPacks(root, extrasDir.empty() ? builtinExtrasDir : extrasDir);
+    return scanCharacterPacks(root);
 }
 
 bool Companion::loadPack(const std::string& packPath, const std::string& extras) {

@@ -67,10 +67,7 @@ Companion::LocalClock Companion::localClock() const {
 
 int Companion::localHour() const { return localClock().hour; }
 
-int Companion::localMinute() const { return localClock().minute; }
-
-std::string Companion::localDayKey() const {
-    auto clock = localClock();
+std::string Companion::localDayKey(const LocalClock& clock) {
     char day[32];
     std::snprintf(day, sizeof day, "%04d-%02d-%02d", clock.year, clock.month, clock.day);
     return day;
@@ -83,14 +80,14 @@ bool Companion::reminderHoldsSpeech() const {
 bool Companion::maybeMorningGreet(double now) {
     if (reminderHoldsSpeech() || !interactive() || refuge) return false;
     auto clock = localClock();
-    auto day = localDayKey();
+    if (!Rules::morningHour(clock.hour, clock.minute)) return false;
+    auto day = localDayKey(clock);
     if (!Rules::morningGreetDue(clock.hour, clock.minute, day, lastMorning)) return false;
     // Keep the day unmarked until the line actually appears, so cooldown
     // or a missing bubble can retry later the same morning.
     if (!speak("morning")) return false;
     lastMorning = day;
     savePrefs();
-    previousLife = "greeting";
     life.remember("greeting");
     if (state == PetState::Idle && !seat && canAutonomous())
         enterState(PetState::Action, "greeting", now);
@@ -127,13 +124,8 @@ void Companion::speakHeld(double now) {
 }
 
 std::string Companion::nextLifeAction() {
-    int hour = localHour();
-    if (maybeMorningGreet(host ? host->uptime() : 0)) return "greeting";
-    std::string pick = life.pick(companionRnd(0, 1), hour, social.contacts, pack.stretchEnabled(), pack.hasPoses, social.away,
-                                 pack.hasClip("tilt"), pack.hasClip("twirl"));
-    if ((pick == "tilt" && !pack.hasClip("tilt")) || (pick == "twirl" && !pack.hasClip("twirl"))) pick = "look";
-    previousLife = pick;
-    return pick;
+    return life.pick(companionRnd(0, 1), localHour(), social.contacts, pack.stretchEnabled(),
+                     pack.hasPoses, social.away, pack.hasClip("tilt"), pack.hasClip("twirl"));
 }
 
 std::string Companion::Reminder::summary() const {

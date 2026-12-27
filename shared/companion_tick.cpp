@@ -32,7 +32,6 @@ void Companion::tick() {
     pack.pollClips();
     flushDeferredWidth();
     maybeShowIntro(now);
-    motionClock = now;
     life.tick(dt);
     squash.advance(dt);
     if (!held) sway.advance(0, dt, false, motionReduced() ? 0 : 1);
@@ -45,7 +44,6 @@ void Companion::tick() {
         const auto turn = *deferredWalk;
         cancelPendingTurn();
         facingLeft = turn.left;
-        turnGate.snap(facingLeft);
         planWalk(turn.goal, screen.visible, now);
     }
     if (held) {
@@ -58,7 +56,7 @@ void Companion::tick() {
         host->requestRedraw();
         return;
     }
-    std::string asset = playbackID(activeClipID);
+    const auto [asset, flip] = playbackFor(activeClipID);
     auto clipHandle = pack.acquire(asset);
     const auto& clip = *clipHandle;
     const bool cruising = state == PetState::Walk && walkGoal;
@@ -120,7 +118,6 @@ void Companion::tick() {
             crossfade = u * u * (3 - 2 * u);
         }
     }
-    bool flip = !pack.hasRightGait() && !facingLeft && (activeClipID == "start" || activeClipID == "walk" || activeClipID == "stop");
     setSample(clipHandle, frameIndex, flip);
     if (releaseBridge) {
         double progress = *releaseBridge == "settle" ? clipTime * 15 / 9 : clipTime / std::max(0.01, drop ? drop->contactTime() : 0.01);
@@ -196,26 +193,26 @@ void Companion::tick() {
     if (refuge) return;
     Rect area = screen.visible;
     bool exploring = canAutonomous() && mode == CompanionMode::Free;
-    bool dragExternal = host->buttons() != 0;
+    const bool buttonDown = host->buttons() != 0;
     if (auto x = curiosity.observe(cursor, position, area, dt,
-                                   exploring && !deferredWalk && Polish::approachAllowed(approachCursor, dragExternal, dragExternal, lastCursorSpeed) &&
+                                   exploring && !deferredWalk && Polish::approachAllowed(approachCursor, buttonDown, buttonDown, lastCursorSpeed) &&
                                        state == PetState::Idle && !seat &&
                                        singleTapUntil <= 0 && social.stage < 2 && !strokes.awaitingReturn(now))) {
         double stop = Polish::approachStopX(cursor.x, position.midX(), panelW(), area.minX(), area.maxX());
         if (planWalk(stop, area, now)) { social.rest(); nextVisitAt = std::max(nextVisitAt, now + 12); return; }
     }
-    if (handleWelcome(cursor, now, dt)) return;
-    if (handlePetting(cursor, now)) return;
+    if (handleWelcome(cursor, now, buttonDown)) return;
+    if (handlePetting(cursor, now, buttonDown)) return;
     if (!Product::hoverVisible(hoverMachine) && strokesEnabled && canClick() && state == PetState::Idle && !seat && singleTapUntil <= 0 && position.contains(cursor.x, cursor.y) &&
-        Polish::pettingAllowed(true, host->buttons() != 0, host->buttons() != 0, lastCursorSpeed, pettingDwell)) {
+        Polish::pettingAllowed(true, buttonDown, buttonDown, lastCursorSpeed, pettingDwell)) {
         double lx = (cursor.x - position.x) / panelW(), ly = (cursor.y - position.y) / panelH();
         if (headPatPack(lx, ly, false, pack) && visibleAlpha({cursor.x - position.x, cursor.y - position.y}) * 255 > pack.manifest.alphaThreshold) {
-            if (auto response = strokes.sample((cursor.x - position.x) / panelW(), now)) {
-                if (canClick()) { social.contact(now); savePrefs(); }
+            if (auto response = strokes.sample(lx, now)) {
+                social.contact(now);
+                savePrefs();
                 std::string reply = *response;
                 if (canClick() && pack.hasPoses && social.contacts >= 3 && (*response == "look" || (social.contacts == 8 && *response == "drowsy")))
                     reply = "nuzzle";
-                previousLife = reply;
                 bool spoken = speak("pat");
                 trigger(reply);
                 if (!spoken && reply == "drowsy") respond("zZ");
@@ -251,10 +248,11 @@ void Companion::tick() {
             }
             return;
         }
-        if (mode == CompanionMode::Free && !stayOnSill && canAutonomous() && now >= standAt) enterState(PetState::Rising, "rise", now);
-        else if (canAutonomous() && pack.hasPoses && clipTime >= nextSwing)
+        if (!canAutonomous()) break;
+        if (mode == CompanionMode::Free && !stayOnSill && now >= standAt) enterState(PetState::Rising, "rise", now);
+        else if (pack.hasPoses && clipTime >= nextSwing)
             enterState(PetState::Perched, "swing", now);
-        else if (canAutonomous() && pack.hasClip("seattilt") && now >= nextSeattilt)
+        else if (pack.hasClip("seattilt") && now >= nextSeattilt)
             enterState(PetState::Perched, "seattilt", now);
         break;
     case PetState::Rising:
@@ -269,7 +267,6 @@ void Companion::tick() {
                 queuedAction.reset();
                 enterState(PetState::Action, req, now);
             } else {
-                previousLife = activeClipID;
                 enterState(PetState::Idle, "idle", now);
                 stateTimeLeft = companionRnd(2, 4.5);
                 nextLifeAt = std::max(nextLifeAt, now + 8);
@@ -331,7 +328,7 @@ void Companion::tick() {
             enterState(PetState::StopWalk, "stop", now);
             break;
         }
-        walkCyclesDone = int(walkElapsed / 0.6);
+        const int walkCyclesDone = int(walkElapsed / 0.6);
         int cyclesLeft = std::max(0, walkCycles - walkCyclesDone);
         if (!deferredWalk && !midWalkPaused && !visit && walkCyclesDone >= 1 && cyclesLeft >= 1 &&
             companionRnd(0, 1) < midWalkPauseChance(life.mood, walkCyclesDone, cyclesLeft) * dt * 1.8) {
@@ -345,7 +342,7 @@ void Companion::tick() {
     case PetState::Idle:
         if (deferredWalk) return;
         if (!canAutonomous() || singleTapUntil > 0 || strokes.awaitingReturn(now)) return;
-        if (canAutonomous()) {
+        {
             social.away += dt;
             bool moving = social.lastCursor && hypot2(cursor.x - social.lastCursor->x, cursor.y - social.lastCursor->y) > 2;
             social.lastCursor = cursor;
@@ -353,11 +350,8 @@ void Companion::tick() {
             if (moving && nearby) {
                 bool returning = social.stage >= 2;
                 social.rest();
-                if (returning && !queuedAction && singleTapUntil <= 0) {
-                    if (reminderHoldsSpeech()) {
-                        social.rest();
-                        return;
-                    }
+                if (returning && !queuedAction) {
+                    if (reminderHoldsSpeech()) return;
                     std::string reply = Rules::returnClip(social.contacts, pack.hasPoses);
                     enterState(PetState::Action, reply, now);
                     bool spoken = speak("return");
@@ -383,28 +377,29 @@ void Companion::tick() {
                 stateTimeLeft = 3;
                 nextLifeAt = now + 18;
             }
-        } else { social.rest(); social.lastCursor.reset(); }
+        }
         stateTimeLeft -= dt;
         if (exploring && seekSill && !visit && now >= nextVisitAt) {
             nextVisitAt = now + companionRnd(18, 36);
             if (auto sillHit = nearbySill(area)) { startVisit(*sillHit, area, now); return; }
         }
-        if (canAutonomous() && now >= nextLifeAt) {
+        if (now >= nextLifeAt) {
             nextLifeAt = now + companionRnd(18, 38);
             facingLeft = false;
             enterState(PetState::Action, nextLifeAction(), now);
             return;
         }
-        if (mode == CompanionMode::Free && canAutonomous() && stateTimeLeft <= 0) chooseTarget(area);
+        if (mode == CompanionMode::Free && stateTimeLeft <= 0) chooseTarget(area);
         break;
     }
 }
 
-bool Companion::handlePetting(Pt cursor, double now) {
-    if (position.contains(cursor.x, cursor.y)) pettingDwell += 0.03;
+bool Companion::handlePetting(Pt cursor, double now, bool buttonDown) {
+    const bool inside = position.contains(cursor.x, cursor.y);
+    if (inside) pettingDwell += 0.03;
     else pettingDwell = 0;
     if (Product::hoverVisible(hoverMachine) || !strokesEnabled || !canClick() || lowPower() || motionReduced() || state != PetState::Idle || seat || held ||
-        singleTapUntil > 0 || host->buttons() != 0 || !position.contains(cursor.x, cursor.y) ||
+        singleTapUntil > 0 || buttonDown || !inside ||
         !Polish::pettingAllowed(true, false, false, lastCursorSpeed, pettingDwell)) {
         petting.interrupt();
         return false;
@@ -418,7 +413,6 @@ bool Companion::handlePetting(Pt cursor, double now) {
     savePrefs();
     inactivity.note(now);
     life.noteInteraction();
-    previousLife = *reply;
     life.remember(*reply);
     bool spoken = speak("pat");
     trigger(*reply);
@@ -426,20 +420,18 @@ bool Companion::handlePetting(Pt cursor, double now) {
     return true;
 }
 
-bool Companion::handleWelcome(Pt cursor, double now, double dt) {
+bool Companion::handleWelcome(Pt cursor, double now, bool buttonDown) {
     bool moved = lastUserCursor && hypot2(cursor.x - lastUserCursor->x, cursor.y - lastUserCursor->y) > 2.5;
     lastUserCursor = cursor;
-    bool welcome = inactivity.observe(now, moved || host->buttons() != 0);
+    bool welcome = inactivity.observe(now, moved || buttonDown);
     if (!welcome || !canAutonomous()) return false;
     if (state != PetState::Idle || seat || refuge) return false;
     if (reminderHoldsSpeech()) return false;
     std::string reply = Rules::returnClip(social.contacts, pack.hasPoses);
-    previousLife = reply;
     life.remember(reply);
     life.noteInteraction();
     enterState(PetState::Action, reply, now);
     bool spoken = speak("return");
     if (!spoken && social.contacts < 3) respond("♪");
-    (void)dt;
     return true;
 }

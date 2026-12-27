@@ -219,9 +219,9 @@ int main(int argc, char** argv) {
     if (!Polish::largePoseChange("idle", "tuck") || !Polish::largePoseChange("tuck", "idle")) return fail("tuck return is a head turn");
     if (!Polish::dissimilarPose(0.017) || Polish::dissimilarPose(0.0006)) return fail("pose diff blend gate");
 
-    TurnGate gate;
-    if (gate.request(true, 0.05)) return fail("turn should settle");
-    if (!gate.request(true, 0.20) || !gate.facingLeft) return fail("turn completes");
+    Gait::Turn pending{100, true};
+    if (pending.ready(0.05) || pending.ready(0.16)) return fail("turn should settle");
+    if (!pending.ready(0.02) || !pending.left || pending.goal != 100) return fail("turn completes");
     GazeHysteresis gaze;
     if (gaze.observe(0.02) != 0) return fail("gaze deadzone");
     if (gaze.observe(-0.20) != -1) return fail("gaze commit");
@@ -403,6 +403,22 @@ int main(int argc, char** argv) {
     loadedStore.remove("pet.seekSill");
     auto migrated = Product::readSnapshot(loadedStore);
     if (!migrated.approachCursor || !migrated.seekSill) return fail("legacy explore migrates");
+
+    {
+        const auto path = (scratch / "legacy-explore.json").u8string();
+        Settings legacy;
+        legacy.path = path;
+        legacy.setFlag("pet.explore", false);
+        legacy.setFlag("pet.hoyolab.hoverPill", false);
+        if (!legacy.save()) return fail("write legacy settings");
+        Companion preferences;
+        preferences.loadPrefs(path);
+        if (preferences.seekSill || preferences.approachCursor) return fail("legacy explore disabled");
+        preferences.toggleSeekSill();
+        if (!legacy.load(path) || !legacy.flag("pet.explore", false) ||
+            legacy.flag("pet.approachCursor", true) || !legacy.flag("pet.seekSill", false) ||
+            legacy.flag("pet.hoyolab.hoverPill", true)) return fail("preserve legacy and platform settings");
+    }
 
     Product::HoverMachine hover;
     Product::HoverSample sample;
@@ -756,7 +772,8 @@ int main(int argc, char** argv) {
         double unixNow() override { return unix; }
         Pt pointer{40, 40};
         Pt cursor() override { return pointer; }
-        int buttons() override { return 0; }
+        int buttonQueries = 0;
+        int buttons() override { ++buttonQueries; return 0; }
         std::vector<ScreenInfo> screens() override {
             std::vector<ScreenInfo> out{ScreenInfo{"0", "螢幕", {0, 0, 1920, 1080}, {0, 0, 1920, 1040}, 1}};
             out.insert(out.end(), moreScreens.begin(), moreScreens.end());
@@ -1424,6 +1441,11 @@ int main(int argc, char** argv) {
         StubHost host;
         lift.host = &host;
         lift.start(host.now);
+        host.pointer = {lift.position.midX(), lift.position.midY()};
+        host.buttonQueries = 0;
+        host.now += .033;
+        lift.tick();
+        if (host.buttonQueries != 1) return fail("one pointer button sample per idle tick");
         lift.shown = lift.pack.acquire("perch");
         lift.shownIndex = 0;
         lift.activeClipID = "perch";
@@ -1863,7 +1885,7 @@ int main(int argc, char** argv) {
             if (n != 1 && n != 3 && n != 10) continue;
             for (int pass = 0; pass < 2; ++pass) {
                 auto started = std::chrono::steady_clock::now();
-                auto entries = scanCharacterPacks(catalog.u8string(), "");
+                auto entries = scanCharacterPacks(catalog.u8string());
                 auto elapsed = std::chrono::steady_clock::now() - started;
                 std::printf("catalog %d pass %d µs %lld\n", n, pass + 1,
                             (long long)std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count());
@@ -1879,7 +1901,7 @@ int main(int argc, char** argv) {
         std::filesystem::copy(square, packs / "squarecat", std::filesystem::copy_options::recursive);
         std::filesystem::create_directories(packs / "broken");
         std::ofstream(packs / "broken" / "manifest.json") << "{";
-        auto listed = scanCharacterPacks(packs.u8string(), "");
+        auto listed = scanCharacterPacks(packs.u8string());
         if (listed.size() != 1 || listed.front().id != "squarecat") return fail("scan keeps only valid packs");
 
         Companion pet2;

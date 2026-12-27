@@ -202,12 +202,11 @@ void Companion::drag(Pt p) {
         if (!seenDragTip && !quiet() && interactive() && !passThrough() && platform == Safety::Platform::Windows) {
             seenDragTip = true;
             host->showHint("拖到視窗上緣，看到導引線就放手", "info", 3, false, 1);
-            grabSpeech.noteLift(false);
         } else grabSpeech.noteLift(speak("lift"));
         tapRepeat.reset();
-        if (pack.hasPoses && canRespond()) pack.requestClip("wriggle");
+        if (pack.hasPoses && canClick()) pack.requestClip("wriggle");
         pack.requestClip("rise");
-        if (pack.hasDragWind() && canRespond() && !lowPower() && !motionReduced()) pack.requestClip("wind");
+        if (pack.hasDragWind() && canClick() && !lowPower() && !motionReduced()) pack.requestClip("wind");
         bool fromSeat = seat.has_value() || (shown && (shown->spec.id == "perch" || shown->spec.id == "swing" ||
                                                        shown->spec.id == "seatpat" || shown->spec.id == "seattilt" ||
                                                        shown->spec.id == "sit"));
@@ -249,7 +248,7 @@ void Companion::drag(Pt p) {
     updateHeldPose(now);
 }
 
-void Companion::updatePreview(double now) {
+void Companion::updatePreview() {
     if (!dragged || !held || !interactive() || passThrough()) {
         preview.reset();
         sillGuide.reset();
@@ -259,16 +258,15 @@ void Companion::updatePreview(double now) {
     if (!hit) { preview.reset(); sillGuide.reset(); return; }
     preview = hit;
     sillGuide = hit->line.offsetBy(-position.x, -position.y);
-    (void)now;
 }
 
 void Companion::updateHeldPose(double now) {
-    updatePreview(now);
+    updatePreview();
     speakHeld(now);
     double t = now - liftTime - Rules::kHeldPoseDelay;
     Vec v = dragMotion.velocity(now);
     int level = lowPower() ? -1 : motion.sample(v, now, panelW() / 144.0).value_or(-1);
-    if (t >= 0 && canRespond() && pack.hasPoses) {
+    if (t >= 0 && canClick() && pack.hasPoses) {
         ClipHandle cHandle;
         if (level >= 0 && pack.hasDragWind()) cHandle = pack.requestClip("wind");
         if (!cHandle) {
@@ -281,21 +279,12 @@ void Companion::updateHeldPose(double now) {
             const int period = level >= 0 ? 24 : c.spec.frames;
             const int index = std::max(0, level) * 24 + int(std::fmod(f * c.spec.fps, period));
             if (!shown || (shown->spec.id != "wriggle" && shown->spec.id != "wind")) {
-                bool fromSeat = shown && (shown->spec.id == "perch" || shown->spec.id == "swing" ||
-                                          shown->spec.id == "seatpat" || shown->spec.id == "seattilt" ||
-                                          shown->spec.id == "sit");
-                if (fromSeat) {
-                    prevShown = nullptr;
-                    crossfade = 1;
-                    crossfadeElapsed = crossfadeDuration;
-                } else {
-                    prevShown = shown;
-                    prevIndex = shownIndex;
-                    prevFlip = shownFlip;
-                    crossfade = 0;
-                    crossfadeElapsed = 0;
-                    crossfadeDuration = motionReduced() ? 0 : 0.12;
-                }
+                prevShown = shown;
+                prevIndex = shownIndex;
+                prevFlip = shownFlip;
+                crossfade = 0;
+                crossfadeElapsed = 0;
+                crossfadeDuration = motionReduced() ? 0 : 0.12;
             }
             setSample(cHandle, index, false);
         }

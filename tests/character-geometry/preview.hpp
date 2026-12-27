@@ -79,7 +79,7 @@ struct Preview {
         builtin.id="dereqina"; builtin.name="德蕾琪娜"; builtin.builtin=true; builtin.path=U(exeDir()+L"\\pack");
         p.builtinPackDir=builtin.path; p.builtinExtrasDir=U(exeDir()+L"\\Extras");
         choices.push_back(builtin);
-        for(const auto& item:scanCharacterPacks(U(exeDir()+L"\\packs"),""))
+        for(const auto& item:scanCharacterPacks(U(exeDir()+L"\\packs")))
             if(item.problem.empty()) choices.push_back(item);
         for(const auto& item:choices)
             SendDlgItemMessageW(dialog,109,CB_ADDSTRING,0,LPARAM(W(item.name).c_str()));

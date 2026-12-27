@@ -36,15 +36,15 @@ bool Companion::interactive() const {
 }
 bool Companion::motionReduced() const { return Polish::reduceMotionActive(reduceMotion, systemReduceMotion); }
 bool Companion::canClick() const { return responsive && Polish::quietAllowsUserClick(quiet(), interactive(), passThrough()); }
-bool Companion::canRespond() const { return canClick(); }
 bool Companion::canAutonomous() const {
     return canClick() && Polish::quietAllowsAutonomy(quiet(), interactive(), passThrough(), motionReduced(), lowPower()) && lifeEnabled;
 }
 bool Companion::lowPower() const { return batterySaver && onBatteryPower; }
 
-std::string Companion::playbackID(const std::string& id) const {
-    if (pack.hasRightGait() && !facingLeft && (id == "start" || id == "walk" || id == "stop")) return "right" + id;
-    return id;
+Companion::Playback Companion::playbackFor(const std::string& id) const {
+    if (facingLeft || (id != "start" && id != "walk" && id != "stop")) return {id, false};
+    if (pack.hasRightGait()) return {"right" + id, false};
+    return {id, true};
 }
 
 double Companion::strideSpeed() const {
@@ -63,7 +63,9 @@ void Companion::enterState(PetState next, const std::string& clip, double now, i
     if (next != PetState::Falling && next != PetState::Landing) drop.reset();
     if (next != PetState::Walk && next != PetState::StartWalk && next != PetState::StopWalk) walkGoal.reset();
     if (next != PetState::Hopping) hop.reset();
-    std::string asset = playbackID(clip);
+    const auto playback = playbackFor(clip);
+    const auto& asset = playback.id;
+    const bool flip = playback.flip;
     auto cHandle = pack.acquire(asset);
     const auto& c = *cHandle;
     if (c.spec.id != asset) {
@@ -73,10 +75,8 @@ void Companion::enterState(PetState next, const std::string& clip, double now, i
     }
     if (next == PetState::Action && clip == "stretch") stretchGuardUntil = now + .30;
     strokes.interrupt();
-    bool flip = !pack.hasRightGait() && !facingLeft && (clip == "start" || clip == "walk" || clip == "stop");
     int target = std::min(c.spec.frames - 1, std::max(0, firstFrame));
     bool instant = next == PetState::Landing || (state == PetState::Falling && next == PetState::Landing);
-    bool nextFlip = !pack.hasRightGait() && !facingLeft && (clip == "start" || clip == "walk" || clip == "stop");
     std::string prevClip = shown ? shown->spec.id : "";
     // Sample the outgoing silhouette once per transition, independent of the
     // number of candidate frames. Reuse the winning score for the blend.
@@ -131,7 +131,7 @@ void Companion::enterState(PetState next, const std::string& clip, double now, i
         int hi = std::min(c.spec.frames - 1, early ? 17 : 9);
         if (lo <= hi) target = closestFrame(lo, hi, 1);
     }
-    bool blend = shown && Polish::allowCrossfade(shownFlip, nextFlip, prevClip, asset, instant, motionReduced());
+    bool blend = shown && Polish::allowCrossfade(shownFlip, flip, prevClip, asset, instant, motionReduced());
     if (blend) {
         prevShown = shown;
         prevIndex = shownIndex;

@@ -260,7 +260,7 @@ extension Companion3D {
 
     func cancelPendingTurn() {
         deferredWalk = nil
-        turnWait = 0
+        turnDelay.cancel()
     }
 
     func clearTravel() {

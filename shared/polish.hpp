@@ -211,11 +211,8 @@ inline RuleOutputs resolveRules(const VisibilitySources& vis, const PassLayer& p
     return out;
 }
 
-inline VisibilitySources clearManualHide(VisibilitySources s) { s.manualHide = false; return s; }
-inline VisibilitySources clearAppHide(VisibilitySources s) { s.appHide = false; return s; }
 inline PassLayer clearManualPass(PassLayer s) { s.manual = false; return s; }
 inline PassLayer clearTimedPass(PassLayer s) { s.timed = false; return s; }
-inline AutonomySources clearQuiet(AutonomySources s) { s.quiet = false; return s; }
 
 inline std::string reminderTitle(const std::string& kind) {
     if (kind == "rest") return "休息一下";
