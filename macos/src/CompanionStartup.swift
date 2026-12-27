@@ -108,8 +108,9 @@ extension Companion3D {
         self.pressure = pressure
         pressure.resume()
         registerGlobalHotkeys()
-        refreshActivity()
+        // A due reminder on the first activity scan needs a real hint surface.
         setupDiscoverabilityChrome()
+        refreshActivity()
         startHoYoLABIfLinked()
         if !hotkeyNotice.isEmpty {
             showHint(hotkeyNotice, glyph: .info, seconds: 6)

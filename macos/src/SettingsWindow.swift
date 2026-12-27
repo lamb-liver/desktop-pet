@@ -1,26 +1,67 @@
 import AppKit
 import UniformTypeIdentifiers
 
+// The window and nested scrolling pages share a single destination. AppKit
+// routes the drag to the deepest registered view, not necessarily the tab strip.
 private final class PackDropTabs: NSTabView {
     weak var pet: Companion3D?
-    private func zip(_ sender: NSDraggingInfo) -> URL? {
-        guard let urls = sender.draggingPasteboard.readObjects(forClasses:[NSURL.self],
-            options:[.urlReadingFileURLsOnly:true]) as? [URL], urls.count == 1,
-            urls[0].pathExtension.lowercased() == "zip" else { return nil }
-        return urls[0]
+    private func files(_ sender: NSDraggingInfo) -> [URL] {
+        sender.draggingPasteboard.readObjects(forClasses:[NSURL.self],
+            options:[.urlReadingFileURLsOnly:true]) as? [URL] ?? []
+    }
+    func highlight(_ valid: Bool?) {
+        wantsLayer = true
+        layer?.borderWidth = valid == nil ? 0 : 3
+        layer?.borderColor = (valid == true ? NSColor.systemGreen : NSColor.systemOrange).cgColor
     }
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        zip(sender) == nil ? [] : .copy
+        let urls = files(sender)
+        guard !urls.isEmpty else { highlight(nil); return [] }
+        highlight(urls.count == 1 && urls[0].pathExtension.lowercased() == "zip")
+        return .copy
     }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { draggingEntered(sender) }
+    override func draggingExited(_ sender: NSDraggingInfo?) { highlight(nil) }
+    override func draggingEnded(_ sender: NSDraggingInfo) { highlight(nil) }
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        guard let url = zip(sender), let pet else { return false }
-        pet.importPack(url)
+        defer { highlight(nil) }
+        guard let pet else { return false }
+        let urls = files(sender)
+        guard urls.count == 1, urls[0].pathExtension.lowercased() == "zip" else {
+            pet.reportPackImportProblem("請一次拖入一個角色包 ZIP（不是程式或解壓後的資料夾）")
+            return false
+        }
+        pet.importPack(urls[0])
         return true
     }
 }
 
+private final class SettingsDropWindow: NSWindow, NSDraggingDestination {
+    weak var dropTabs: PackDropTabs?
+    func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { dropTabs?.draggingEntered(sender) ?? [] }
+    func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { dropTabs?.draggingUpdated(sender) ?? [] }
+    func draggingExited(_ sender: NSDraggingInfo?) { dropTabs?.draggingExited(sender) }
+    func draggingEnded(_ sender: NSDraggingInfo) { dropTabs?.draggingEnded(sender) }
+    func performDragOperation(_ sender: NSDraggingInfo) -> Bool { dropTabs?.performDragOperation(sender) ?? false }
+}
+
+private final class PackDropScroll: NSScrollView {
+    weak var dropTabs: PackDropTabs?
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { dropTabs?.draggingEntered(sender) ?? [] }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { dropTabs?.draggingUpdated(sender) ?? [] }
+    override func draggingExited(_ sender: NSDraggingInfo?) { dropTabs?.draggingExited(sender) }
+    override func draggingEnded(_ sender: NSDraggingInfo) { dropTabs?.draggingEnded(sender) }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { dropTabs?.performDragOperation(sender) ?? false }
+}
+
 private final class SettingsPageView: NSView {
+    weak var dropTabs: PackDropTabs?
     override var isFlipped: Bool { true }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { dropTabs?.draggingEntered(sender) ?? [] }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { dropTabs?.draggingUpdated(sender) ?? [] }
+    override func draggingExited(_ sender: NSDraggingInfo?) { dropTabs?.draggingExited(sender) }
+    override func draggingEnded(_ sender: NSDraggingInfo) { dropTabs?.draggingEnded(sender) }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { dropTabs?.performDragOperation(sender) ?? false }
 }
 
 final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTextFieldDelegate {
@@ -39,7 +80,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     private var rulePopup: NSPopUpButton?
 
     convenience init(companion: Companion3D) {
-        let window = NSWindow(
+        let window = SettingsDropWindow(
             contentRect: NSRect(x: 0, y: 0, width: 560, height: 460),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
@@ -53,6 +94,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         self.companion = companion
         tabs.pet = companion
         tabs.registerForDraggedTypes([.fileURL])
+        window.dropTabs = tabs
+        window.registerForDraggedTypes([.fileURL])
         window.delegate = self
         build()
     }
@@ -109,7 +152,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         for title in ["一般", "外觀", "行為", "桌面", "提醒", "支援"] {
             let item = NSTabViewItem(identifier: title)
             item.label = title
-            item.view = NSView(frame: NSRect(x: 0, y: 0, width: 540, height: 400))
+            let page = SettingsPageView(frame: NSRect(x: 0, y: 0, width: 540, height: 400))
+            page.dropTabs = tabs
+            page.registerForDraggedTypes([.fileURL])
+            item.view = page
             tabs.addTabViewItem(item)
         }
         window.contentView = tabs
@@ -129,7 +175,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     private func stack(in view: NSView) -> NSStackView {
         let previousY = (view.subviews.first as? NSScrollView)?.contentView.bounds.minY ?? 0
         view.subviews.forEach { $0.removeFromSuperview() }
-        let scroll = NSScrollView()
+        let scroll = PackDropScroll()
+        scroll.dropTabs = tabs
+        scroll.registerForDraggedTypes([.fileURL])
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -142,6 +190,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
         let document = SettingsPageView()
+        document.dropTabs = tabs
+        document.registerForDraggedTypes([.fileURL])
         document.translatesAutoresizingMaskIntoConstraints = false
         scroll.documentView = document
         let stack = NSStackView()
@@ -167,6 +217,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
                 scroll.contentView.scroll(to: NSPoint(x: 0, y: min(previousY, limit)))
                 scroll.reflectScrolledClipView(scroll.contentView)
             }
+        }
+        if let message = companion?.packMessage, !message.isEmpty {
+            let status = note(message)
+            status.textColor = message.hasPrefix("未切換") ? .systemRed : .secondaryLabelColor
+            stack.addArrangedSubview(status)
         }
         return stack
     }
@@ -341,6 +396,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         guard let pet = companion else { return }
         screenButtons.removeAll()
         let stack = stack(in: tabs.tabViewItem(at: 3).view!)
+        stack.addArrangedSubview(note(Safety.recoverySummary(pet.currentRecoveryState())))
         stack.addArrangedSubview(checkbox("純桌面陪伴模式", on: pet.companionOnly, action: #selector(toggleCompanionOnly)))
         let privacy = note("停止偵測前景 App、行程路徑與視窗，暫停 App 規則、遊戲避讓和窗沿吸附。保留滑鼠互動與提醒。角色可能出現在遊戲或簡報上。")
         privacy.preferredMaxLayoutWidth = 488
@@ -413,11 +469,21 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         ])
         reminders.addArrangedSubview(NSButton(title:"手動電量…", target:pet, action:#selector(Companion3D.promptZZZBatteryReminder)))
         stack.addArrangedSubview(reminders)
-        stack.addArrangedSubview(NSStackView(views: [
-            NSButton(title:"每 45 分鐘喝水", target:pet, action:#selector(Companion3D.repeatWater)),
-            NSButton(title:"每 60 分鐘休息", target:pet, action:#selector(Companion3D.repeatRest))
-        ]))
-        stack.addArrangedSubview(NSTextField(labelWithString:"進行中提醒（" + String(pet.reminders.count) + "）"))
+        let repeatWater = NSButton(title:"每 45 分鐘喝水", target:pet, action:#selector(Companion3D.repeatWater))
+        let repeatRest = NSButton(title:"每 60 分鐘休息", target:pet, action:#selector(Companion3D.repeatRest))
+        for (button, kind, interval) in [(repeatWater,LocalReminder.Kind.water,2700.0), (repeatRest,.rest,3600.0)] {
+            if pet.reminders.contains(where: { $0.kind == kind && $0.interval == interval }) {
+                button.isEnabled = false
+                button.title += "（已建立）"
+                button.toolTip = "請從下方提醒清單暫停、恢復或刪除"
+            }
+        }
+        stack.addArrangedSubview(NSStackView(views:[repeatWater, repeatRest]))
+        let running = pet.reminders.filter { $0.remaining == nil }.count
+        stack.addArrangedSubview(NSTextField(labelWithString:"提醒：進行中 \(running) 筆 · 暫停 \(pet.reminders.count - running) 筆"))
+        if !pet.canPresentReminder, let active = pet.activeReminder, active.fireAt <= Date() {
+            stack.addArrangedSubview(note("有到期提醒等待角色恢復顯示，不會打擾避讓中的螢幕。"))
+        }
         for r in pet.reminders.sorted(by: { $0.fireAt < $1.fireAt }) {
             let row = NSStackView(views: [NSTextField(labelWithString:r.summary)])
             for title in [r.remaining == nil ? "暫停" : "恢復", "刪除"] {
@@ -481,7 +547,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
                                    builtin:pack.characterId == "dereqina", version:pack.characterVersion)
             stack.addArrangedSubview(note(item.name + " · " + item.detail))
         }
-        if let message = companion?.packMessage, !message.isEmpty { stack.addArrangedSubview(note(message)) }
         stack.addArrangedSubview(NSButton(title: "還原內建影格包", target: self, action: #selector(restorePack)))
         stack.addArrangedSubview(note("偏好存在本機。永久連動使用鑰匙圈，僅本次連動不儲存憑證。診斷不會上傳角色畫面。"))
         stack.addArrangedSubview(note("若角色收起或穿透後找不到，再打開一次 App 即可叫出恢復控制。"))
@@ -594,7 +659,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         let picker = NSOpenPanel()
         picker.allowedContentTypes = [.zip]
         picker.allowsMultipleSelection = false
-        if picker.runModal() == .OK, let url = picker.url { companion?.importPack(url) }
+        if picker.runModalOnSettings(window) == .OK, let url = picker.url { companion?.importPack(url) }
     }
     @objc private func choosePack() { companion?.choosePackFromMenu(); reload() }
     @objc private func restorePack() { companion?.restoreBuiltInPack(); reload() }

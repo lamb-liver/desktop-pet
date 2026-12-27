@@ -68,6 +68,11 @@ extension Companion3D {
     func checkHoYoLABFull() -> Bool {
         let pending = activeReminder.map { $0.kind == .zzzBattery && $0.fireAt <= Date() } ?? false
         guard let maximum = energy.consumeFullNotice(visible: canPresentReminder && !pending) else { return false }
+        if refuge != nil {
+            showHint("絕區零電量已回滿（\(maximum)/\(maximum)）", glyph:.battery,
+                     seconds:6, batteryFraction:1, allowResting:true)
+            return true
+        }
         if emotesEnabled {
             view.emote = EmoteParticle(text: "⚡️", color: PetIcons.lime, duration: 3.2, startXFrac: 0.78, startYFrac: 0.62, driftX: 4)
         }

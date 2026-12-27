@@ -6,6 +6,7 @@ final class DesktopMonitor {
     private var gameCache = GameCache<NSRunningApplication>()
     private var pendingScan: DispatchWorkItem?
     private var rescanNeeded = false
+    private(set) var protectionReason = ""
     private let windowScanQueue = DispatchQueue(label: "local.dereqina.pet3d.window-scan", qos: .utility)
 
     var isScanning: Bool { pendingScan != nil }
@@ -19,6 +20,7 @@ final class DesktopMonitor {
         rescanNeeded = false
         clearOwners()
         playSession = PlaySession()
+        protectionReason = ""
     }
 
     func scan(front scannedPID: pid_t?, retry: @escaping () -> Void, complete: @escaping (CFArray?) -> Void) {
@@ -103,8 +105,22 @@ final class DesktopMonitor {
             activeGame = false
         }
         gameCache.retainOwners(classified)
-        return playSession.destination(front: front, activeGame: activeGame, windows: windows,
+        var reasons = Set<GameShield.ProtectionCause>()
+        let route = playSession.destination(front: front, activeGame: activeGame, windows: windows,
             displays: displays, fits: fits, preferred: preferred, now: now,
-            avoidFullscreen: avoidFullscreen, quietPID: quietPID)
+            avoidFullscreen: avoidFullscreen, quietPID: quietPID, report:{ reasons = $0 })
+        if route != .normal {
+            func appName(_ pid:pid_t) -> String {
+                NSRunningApplication(processIdentifier:pid)?.localizedName ?? "App"
+            }
+            protectionReason = reasons.map {
+                switch $0 {
+                case .game(let pid): return "遊戲視窗（" + appName(pid) + "）"
+                case .fullScreen(let pid): return "全螢幕視窗（" + appName(pid) + "）"
+                case .gameStarting(let pid): return "遊戲啟動中（" + appName(pid) + "）"
+                }
+            }.sorted().joined(separator:"、")
+        } else { protectionReason = "" }
+        return route
     }
 }

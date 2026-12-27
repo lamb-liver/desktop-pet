@@ -26,6 +26,12 @@ int main(int argc, char** argv) {
     pack.characterVersion = "future";
     assert(!Gait::resolve(pack, false));
     pack.characterVersion = "0.10.0";
+    assert(Gait::resolve(pack, false) == &Gait::phoenix);
+    pack.characterVersion = "0.10.1";
+    assert(Gait::resolve(pack, false) == &Gait::phoenix);
+    assert(touchDialogueKey(148./288, 1-84./346, false, pack) == "face");
+    assert(touchDialogueKey(115./288, 1-135./346, true, pack) == "face");
+    assert(touchDialogueKey(145./288, 1-53./346, false, pack) == "head");
     pack.manifest.fps = 30;
     assert(!Gait::resolve(pack, false));
 

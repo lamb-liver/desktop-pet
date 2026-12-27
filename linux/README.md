@@ -1,6 +1,6 @@
-# 桌寵 0.11.0 · Linux
+# 桌寵 0.11.1 · Linux
 
-C++17、GTK 3、Cairo、Xlib（EWMH）。版本字串 `0.11.0`。與 macOS 共用 `macos/pack` 與 `macos/Extras`。
+C++17、GTK 3、Cairo、Xlib（EWMH）。版本字串 `0.11.1`。與 macOS 共用 `macos/pack` 與 `macos/Extras`。
 
 程式啟動時執行 `gdk_set_allowed_backends("x11")`，只走 X11。Wayland 工作階段必須提供 XWayland；沒有 XWayland 時無法啟動。原生 Wayland 的窗沿、全螢幕與全域快捷鍵不在支援範圍。
 
@@ -36,11 +36,19 @@ bash tests/smoke_x11.sh
 
 ## 執行與安裝
 
-在 `linux/` 目錄、且尚未安裝時，程式會尋找旁邊或 `../macos/pack` 的影格包：
+一般玩家不需要編譯：到 [v0.11.1 正式發行頁](https://github.com/lamb-liver/desktop-pet/releases/tag/v0.11.1) 下載 `desktop-pet-linux-0.11.1.tar.gz` 和 `SHA256SUMS.txt`。在下載目錄執行：
 
 ```sh
-./desktop-pet
+grep 'desktop-pet-linux-0.11.1.tar.gz$' SHA256SUMS.txt | sha256sum -c - && \
+  tar -xzf desktop-pet-linux-0.11.1.tar.gz && \
+  cd desktop-pet-linux-0.11.1
+```
+
+看到 `OK` 才解壓。保留完整目錄中的 `pack`、`Extras`、`fonts`、執行檔與授權說明。從原始碼建置時則在 `linux/` 目錄執行。兩種方式都可以先確認：
+
+```sh
 ./desktop-pet --version
+./desktop-pet
 ```
 
 也可指定：
@@ -51,11 +59,21 @@ bash tests/smoke_x11.sh
 
 環境變數 `DEREQINA_PACK` 可覆寫影格包路徑。
 
-安裝到使用者目錄：
+如果圖形介面無法啟動，先檢查：
 
 ```sh
-./install.sh
-./install.sh --autostart
+echo "$DISPLAY"
+ldd ./desktop-pet | grep 'not found'
+./desktop-pet --self-test --pack ./pack --extras ./Extras
+```
+
+在完整發行目錄中執行上述自測時，不需要 X11 桌面；它只檢查程式與內建影格包，不代表 GUI 通過。空的 `DISPLAY` 或「無法開啟 X11 顯示」 代表沒有可用的 X11 顯示，需回到實際的 X11／XWayland 圖形工作階段。若 `ldd` 顯示缺少函式庫，按發行版安裝對應的執行期套件，不需要安裝整套編譯工具。
+
+安裝到使用者目錄（不需 root；兩種方式擇一）：
+
+```sh
+./install.sh             # 一般安裝
+./install.sh --autostart # 安裝並加入開機啟動
 ```
 
 安裝位置：
@@ -65,15 +83,19 @@ bash tests/smoke_x11.sh
 - 圖示：`~/.local/share/icons/hicolor/256x256/apps/dereqina-pet.png`
 - `--autostart` 時另寫入 `~/.config/autostart/dereqina-pet.desktop`
 
+`./install.sh` 重新安裝時保留使用者設定、自訂台詞及外部角色包；已存在的自動啟動項目也會保留。若不再需要開機啟動，移除桌寵自己的自動啟動項目（見下方完整移除）。安裝腳本同時將 `README.md` 與 `NOTICE.txt` 複製到程式目錄。
+
+**使用者家目錄含空白時：** v0.11.1 起安裝腳本會正確為捷徑的執行路徑加引號；舊版 v0.11.0 的捷徑可重新執行新版安裝腳本修復。可先直接執行 `"$HOME/.local/opt/dereqina-pet/desktop-pet"`。若想修復捷徑，請把該 Desktop Entry（使用自動啟動者亦同）的 `Exec=` 改為雙引號包住實際完整絕對路徑，例如 `Exec="/home/Example User/.local/opt/dereqina-pet/desktop-pet"`，不要用字面上的 `~` 或 `$HOME`。
+
 偏好寫入 `~/.config/dereqina-pet/settings.json`。若設定了 `XDG_CONFIG_HOME`，則改為 `$XDG_CONFIG_HOME/dereqina-pet/settings.json`。
 
 ## 操作
 
-在「設定 → 提醒」可新增、暫停、恢復或刪除單筆提醒。手動電量、喝水與休息能同時倒數。每 45 分鐘喝水或每 60 分鐘休息的循環提醒在喚醒時各補一次，再從喚醒時間計算下次提醒。
+在「設定 → 提醒」可新增、暫停、恢復或刪除單筆提醒。手動電量、喝水與休息能同時倒數。每 45 分鐘喝水或每 60 分鐘休息的循環提醒在喚醒、且恢復可顯示時各補一次，再從恢復時間計算下次提醒。遊戲／全螢幕避讓、副螢幕休息或手動收起期間，到期提醒會延後；過期的單次喝水或休息提醒可能略過。同種類且同週期的循環提醒不會重複建立，暫停後可看到剩餘時間。
 
 - 點系統匣圖示、在角色身上按右鍵，或把游標停在下半身約 0.8 秒，從腳邊工具列開啟選單。
 - 設定視窗分頁為一般、外觀、角色與台詞、行為、桌面、提醒、支援。外觀顯示畫布寬度與預設尺寸，提醒頁即時顯示目前提醒並可取消。
-- 拖到窗沿可坐下；點貝雷帽、臉、頭、衣袖、靴子或身體有不同反應；雙擊伸懶腰。同區 3 秒內連點三次起，才可能輕輕應一聲。
+- 拖到窗沿可坐下；內建德蕾琪娜的貝雷帽、臉、頭、衣袖、靴子或身體有不同反應；雙擊伸懶腰。同版菲歐妮包 v0.10.1 另有站姿與坐姿臉部台詞熱區，頭部撫摸仍保留。同區 3 秒內連點三次起，才可能輕輕應一聲。
 - 可選 25／45 分鐘提醒、手動輸入目前電量、遊戲與全螢幕避讓、電池省電。
 - 全域快捷鍵預設未指定。可在「設定 → 一般」設定或按「清除快捷鍵」。註冊失敗的快捷鍵不會出現在選單上。
 
@@ -85,7 +107,7 @@ HoYoLAB 連動入口在「設定 → 提醒」與「提醒與電量」選單。�
 
 - 顯示角色
 - 恢復互動
-- 查看生效規則
+- 前往桌面設定
 - 結束
 - 關閉
 
@@ -112,7 +134,7 @@ HoYoLAB 連動入口在「設定 → 提醒」與「提醒與電量」選單。�
 ## 疑難排解
 
 **看不到角色**  
-再執行一次 `desktop-pet`，選「顯示角色」。若正在遊戲或全螢幕避讓，先結束該視窗。若系統匣圖示被桌面環境隱藏，仍可用再次執行叫出恢復控制。
+再執行一次 `desktop-pet`，選「顯示角色」。若仍在遊戲、全螢幕避讓或副螢幕休息，手動顯示不會強制繞過避讓，請先結束該視窗；也可以從恢復控制直接前往桌面設定。若系統匣圖示被桌面環境隱藏，仍可用再次執行叫出恢復控制。
 
 **無法點選**  
 再執行一次，選「恢復互動」。穿透生效時角色與工具列都不會攔截滑鼠。

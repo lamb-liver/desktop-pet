@@ -1,6 +1,9 @@
 // This suite uses real timer deadlines and Date(timeIntervalSinceNow:).
 PetRuntime.now = { Date() }
-// Exercise the asynchronous scan on an unobstructed desktop with isolated preferences.
+// Exercise a deterministic unobstructed desktop through the asynchronous scan.
+ // Real games on the host may otherwise send the test pet into a refuge.
+PetRuntime.frontApp = { nil }
+PetRuntime.activityWindows = { [] as NSArray }
 p.avoidFullscreen = false
 p.panel.alphaValue = 0
 p.panel.ignoresMouseEvents = true
@@ -219,8 +222,8 @@ func drain(_ duration: Double, until condition: () -> Bool = { false }) {
 }
 func expectVisible() {
     let start = CACurrentMediaTime()
-    drain(1) { p.panel.isVisible }
-    check(p.panel.isVisible && p.shielded == false && p.snoozeUntil == nil, "manual reveal without game cooldown")
+    drain(1) { p.panel.isVisible && p.status.interactive }
+    check(p.panel.isVisible && p.status.interactive && p.shielded == false && p.snoozeUntil == nil, "manual reveal without game cooldown")
     print("reveal ms", Int((CACurrentMediaTime() - start) * 1000))
 }
 // Exercise the same NSAlert used by Finder reopen, including disabled actions.
@@ -473,7 +476,24 @@ func verifySleepingRules() {
         check(p.panel.isVisible && p.screen != screens[0] && p.refuge != nil && p.panel.ignoresMouseEvents,
               "rest only on an unprotected display")
         p.showHint("test", glyph: .info, seconds: 1)
-        check(p.hintPanel?.isVisible == false && !p.closePanel.isVisible, "rest suppresses overlays")
+        check(p.hintPanel?.isVisible == false && !p.closePanel.isVisible, "rest suppresses ordinary overlays")
+        let previousIntro = p.introSeen
+        p.introSeen = false
+        p.blockedIntroShown = false
+        p.maybeShowIntroHint()
+        check(p.blockedIntroShown && !p.introSeen && p.hintView?.text.contains("設定 → 桌面") == true &&
+              p.hintPanel?.ignoresMouseEvents == true, "first launch refuge gives a reason and preserves actual intro")
+        p.hideHoverChrome()
+        p.introSeen = previousIntro
+        let due = LocalReminder(kind:.zzzBattery, fireAt:Date(timeIntervalSinceNow:-1))
+        p.reminders = [due]
+        p.nextReminderPresentation = 0
+        p.checkReminders(now: PetRuntime.uptime())
+        check(p.reminders.isEmpty && p.hintPanel?.isVisible == true &&
+              p.hintPanel?.ignoresMouseEvents == true && p.panel.ignoresMouseEvents &&
+              p.screen!.visibleFrame.contains(p.hintPanel!.frame),
+              "due functional reminder on safe refuge, never takes mouse or crosses screen")
+        p.hideHoverChrome()
     }
     PetRuntime.activityWindows = { [] as NSArray }
     p.refreshActivity()

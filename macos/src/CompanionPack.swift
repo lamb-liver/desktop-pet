@@ -165,7 +165,7 @@ extension Companion3D {
         picker.canChooseDirectories = true
         picker.canChooseFiles = false
         picker.allowsMultipleSelection = false
-        guard picker.runModal() == .OK, let url = picker.url else { return nil }
+        guard picker.runModalOnSettings(settingsWindow?.window) == .OK, let url = picker.url else { return nil }
         return url
     }
 
@@ -224,7 +224,7 @@ extension Companion3D {
                         alert.informativeText = "\(m.frameWidth) × \(m.frameHeight)　\(m.fps) fps　\(m.clips.count) 段\n" + candidate.stretchNote
                         alert.addButton(withTitle: "使用此影格包")
                         alert.addButton(withTitle: "取消")
-                        guard alert.runModal() == .alertFirstButtonReturn, self.packCheck == ticket else { return }
+                        guard alert.runModalOnSettings(self.settingsWindow?.window) == .alertFirstButtonReturn, self.packCheck == ticket else { return }
                     }
                     if restoring { self.rememberBuiltIn() }
                     else {
@@ -307,6 +307,10 @@ extension Companion3D {
 }
 
 extension Companion3D {
+    func reportPackImportProblem(_ reason: String) {
+        rejectSelection(reason)
+        settingsWindow?.reload()
+    }
     func importPack(_ archive: URL) {
         packJob?.cancel()
         let ticket = UUID()
@@ -349,7 +353,7 @@ extension Companion3D {
                         alert.informativeText = item.detail + "\n原資料夾會保留在 packs 下的隱藏備份。"
                         alert.addButton(withTitle:"取消")
                         alert.addButton(withTitle:"更新")
-                        guard alert.runModal() == .alertSecondButtonReturn, self.packCheck == ticket else { return }
+                        guard alert.runModalOnSettings(self.settingsWindow?.window) == .alertSecondButtonReturn, self.packCheck == ticket else { return }
                         guard CharacterPackCatalog.listing(target)?.id == item.id else { throw PackIssue("角色包已變更") }
                         // Swap in one filesystem operation. Keep the original tree, including local edits.
                         let backup = root.appendingPathComponent(".backup-" + ticket.uuidString)

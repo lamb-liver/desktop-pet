@@ -25,7 +25,9 @@ inline const Profile* resolve(const PetPack& pack, bool builtin) {
         !pack.matchesGait("walk",18,true) || !pack.matchesGait("rightwalk",18,true) ||
         !pack.matchesGait("stop",18,false) || !pack.matchesGait("rightstop",18,false)) return nullptr;
     if (builtin) return m.frameHeight == 312 && pack.characterId == "dereqina" ? &dereqina : nullptr;
-    if (pack.characterId != "phoenix-fantasy" || pack.characterVersion != "0.10.0" ||
+    // 0.10.1 changes only face hit regions and dialogue; identical gait assets.
+    if (pack.characterId != "phoenix-fantasy" ||
+        (pack.characterVersion != "0.10.0" && pack.characterVersion != "0.10.1") ||
         m.frameHeight != 346 || pack.specCount() != 26) return nullptr;
     return &phoenix;
 }

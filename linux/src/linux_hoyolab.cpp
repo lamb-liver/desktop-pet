@@ -40,13 +40,13 @@ void onHoYoLABServerChanged(GtkComboBox*, gpointer data) {
 
 void unlinkHoYoLABFromUI(LinuxApp* app) {
     if (!app->pet.unlinkHoYoLAB()) {
-        GtkWidget* err = gtk_message_dialog_new(nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_OK,
+        GtkWidget* err = gtk_message_dialog_new(app->settingsWindow ? GTK_WINDOW(app->settingsWindow) : nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_OK,
             "%s", app->pet.hoyolabError.empty() ? "無法解除 HoYoLAB 連動。" : app->pet.hoyolabError.c_str());
         gtk_dialog_run(GTK_DIALOG(err));
         gtk_widget_destroy(err);
         return;
     }
-    GtkWidget* ok = gtk_message_dialog_new(nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_INFO, GTK_BUTTONS_OK,
+    GtkWidget* ok = gtk_message_dialog_new(app->settingsWindow ? GTK_WINDOW(app->settingsWindow) : nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_INFO, GTK_BUTTONS_OK,
                                            "已解除 HoYoLAB 連動，登入憑證已從 Secret Service 刪除。");
     gtk_dialog_run(GTK_DIALOG(ok));
     gtk_widget_destroy(ok);
@@ -54,7 +54,7 @@ void unlinkHoYoLABFromUI(LinuxApp* app) {
 
 void promptHoYoLAB(LinuxApp* app) {
     GtkWidget* dlg = gtk_dialog_new_with_buttons(app->pet.hoyolabLinked ? "HoYoLAB 絕區零帳號連動" : "連動 HoYoLAB 即時電量",
-                                                 nullptr, GTK_DIALOG_MODAL,
+                                                 app->settingsWindow ? GTK_WINDOW(app->settingsWindow) : nullptr, GTK_DIALOG_MODAL,
                                                  "驗證並連動", GTK_RESPONSE_ACCEPT, "取消", GTK_RESPONSE_CANCEL, nullptr);
     gtk_window_set_default_size(GTK_WINDOW(dlg), 440, 280);
     GtkWidget* box = gtk_dialog_get_content_area(GTK_DIALOG(dlg));

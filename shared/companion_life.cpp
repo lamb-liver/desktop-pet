@@ -127,7 +127,10 @@ std::string Companion::nextLifeAction() {
 std::string Companion::Reminder::summary() const {
     auto title = kind == "zzzBattery" ? std::string("電量（手動估算）") : Polish::reminderTitle(kind);
     if (interval > 0) title += " · 每 " + std::to_string(int(interval / 60)) + " 分";
-    if (remaining >= 0) return title + " · 已暫停";
+    if (remaining >= 0) {
+        auto minutes = std::max(0, int(std::ceil(remaining / 60)));
+        return title + " · 已暫停（剩 " + std::to_string(minutes / 60) + " 時 " + std::to_string(minutes % 60) + " 分）";
+    }
     auto date = std::time_t(fire);
     char clock[32]{};
     if (auto tm = std::localtime(&date)) std::strftime(clock, sizeof clock, "%m/%d %H:%M", tm);
@@ -194,8 +197,18 @@ void Companion::checkReminders(double now) {
     emoteGlyph.clear();
 }
 
+bool Companion::hasRecurringReminder(const std::string& kind, double interval) const {
+    return interval > 0 && std::any_of(reminders.begin(), reminders.end(), [&](const Reminder& r) {
+        return r.kind == kind && r.interval == interval;
+    });
+}
+
 bool Companion::remind(const std::string& kind, double minutes, bool repeat) {
     double seconds = std::max(1.0, minutes * 60);
+    if (repeat && hasRecurringReminder(kind, seconds)) {
+        if (host && interactive() && !refuge) host->showHint("已有相同循環提醒，請在提醒清單管理", "info", 4, false, 1);
+        return false;
+    }
     reminders.push_back({nextReminderId++, kind, host->unixNow() + seconds, repeat ? seconds : 0});
     syncReminder();
     savePrefs();
@@ -222,6 +235,8 @@ void Companion::cancelReminder() {
 std::string Companion::reminderStatus() const {
     if (reminderDue && !reminderBanner.empty()) return reminderBanner;
     if (reminderKind.empty() || !host) return "";
+    if (reminderFireAt <= host->unixNow() && (!interactive() || refuge || (shielded && *shielded)))
+        return Polish::reminderTitle(reminderKind) + " · 已到期，待顯示後提醒";
     int left = std::max(0, int(std::ceil((reminderFireAt - host->unixNow()) / 60.0)));
     return Polish::reminderTitle(reminderKind) + " · 約 " + std::to_string(std::max(1, left)) + " 分後";
 }

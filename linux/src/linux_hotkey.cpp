@@ -130,7 +130,9 @@ void showRecovery(LinuxApp* app) {
     std::string text = app->pet.recoverySummary();
     if (!app->hotkeyError.empty()) text += "\n" + app->hotkeyError;
     GtkWidget* dlg = gtk_dialog_new_with_buttons("桌寵 · 恢復控制", nullptr, GTK_DIALOG_MODAL,
-                                                 "顯示角色", 1, "恢復互動", 2, "查看生效規則", 3, "結束", 4, "關閉", GTK_RESPONSE_CLOSE, nullptr);
+                                                 "顯示角色", 1, "恢復互動", 2, "前往桌面設定", 3, "結束", 4, "關閉", GTK_RESPONSE_CLOSE, nullptr);
+    gtk_dialog_set_response_sensitive(GTK_DIALOG(dlg), 1, app->pet.snoozeUntil.has_value());
+    gtk_dialog_set_response_sensitive(GTK_DIALOG(dlg), 2, app->pet.passThrough());
     gtk_dialog_set_default_response(GTK_DIALOG(dlg), GTK_RESPONSE_CLOSE);
     app->recoveryWindow = dlg;
     GtkWidget* label = gtk_label_new(text.c_str());
@@ -142,11 +144,8 @@ void showRecovery(LinuxApp* app) {
     gtk_widget_destroy(dlg);
     if (resp == 1 && !app->pet.recoverShowCharacter()) queueRecovery(app);
     else if (resp == 2 && !app->pet.recoverInteraction()) queueRecovery(app);
-    else if (resp == 3) {
-        GtkWidget* rules = gtk_message_dialog_new(nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_INFO, GTK_BUTTONS_OK, "%s", app->pet.recoverySummary().c_str());
-        gtk_dialog_run(GTK_DIALOG(rules));
-        gtk_widget_destroy(rules);
-    } else if (resp == 4) confirmQuit(app);
+    else if (resp == 3) showDesktopSettings(app);
+    else if (resp == 4) confirmQuit(app);
 }
 
 gboolean onRecoverIO(GIOChannel*, GIOCondition condition, gpointer data) {
@@ -264,7 +263,7 @@ gboolean onCaptureKey(GtkWidget* w, GdkEventKey* e, gpointer data) {
 }
 
 bool captureHotkey(LinuxApp* app, bool pass) {
-    GtkWidget* dlg = gtk_message_dialog_new(nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_INFO, GTK_BUTTONS_CANCEL,
+    GtkWidget* dlg = gtk_message_dialog_new(app->settingsWindow ? GTK_WINDOW(app->settingsWindow) : nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_INFO, GTK_BUTTONS_CANCEL,
                                             "請按下新的快捷鍵（需包含修飾鍵），或取消。");
     gtk_widget_add_events(dlg, GDK_KEY_PRESS_MASK);
     HotkeyCapture cap{app, pass, false};
@@ -275,7 +274,7 @@ bool captureHotkey(LinuxApp* app, bool pass) {
     cap.app->pet.savePrefs();
     registerHotkeys(cap.app);
     if (!cap.app->hotkeyError.empty()) {
-        GtkWidget* err = gtk_message_dialog_new(nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_OK, "%s", cap.app->hotkeyError.c_str());
+        GtkWidget* err = gtk_message_dialog_new(cap.app->settingsWindow ? GTK_WINDOW(cap.app->settingsWindow) : nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_OK, "%s", cap.app->hotkeyError.c_str());
         gtk_dialog_run(GTK_DIALOG(err));
         gtk_widget_destroy(err);
     }

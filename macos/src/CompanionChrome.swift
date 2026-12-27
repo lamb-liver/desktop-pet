@@ -235,8 +235,9 @@ extension Companion3D {
         tp.setFrameOrigin(NSPoint(x: x, y: min(y, area.maxY - size.height - 2)))
     }
 
-    func showHint(_ text: String, glyph: PetGlyph, seconds: Double, accent: NSColor = PetIcons.lime, batteryFraction: CGFloat? = nil, speech: Bool = false, dialogueFont: Bool = false, showsGlyph: Bool = true) {
-        guard status.interactive, let tp = hintPanel, let hintView, panel?.isVisible == true else { return }
+    func showHint(_ text: String, glyph: PetGlyph, seconds: Double, accent: NSColor = PetIcons.lime, batteryFraction: CGFloat? = nil, speech: Bool = false, dialogueFont: Bool = false, showsGlyph: Bool = true, allowResting: Bool = false) {
+        guard (status.interactive || (allowResting && refuge != nil && shielded == false && !screensAsleep)),
+              let tp = hintPanel, let hintView, panel?.isVisible == true else { return }
         talking = speech
         hoverEnergyHint = false
         hintView.usesDialogueFont = dialogueFont

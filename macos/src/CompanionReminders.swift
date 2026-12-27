@@ -11,6 +11,11 @@ extension Companion3D {
     }
 
     func scheduleReminder(_ r: LocalReminder) {
+        if r.interval > 0, reminders.contains(where: { $0.kind == r.kind && $0.interval == r.interval }) {
+            showHint("已有相同循環提醒，請在提醒清單管理", glyph: .info, seconds: 4)
+            settingsWindow?.reloadReminders()
+            return
+        }
         reminders.append(r)
         remindersChanged()
         respond(r.kind.glyph, r.kind.color)
@@ -34,7 +39,7 @@ extension Companion3D {
 
 
     @objc func promptZZZBatteryReminder() {
-        if let reminder = ManualEnergyInput.prompt() { scheduleReminder(reminder) }
+        if let reminder = ManualEnergyInput.prompt(parent: settingsWindow?.window) { scheduleReminder(reminder) }
     }
 
     @objc func cancelReminder() {
@@ -44,9 +49,13 @@ extension Companion3D {
 
     private func deliverReminder(_ reminder: LocalReminder, now: Double, text: String) {
         reminderBanner = (text, now + 60)
-        speak(reminder.kind.rawValue, notice: text)
+        if refuge != nil {
+            showHint(text, glyph: .info, seconds: 6, allowResting: true)
+        } else {
+            speak(reminder.kind.rawValue, notice: text)
+        }
         view.emote = nil
-        if state == .idle && seat == nil && !quiet && !passThrough && status.interactive && !reduceMotionEnabled {
+        if refuge == nil && state == .idle && seat == nil && !quiet && !passThrough && status.interactive && !reduceMotionEnabled {
             let clip = reminder.kind == .zzzBattery ? "greeting" : "look"
             facingLeft = false
             enterState(.action, clip: clip, now: now, autonomous:true)
@@ -55,8 +64,8 @@ extension Companion3D {
     }
 
     var canPresentReminder: Bool {
-        !desktopMonitor.isScanning && !screensAsleep && shielded == false && refuge == nil &&
-            status.interactive && panel?.isVisible == true
+        !desktopMonitor.isScanning && !screensAsleep && shielded == false &&
+            (status.interactive || refuge != nil) && panel?.isVisible == true
     }
 
     func checkReminders(now: Double, at date: Date = Date()) {
@@ -107,6 +116,7 @@ extension Companion3D {
     func reminderInspectLine() -> String? {
         if let active = activeReminder {
             if refreshingReminder == active && energy.fetching { return "手動估算到期 · 正在同步電量…" }
+            if !canPresentReminder && active.fireAt <= Date() { return active.title + " · 已到期，待顯示後提醒" }
             return active.statusLine()
         }
         return reminderBanner?.text

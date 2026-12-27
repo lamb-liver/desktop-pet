@@ -255,14 +255,24 @@ extension Companion3D {
         alert.accessoryView = options
         alert.addButton(withTitle: "儲存")
         alert.addButton(withTitle: "取消")
-        if alert.runModal() == .alertFirstButtonReturn {
+        if alert.runModalOnSettings(settingsWindow?.window) == .alertFirstButtonReturn {
             setRule(id, AppRule.allCases[options.indexOfSelectedItem])
         }
     }
 
     func maybeShowIntroHint() {
+        let text = Product.introHintText(menuBar: true, companionOnly: companionOnly)
         guard !introSeen, hintPanel != nil, hintView != nil, !desktopChangePending,
-              hintHideAt <= PetRuntime.uptime() || hintView?.text == Product.introHintText(menuBar: true) else { return }
+              !desktopMonitor.isScanning, !screensAsleep,
+              hintHideAt <= PetRuntime.uptime() || hintView?.text == text else { return }
+        // A refuge is deliberately passive for safety, but a non-interactive
+        // explanation on the safe screen makes the first experience intelligible.
+        if refuge != nil && !blockedIntroShown && panel?.isVisible == true {
+            blockedIntroShown = true
+            let cause = desktopMonitor.protectionReason.isEmpty ? "避讓中" : desktopMonitor.protectionReason
+            showHint(cause + " · 選單列 → 設定 → 桌面", glyph: .info, seconds: 9, allowResting: true)
+            return
+        }
         var gate = Product.IntroGate()
         gate.seen = introSeen
         gate.characterVisible = panel?.isVisible == true && status.interactive
@@ -270,7 +280,7 @@ extension Companion3D {
         gate.hiddenByRule = foregroundRule == .hide
         gate.asleep = screensAsleep
         guard Product.canConsumeIntro(gate) else { return }
-        showHint(Product.introHintText(menuBar: true), glyph: .info, seconds: 6)
+        showHint(text, glyph: .info, seconds: 6)
         introSeen = true
         introReplayPending = false
         settingsWindow?.updateReplayStatus()
@@ -292,7 +302,7 @@ extension Companion3D {
         alert.informativeText = Product.resetConfirmationText()
         alert.addButton(withTitle: "重設")
         alert.addButton(withTitle: "取消")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard alert.runModalOnSettings(settingsWindow?.window) == .alertFirstButtonReturn else { return }
         resetDesktopSettings()
     }
 

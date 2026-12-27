@@ -64,7 +64,7 @@ std::string Companion::advertisedHideShortcut() const { return Safety::advertise
 std::string Companion::hideReason() const {
     if (snoozeUntil) return "手動收起中";
     if (shielded && *shielded) return "遊戲或全螢幕避讓中，結束後會自動恢復";
-    if (refuge) return "目前在其他螢幕休息，原螢幕仍在避讓";
+    if (refuge) return "目前在安全副螢幕休息，原螢幕仍在避讓，互動暫停；可前往桌面設定";
     return "";
 }
 
@@ -77,12 +77,15 @@ std::string Companion::passReason() const {
 std::string Companion::recoverySummary() const {
     Safety::RecoveryState state;
     state.hidden = !interactive();
-    state.clickThrough = interactive() && passThrough();
+    state.clickThrough = passThrough();
     state.hoverOff = !hoverChrome;
-    state.autoAvoidance = (shielded && *shielded) && !snoozeUntil;
+    state.autoAvoidance = ((shielded && *shielded) || refuge.has_value()) && !snoozeUntil;
     state.hideReason = hideReason();
     state.passReason = passReason();
-    return Safety::recoverySummary(state);
+    auto summary = Safety::recoverySummary(state);
+    if (host && !reminderKind.empty() && reminderFireAt <= host->unixNow() && !interactive())
+        summary += "；有到期提醒，等待角色恢復顯示";
+    return summary;
 }
 
 bool Companion::recoverShowCharacter() {

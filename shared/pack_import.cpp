@@ -46,6 +46,8 @@ bool decode(const PetZipFile& f, Bytes& out) {
 const char *extract(const fs::path& file, const fs::path& dest) {
     if (!fs::is_regular_file(file) || !fs::is_directory(fs::symlink_status(dest)) || !fs::is_empty(dest))
         return "無法開啟 ZIP 或暫存目錄";
+    auto name = file.filename().u8string();
+    const bool looksLikeApp = name.rfind("DesktopPet-", 0) == 0;
     auto size = fs::file_size(file);
     if (size > 128u*1024*1024) return "ZIP 超過 128 MB";
     Bytes zip(size), data;
@@ -56,7 +58,9 @@ const char *extract(const fs::path& file, const fs::path& dest) {
     std::string folder, release;
     while (z.count) {
         PetZipFile entry{};
-        if (!petZipNext(&z, zip.data(), &entry)) return "ZIP 含不安全路徑、連結、超出限制或不支援的格式";
+        if (!petZipNext(&z, zip.data(), &entry)) return looksLikeApp
+            ? "此 ZIP 不是可匯入的角色包，請選擇菲歐妮（phoenix-fantasy）角色包 ZIP"
+            : "ZIP 含不安全路徑、連結、超出限制或不支援的格式";
         std::string path(entry.name), key(path);
         for (char& c : key) if (c >= 'A' && c <= 'Z') c += 32;
         if (!paths.insert(key).second) return "ZIP 檔名重複";

@@ -34,8 +34,19 @@ void buildMenu(LinuxApp* app) { rebuildMenu(app); }
 void refreshSettingsStatus(LinuxApp* app) {
     if (!app->settingsWindow) return;
     const auto reminder = app->pet.reminderStatus();
-    gtk_label_set_text(GTK_LABEL(app->settingsReminderStatus),
-        reminder.empty() ? (app->pet.reminders.empty() ? "目前沒有提醒" : "所有提醒均已暫停") : reminder.c_str());
+    const auto running = std::count_if(app->pet.reminders.begin(), app->pet.reminders.end(),
+        [](const Companion::Reminder& r) { return r.remaining < 0; });
+    auto summary = std::string("進行中 ") + std::to_string(running) + " 筆 · 暫停 " +
+        std::to_string(app->pet.reminders.size() - running) + " 筆";
+    summary += "\n" + (reminder.empty() ? (app->pet.reminders.empty() ? std::string("目前沒有提醒") : std::string("所有提醒均已暫停")) : reminder);
+    gtk_label_set_text(GTK_LABEL(app->settingsReminderStatus), summary.c_str());
+    if (app->repeatWaterButton && app->repeatRestButton) {
+        const bool water = app->pet.hasRecurringReminder("water", 2700), rest = app->pet.hasRecurringReminder("rest", 3600);
+        gtk_widget_set_sensitive(app->repeatWaterButton, !water);
+        gtk_button_set_label(GTK_BUTTON(app->repeatWaterButton), water ? "每 45 分鐘喝水（已建立）" : "每 45 分鐘喝水");
+        gtk_widget_set_sensitive(app->repeatRestButton, !rest);
+        gtk_button_set_label(GTK_BUTTON(app->repeatRestButton), rest ? "每 60 分鐘休息（已建立）" : "每 60 分鐘休息");
+    }
     std::string rows;
     for (auto& r : app->pet.reminders) rows += std::to_string(r.id) + r.summary() + "\n";
     if (rows != app->reminderRows) {
@@ -96,7 +107,7 @@ void showSettings(LinuxApp* app) {
         auto* app = static_cast<LinuxApp*>(d);
         app->settingsWindow = app->settingsReminderStatus = app->settingsReminderCancel =
             app->settingsPackStatus = app->settingsSizeStatus = app->settingsSizeSpin = app->settingsHoyoStatus =
-            app->settingsHoyoButton = app->settingsHoyoUnlink = nullptr;
+            app->settingsHoyoButton = app->settingsHoyoUnlink = app->repeatWaterButton = app->repeatRestButton = nullptr;
     }), app);
     gtk_window_set_title(GTK_WINDOW(win), "桌寵 設定");
     gtk_window_set_default_size(GTK_WINDOW(win), 550, 460);
@@ -286,12 +297,12 @@ void showSettings(LinuxApp* app) {
     g_signal_connect(app->reminderList, "changed", G_CALLBACK(+[](GtkComboBox*, gpointer d) {
         updateReminderButtons(static_cast<LinuxApp*>(d));
     }), app);
-    action(remind, "每 45 分鐘喝水", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+    app->repeatWaterButton = action(remind, "每 45 分鐘喝水", G_CALLBACK(+[](GtkWidget*, gpointer d) {
         auto* a = static_cast<LinuxApp*>(d);
         a->pet.remind("water", 45, true);
         refreshSettingsStatus(a);
     }));
-    action(remind, "每 60 分鐘休息", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+    app->repeatRestButton = action(remind, "每 60 分鐘休息", G_CALLBACK(+[](GtkWidget*, gpointer d) {
         auto* a = static_cast<LinuxApp*>(d);
         a->pet.remind("rest", 60, true);
         refreshSettingsStatus(a);
@@ -321,11 +332,26 @@ void showSettings(LinuxApp* app) {
     GtkWidget* reset = gtk_button_new_with_label("重設為預設值…");
     g_signal_connect(reset, "clicked", G_CALLBACK(+[](GtkWidget*, gpointer d) {
         auto* app = static_cast<LinuxApp*>(d);
-        GtkWidget* dlg = gtk_message_dialog_new(nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_OK_CANCEL, "%s", Product::resetConfirmationText().c_str());
+        GtkWidget* dlg = gtk_message_dialog_new(app->settingsWindow ? GTK_WINDOW(app->settingsWindow) : nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_OK_CANCEL, "%s", Product::resetConfirmationText().c_str());
         if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_OK) app->pet.resetToDefaults();
         gtk_widget_destroy(dlg);
     }), app);
     gtk_box_pack_start(GTK_BOX(support), reset, FALSE, FALSE, 0);
     gtk_widget_show_all(win);
     refreshSettingsStatus(app);
+}
+
+void showDesktopSettings(LinuxApp* app) {
+    showSettings(app);
+    if (!app->settingsWindow) return;
+    auto* notebook = gtk_bin_get_child(GTK_BIN(app->settingsWindow));
+    if (!GTK_IS_NOTEBOOK(notebook)) return;
+    for (int i = 0; i < gtk_notebook_get_n_pages(GTK_NOTEBOOK(notebook)); ++i) {
+        auto* page = gtk_notebook_get_nth_page(GTK_NOTEBOOK(notebook), i);
+        const char* label = gtk_notebook_get_tab_label_text(GTK_NOTEBOOK(notebook), page);
+        if (label && std::string(label) == "桌面") {
+            gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook), i);
+            return;
+        }
+    }
 }

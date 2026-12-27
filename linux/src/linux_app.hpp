@@ -100,6 +100,8 @@ struct LinuxApp {
     GtkWidget* settingsReminderCancel = nullptr;
     GtkWidget* reminderList = nullptr;
     GtkWidget* pauseReminder = nullptr;
+    GtkWidget* repeatWaterButton = nullptr;
+    GtkWidget* repeatRestButton = nullptr;
     std::string reminderRows;
     GtkWidget* settingsPackStatus = nullptr;
     GtkWidget* settingsSizeStatus = nullptr;
@@ -381,6 +383,7 @@ void promptManualEnergy(LinuxApp* app);
 void promptHoYoLAB(LinuxApp* app);
 void unlinkHoYoLABFromUI(LinuxApp* app);
 void showSettings(LinuxApp* app);
+void showDesktopSettings(LinuxApp* app);
 void buildMenu(LinuxApp* app);
 void registerHotkeys(LinuxApp* app);
 bool captureHotkey(LinuxApp* app, bool pass);
