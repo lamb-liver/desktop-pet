@@ -5,9 +5,10 @@
 #include <algorithm>
 
 void Companion::loadPrefs(const std::string& file) {
-    bool hadFile = prefs.load(file);
+    prefs.load(file);
     widthPt = prefs.integer("petWidthFallback.v1", 144);
     if (widthPt < 108 || widthPt > 216) widthPt = 144;
+    deferredWidth.reset();
     auto m = prefs.str("companionMode");
     mode = m == "stay" ? CompanionMode::Stay : m == "quiet" ? CompanionMode::Quiet : CompanionMode::Free;
     emotesEnabled = prefs.flag("emotesEnabled", true);
@@ -42,7 +43,7 @@ void Companion::loadPrefs(const std::string& file) {
     loadChord("pet.hotkey.hide", hideHotkey);
     int schema = prefs.integer("pet.hotkeys.schema", 0);
     if (schema < 2) {
-        bool previouslyEnabled = prefs.flag("pet.globalHotkeys", hadFile);
+        bool previouslyEnabled = prefs.flag("pet.globalHotkeys", false);
         if (previouslyEnabled && !passHotkey.assigned && !hideHotkey.assigned) {
             unsigned mods = platform == Safety::Platform::Mac ? (Safety::MacOption | Safety::MacCommand)
                           : platform == Safety::Platform::Windows ? (Safety::WinAlt | Safety::WinSuper)
@@ -59,23 +60,15 @@ void Companion::loadPrefs(const std::string& file) {
     batteryPill = prefs.flag("pet.hoyolab.hoverPill", true);
     showCloseButton = prefs.flag("showCloseButton", false);
     social.contacts = std::min(8, std::max(0, prefs.integer("pet.contacts.v1", 0)));
+    seenDragTip = prefs.flag("pet.seenDragTip", false);
     seenIntro = prefs.flag("pet.seenIntroHint", false);
     lastMorning = prefs.str("pet.lastMorningGreetDay");
     reminderKind = prefs.str("pet.reminder.kind");
     reminderFireAt = prefs.num("pet.reminder.fireAt", 0);
     reminderDue = prefs.flag("pet.reminder.due", false);
     reminderDelivered = prefs.flag("pet.reminder.delivered", false);
-    auto savedPack = prefs.str("pet.packPath");
-    auto savedId = prefs.str("pet.activePackId", "dereqina");
-    if (savedId.empty()) savedId = "dereqina";
-    if (savedId != "dereqina") {
-        if (!applySavedCharacterPack()) packFallbackNotice = true;
-    } else if (!savedPack.empty() && savedPack != packDir) {
-        if (!tryExternalPack(savedPack, extrasDir.empty() ? builtinExtrasDir : extrasDir)) {
-            packFallbackNotice = true;
-            prefs.remove("pet.packPath");
-        }
-    }
+    if (!applySavedCharacterPack()) packFallbackNotice = true;
+    hoyolabBundledCredentials = prefs.flag("pet.hoyolab.bundledCredentials", false);
     hoyolabRole = prefs.str("pet.hoyolab.role");
     hoyolabServer = prefs.str("pet.hoyolab.server", "prod_gf_jp");
     hoyolabLinked = prefs.flag("pet.hoyolab.enabled", false) && !hoyolabRole.empty();
@@ -91,7 +84,7 @@ void Companion::savePrefs() {
         lastScreenKey = screen.key;
         lastFraction = clampd((position.x - screen.visible.minX()) / std::max(1.0, screen.visible.w - panelW()), 0, 1);
     }
-    prefs.setInt("petWidthFallback.v1", widthPt);
+    prefs.setInt("petWidthFallback.v1", deferredWidth.value_or(widthPt));
     prefs.setStr("companionMode", mode == CompanionMode::Stay ? "stay" : mode == CompanionMode::Quiet ? "quiet" : "free");
     prefs.setFlag("emotesEnabled", emotesEnabled);
     prefs.setFlag("lifeEnabled", lifeEnabled);
@@ -123,6 +116,7 @@ void Companion::savePrefs() {
     prefs.setFlag("pet.hoyolab.hoverPill", batteryPill);
     prefs.setFlag("showCloseButton", showCloseButton);
     prefs.setInt("pet.contacts.v1", social.contacts);
+    prefs.setFlag("pet.seenDragTip", seenDragTip);
     prefs.setFlag("pet.seenIntroHint", seenIntro);
     if (!lastMorning.empty()) prefs.setStr("pet.lastMorningGreetDay", lastMorning);
     if (!reminderKind.empty()) {
@@ -136,14 +130,19 @@ void Companion::savePrefs() {
         prefs.remove("pet.reminder.due");
         prefs.remove("pet.reminder.delivered");
     }
-    if (!packDir.empty() && packDir != builtinPackDir) prefs.setStr("pet.packPath", packDir);
-    else prefs.remove("pet.packPath");
-    if (packDir == builtinPackDir || currentPackId.empty() || currentPackId == "dereqina")
-        prefs.setStr("pet.activePackId", "dereqina");
-    else prefs.setStr("pet.activePackId", sanitizePackId(currentPackId));
+    // A temporary fallback must survive autosave and normal shutdown.
+    if (!preservePackChoice) {
+        if (!packDir.empty() && packDir != builtinPackDir) prefs.setStr("pet.packPath", packDir);
+        else prefs.remove("pet.packPath");
+        if (packDir == builtinPackDir || currentPackId.empty() || currentPackId == "dereqina")
+            prefs.setStr("pet.activePackId", "dereqina");
+        else prefs.setStr("pet.activePackId", sanitizePackId(currentPackId));
+    }
     prefs.setFlag("pet.hoyolab.enabled", hoyolabLinked);
+    prefs.setFlag("pet.hoyolab.bundledCredentials", hoyolabBundledCredentials);
     prefs.setStr("pet.hoyolab.role", hoyolabRole);
     prefs.setStr("pet.hoyolab.server", hoyolabServer);
     if (energy) prefs.setStr("pet.hoyolab.snapshot.v2", energySnapshotJson(*energy));
+    else prefs.remove("pet.hoyolab.snapshot.v2");
     prefs.save();
 }

@@ -35,13 +35,28 @@ int main(int argc, char** argv) {
     std::string extras = argc > 2 ? argv[2] : "../macos/Extras";
     Companion pet;
     if (!pet.loadPack(pack, extras)) {
-        std::fprintf(stderr, "ERROR: %s\n", pet.pack.error.c_str());
+        std::fprintf(stderr, "ERROR: %s\n", pet.packError.c_str());
         return 1;
     }
     std::string report = pet.selfTest();
     if (report.find("ERROR:") != std::string::npos || report.find("PASS") == std::string::npos) {
         std::fputs(report.c_str(), stderr);
         return 1;
+    }
+    {
+        std::set<std::string> nonces;
+        for (int i=0; i<16; ++i) {
+            auto stamp = hoyolabDS(1700000000);
+            auto one = stamp.find(','), two = stamp.find(',', one+1);
+            if (one != 10 || two != 17 || stamp.size() != two+33) return fail("DS format");
+            auto nonce = stamp.substr(one+1, 6);
+            if (nonce.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") != std::string::npos)
+                return fail("DS nonce alphabet");
+            nonces.insert(nonce);
+            if (stamp.substr(two+1) != md5Hex("salt=6s25p5ox5y14umn1p61aqyyvbvvl3lrt&t=1700000000&r="+nonce))
+                return fail("DS digest");
+        }
+        if (nonces.size() < 2) return fail("DS nonce repeats");
     }
     if (pet.pack.specCount() != 29) {
         std::fprintf(stderr, "ERROR: expected 29 clips, got %d\n", pet.pack.specCount());
@@ -411,6 +426,9 @@ int main(int argc, char** argv) {
     sample.now = 1.80;
     if (Product::updateHover(hover, sample)) return fail("dismiss after hysteresis");
     hover = {};
+    if (Product::hoverButtonAt(3, 10) != -1 || Product::hoverButtonAt(4, 10) != 0 ||
+        Product::hoverButtonAt(139, 10) != 3 || Product::hoverButtonAt(140, 10) != -1 ||
+        Product::hoverButtonAt(50, -1) != -1) return fail("hover padding and boundaries");
     Product::hoverPress(hover, 2);
     if (Product::hoverRelease(hover, 2, false) != -1) return fail("drag out cancels");
     Product::hoverPress(hover, 2);
@@ -439,6 +457,8 @@ int main(int argc, char** argv) {
     if (Product::hideShowTitle(true) != "顯示角色") return fail("hide slot toggles");
     Product::StatusInput status;
     if (Product::statusSummary(status) != "原地陪伴 · 主螢幕") return fail("default status");
+    if (Product::clipScreenName("螢幕名稱", 3) != "螢幕…" || Product::clipScreenName("螢幕", 3) != "螢幕")
+        return fail("screen name truncates at UTF-8 codepoint");
     status.hiddenManual = true;
     status.hideMinutesLeft = 15;
     if (Product::statusSummary(status) != "已收起 · 15 分鐘後顯示") return fail("timed hide status");
@@ -718,6 +738,10 @@ int main(int argc, char** argv) {
         }();
         bool visible = true;
         std::map<std::string, std::string> secrets;
+        bool rejectSecretWrite = false, holdNote = false;
+        int noteCalls = 0;
+        std::string requestedUid, requestedToken;
+        std::vector<std::function<void(bool, ZZZNote, std::string)>> noteCallbacks;
         std::vector<ActivityWindow> wins;
         std::vector<ScreenInfo> moreScreens;
         std::optional<int> front;
@@ -758,6 +782,7 @@ int main(int argc, char** argv) {
             return true;
         }
         bool secretWrite(const std::string& account, const std::string& value) override {
+            if (rejectSecretWrite) return false;
             secrets[account] = value;
             return true;
         }
@@ -766,9 +791,13 @@ int main(int argc, char** argv) {
             error.clear();
             return true;
         }
-        void httpGetNote(const std::string&, const std::string&, const std::string&, const std::string&,
+        void httpGetNote(const std::string&, const std::string&, const std::string& uid, const std::string& token,
                          std::function<void(bool, ZZZNote, std::string)> done) override {
-            done(false, {}, "offline");
+            ++noteCalls;
+            requestedUid = uid;
+            requestedToken = token;
+            if (holdNote) noteCallbacks.push_back(std::move(done));
+            else done(false, {}, "offline");
         }
     };
 
@@ -783,6 +812,15 @@ int main(int argc, char** argv) {
         if (!DialogueFile::prepare(path) || !DialogueFile::load(lines, path) ||
             lines.candidate("head", 12, 0, 0) != "午安" || lines.candidate("head", 23, 0, 0) != "在呢")
             return fail("custom dialogue");
+        auto saved = lines.custom;
+        auto preview = DialogueFile::inspect(lines, path);
+        if (!preview.first || preview.second.find("2 句") == std::string::npos || lines.custom != saved)
+            return fail("dialogue inspection leaves active lines unchanged");
+        std::ofstream(path) << "head|invalid|oops";
+        auto badPreview = DialogueFile::inspect(lines, path);
+        if (badPreview.first || badPreview.second.find("第 1 行") == std::string::npos || lines.custom != saved)
+            return fail("dialogue check failure preserves active lines");
+
         for (auto bad : {"", "#disabled", "head|*|ok\nbad|*|x", "head|no|a", "head|*|\xff"}) {
             std::ofstream(path, std::ios::binary) << bad;
             if (DialogueFile::load(lines, path) || !lines.custom.empty()) return fail("invalid dialogue");
@@ -866,7 +904,12 @@ int main(int argc, char** argv) {
         if (!hat.loadPack(pack, extras)) return fail("beret pack");
         hat.host = &hatHost;
         hat.start(hatHost.now);
+        Canvas beforeTap, onTap;
+        hat.render(beforeTap);
         clickAt(hat, 0.50, 0.90, 1);
+        hat.render(onTap);
+        if (beforeTap.px == onTap.px) return fail("hat feedback invisible before first tick");
+        if (hat.emoteGlyph != "heart") return fail("instant beret feedback");
         hatHost.now += 0.20;
         hat.tick();
         if (!hatHost.lines.empty()) return fail("beret tap waits for double click");
@@ -1023,6 +1066,7 @@ int main(int argc, char** argv) {
         StubHost seatHost;
         if (!seat.loadPack(pack, extras)) return fail("perch speech pack");
         seat.host = &seatHost;
+        seat.platform = Safety::Platform::Windows;
         seat.start(seatHost.now);
         ActivityWindow sill;
         sill.pid = 3;
@@ -1039,19 +1083,36 @@ int main(int argc, char** argv) {
         Pt seatPointer{targetX - seat.panelW() * seat.pack.manifest.sitXFrac + grabOffset.x,
                        targetY + grabOffset.y};
         seat.drag(seatPointer);
+        if (!seat.seenDragTip) return fail("first drag hint");
         seatHost.now += 0.05;
         seat.tick();
+        if (!seat.preview || !seat.sillGuide || !seat.panelFrame().guide) return fail("guide shown during drag");
         seat.release(1, seatPointer);
+        if (seat.preview || seat.sillGuide || seat.panelFrame().guide) return fail("guide clears on perch release");
         for (int i = 0; i < 80 && seat.state != PetState::Perched; i++) {
             seatHost.now += 0.05;
             seat.tick();
         }
         if (seat.state != PetState::Perched) return fail("drag to sill sits");
+        seat.mode = CompanionMode::Quiet;
+        Pt headPoint{seat.position.midX(), seat.position.y + seat.panelH() * 0.60};
+        seat.grab(headPoint);
+        seat.release(1, headPoint);
+        if (seat.emoteGlyph != "heart") return fail("quiet seated head feedback");
         for (auto& line : seatHost.lines)
             if (dropLine(line)) return fail("sill sit does not speak drop");
         bool sawPerch = false;
         for (auto& line : seatHost.lines) if (perchLine(line)) sawPerch = true;
         if (seatHost.lines.size() > 1 && !sawPerch) return fail("sill sit prefers perch lines");
+        // Lost support after displaying a valid preview must not preserve the
+        // guide on the falling or standing sprite, either.
+        Pt nextGrab{seat.position.midX(), seat.position.midY()};
+        seat.grab(nextGrab);
+        seat.drag({nextGrab.x + 50, nextGrab.y});
+        if (!seat.preview || !seat.sillGuide) return fail("second drag shows guide");
+        seatHost.wins.clear();
+        seat.release(1, {nextGrab.x + 50, nextGrab.y});
+        if (seat.preview || seat.sillGuide || seat.panelFrame().guide) return fail("guide clears after lost support");
     }
 
     {
@@ -1084,13 +1145,11 @@ int main(int argc, char** argv) {
         turn.activeClipID = "stop";
         turn.clipTime = 0;
         turn.walkGoal = 1400;
-        turn.deferredWalk = 200;
-        turn.pendingWalkLeft = true;
-        turn.turnWait = 0.22;
+        turn.deferredWalk = Gait::Turn{200, true};
         auto step = [&](double dt) { host.now += dt; turn.tick(); };
         for (int i = 0; i < 100 && turn.state == PetState::StopWalk; ++i) {
             step(0.02);
-            if (turn.turnWait != 0.22) return fail("turn countdown overlaps stopping");
+            if (!turn.deferredWalk || turn.deferredWalk->remaining != 0.22) return fail("turn countdown overlaps stopping");
         }
         if (turn.state != PetState::Idle || turn.position.x >= 800) return fail("turn jumped to old goal");
         for (int i = 0; i < 10; ++i) step(0.02);
@@ -1100,10 +1159,9 @@ int main(int argc, char** argv) {
             return fail("turn did not start after idle delay");
         turn.state = PetState::StopWalk;
         turn.walkGoal = 200;
-        turn.deferredWalk = 1200;
-        turn.turnWait = 0.22;
+        turn.deferredWalk = Gait::Turn{1200, false};
         turn.grab({turn.position.midX(), turn.position.midY()});
-        if (turn.deferredWalk || turn.turnWait != 0 || turn.walkGoal)
+        if (turn.deferredWalk || turn.walkGoal)
             return fail("grab kept a pending turn or abandoned goal");
     }
 
@@ -1150,14 +1208,77 @@ int main(int argc, char** argv) {
         Companion hoyo;
         StubHost host;
         hoyo.host = &host;
-        hoyo.linkHoYoLAB("1500123489", "prod_gf_eu", "123456", "token-value");
-        if (!hoyo.hoyolabLinked || hoyo.hoyolabServer != "prod_gf_eu") return fail("link keeps EU");
-        if (hoyo.maskedRole().find("1500123489") != std::string::npos) return fail("uid masked");
+        host.holdNote = true;
+        // A pre-upgrade account must remain usable through failed reauthorization.
+        host.secrets = {{"ltuid_v2", "111"}, {"ltoken_v2", "old-token"}};
+        hoyo.hoyolabLinked = true;
+        hoyo.hoyolabRole = "1500123489";
+        hoyo.hoyolabServer = "prod_gf_eu";
+        const auto old = host.secrets;
+        const ZZZNote good{80, 240, 57600};
+        if (!hoyo.linkHoYoLAB("1500123490", "prod_gf_jp", "222", "new-token") ||
+            !hoyo.hoyolabLinkPending || host.secrets != old) return fail("validate before storing");
+        host.noteCallbacks[0](false, {}, "offline");
+        if (hoyo.hoyolabLinkPending || hoyo.hoyolabRole != "1500123489" ||
+            host.secrets != old || hoyo.hoyolabLinkStatus.empty()) return fail("failed verification preserves account");
+        host.rejectSecretWrite = true;
+        hoyo.linkHoYoLAB("1500123490", "prod_gf_jp", "222", "new-token");
+        host.noteCallbacks[1](true, good, "");
+        if (hoyo.hoyolabRole != "1500123489" || host.secrets != old) return fail("vault failure preserves both secrets");
+        host.rejectSecretWrite = false;
+        hoyo.linkHoYoLAB("1500123491", "prod_gf_us", "333", "obsolete-token");
+        hoyo.linkHoYoLAB("1500123492", "prod_gf_sg", "444", "latest-token");
+        host.noteCallbacks[2](true, good, "");
+        if (!hoyo.hoyolabLinkPending || host.secrets != old) return fail("ignore stale link completion");
+        host.noteCallbacks[3](true, good, "");
+        if (!hoyo.hoyolabLinked || hoyo.hoyolabServer != "prod_gf_sg" ||
+            hoyo.hoyolabRole != "1500123492" || !hoyo.energy || hoyo.energy->current != 80 ||
+            host.secrets.size() != 1 || !host.secrets.count("credentials.v1"))
+            return fail("verified migration uses atomic bundle");
+        if (hoyo.maskedRole().find("1500123492") != std::string::npos) return fail("uid masked");
+        hoyo.refreshHoYoLAB(true);
+        if (host.requestedUid != "444" || host.requestedToken != "latest-token") return fail("refresh bundled pair");
+        host.noteCallbacks[4](true, good, "");
+        hoyo.hoyolabRole = "1500123493";
+        int before = host.noteCalls;
+        hoyo.refreshHoYoLAB(true);
+        if (host.noteCalls != before) return fail("bundle bound to account");
+        hoyo.linkHoYoLAB("1500123494", "prod_gf_eu", "555", "cancel-token");
+        hoyo.cancelHoYoLABLink();
+        host.noteCallbacks[5](true, good, "");
+        if (hoyo.hoyolabRole == "1500123494") return fail("cancel discards pending link");
+        hoyo.linkHoYoLAB("1500123495", "prod_gf_eu", "666", "unlink-token");
         if (!hoyo.unlinkHoYoLAB()) return fail("unlink");
-        if (hoyo.hoyolabLinked || !hoyo.hoyolabRole.empty()) return fail("unlink clears role");
-        std::string leftover;
-        if (host.secretRead("ltuid_v2", leftover) || host.secretRead("ltoken_v2", leftover))
-            return fail("unlink deletes secrets");
+        host.noteCallbacks[6](true, good, "");
+        if (hoyo.hoyolabLinked || !hoyo.hoyolabRole.empty() || !host.secrets.empty())
+            return fail("unlink deletes all secrets and invalidates requests");
+    }
+
+    {
+        Companion account;
+        StubHost host;
+        account.host = &host;
+        account.hoyolabLinked = true;
+        account.hoyolabRole = "1500123489";
+        account.hoyolabServer = "prod_gf_jp";
+        host.secrets = {{"ltuid_v2", "111"}, {"ltoken_v2", "old-token"}};
+        host.holdNote = true;
+        account.refreshHoYoLAB(true);
+        account.linkHoYoLAB("1500123490", "prod_gf_eu", "222", "new-token");
+        if (!account.fetching || !account.hoyolabLinkPending || host.noteCallbacks.size() != 2)
+            return fail("refresh and validation independent");
+        // A timed-out candidate leaves the current request intact.
+        host.noteCallbacks[1](false, {}, "timeout");
+        if (!account.fetching || account.hoyolabLinkPending) return fail("failed candidate does not cancel refresh");
+        host.noteCallbacks[0](true, ZZZNote{80,240,57600}, "");
+        if (account.fetching || !account.energy || account.energy->current != 80)
+            return fail("old refresh completes after candidate fails");
+        account.refreshHoYoLAB(true);
+        account.linkHoYoLAB("1500123490", "prod_gf_eu", "222", "new-token");
+        host.noteCallbacks[3](true, ZZZNote{99,240,57600}, "");
+        host.noteCallbacks[2](true, ZZZNote{10,240,57600}, "");
+        if (account.fetching || account.hoyolabRole != "1500123490" || !account.energy || account.energy->current != 99)
+            return fail("old refresh cannot replace verified candidate");
     }
 
     {
@@ -1196,8 +1317,7 @@ int main(int argc, char** argv) {
         sill.onScreen = true;
         sill.layer = 0;
         host.wins = {sill};
-        LoadedClip& perch = fall.pack.clip("perch");
-        fall.shown = &perch;
+        fall.shown = fall.pack.acquire("perch");
         fall.shownIndex = 0;
         fall.activeClipID = "perch";
         fall.state = PetState::Perched;
@@ -1223,8 +1343,7 @@ int main(int argc, char** argv) {
         StubHost host;
         lift.host = &host;
         lift.start(host.now);
-        LoadedClip& perch = lift.pack.clip("perch");
-        lift.shown = &perch;
+        lift.shown = lift.pack.acquire("perch");
         lift.shownIndex = 0;
         lift.activeClipID = "perch";
         lift.state = PetState::Perched;
@@ -1545,6 +1664,38 @@ int main(int argc, char** argv) {
         if (loaded.manifest.frameWidth != 24 || loaded.manifest.frameHeight != 32) return fail("manifest size kept");
         if (loaded.characterId != "squarecat" || loaded.characterName != "方塊貓") return fail("character metadata");
         if (loaded.characterZones.size() != 3) return fail("data driven zones");
+        if (!tapAction(PetTouch::Head, false, loaded).empty() ||
+            !tapAction(PetTouch::LeftShoe, true, loaded).empty() ||
+            !tapAction(PetTouch::Coat, false, pet.pack).empty()) return fail("tap missing capabilities do not substitute greeting");
+        if (!headPatPack(0.5, 0.65, false, loaded) || headPatPack(0.5, 0.4, false, loaded))
+            return fail("pack-specific head band");
+        {
+            Companion gesture;
+            StubHost gestureHost;
+            gesture.host = &gestureHost;
+            if (!gesture.loadPack(square.u8string(), "")) return fail("gesture pack");
+            gesture.start(gestureHost.now);
+            Pt start{gesture.position.x + gesture.panelW() * 0.50,
+                     gesture.position.y + gesture.panelH() * 0.65};
+            gesture.grab(start);
+            if (!gesture.grabMayStroke) return fail("custom head press");
+            gestureHost.now += 0.15;
+            gesture.drag({start.x + gesture.panelW() * 0.08, start.y});
+            if (gesture.dragged) return fail("small horizontal head movement is not a drag");
+            gestureHost.now += 0.15;
+            gesture.drag(start);
+            if (!gesture.grabStrokeReply || gesture.dragged) return fail("head return stroke wins");
+            gesture.release(1, start);
+            if (gesture.state != PetState::Action || gesture.activeClipID != "look" || gesture.singleTapUntil != 0)
+                return fail("stroke releases into reaction without tap");
+            gesture.start(gestureHost.now);
+            gesture.grab(start);
+            gestureHost.now += 0.2;
+            gesture.drag({start.x, start.y + 40});
+            if (!gesture.dragged) return fail("vertical head motion still drags");
+            gesture.release(1, {start.x, start.y + 40});
+        }
+
         if (touchPack(0.5, 0.90, false, loaded) != PetTouch::Head) return fail("headPat maps to head");
         if (touchDialogueKey(0.5, 0.90, false, loaded) != "hat") return fail("custom hat dialogue key");
         if (touchDialogueKey(0.5, 0.70, false, loaded) != "head") return fail("custom head dialogue key");
@@ -1567,8 +1718,30 @@ int main(int argc, char** argv) {
         writePack(brokenDialogue, 24, 24, "{\"id\":\"baddialogue\",\"name\":\"壞台詞\"}", "{not json");
         PetPack badLines;
         if (!badLines.load(brokenDialogue.u8string(), "")) return fail("broken dialogue still loads pack");
-        if (!badLines.packDialogue.empty()) return fail("broken dialogue falls back");
+        if (!badLines.packDialogue.empty() || badLines.dialogueWarning.empty()) return fail("broken dialogue falls back");
 
+        auto catalog = root / "catalog";
+        for (int n = 1; n <= 10; ++n) {
+            auto dir = catalog / std::filesystem::u8path(n == 1 ? "中文" : "Legacy" + std::to_string(n));
+            std::filesystem::create_directories(dir);
+            std::filesystem::copy_file(square / "manifest.json", dir / "manifest.json");
+            if (n == 1) std::ofstream(dir / "character.json") << R"({"id":"Test-A","version":"1"})";
+            if (n == 3) std::ofstream(dir / "character.json") << R"({"id":"test-a"})";
+            if (n == 4) std::ofstream(dir / "character.json") << R"({"id":"test.a"})";
+            if (n != 1 && n != 3 && n != 10) continue;
+            for (int pass = 0; pass < 2; ++pass) {
+                auto started = std::chrono::steady_clock::now();
+                auto entries = scanCharacterPacks(catalog.u8string(), "");
+                auto elapsed = std::chrono::steady_clock::now() - started;
+                std::printf("catalog %d pass %d µs %lld\n", n, pass + 1,
+                            (long long)std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count());
+                int blocked = 0;
+                for (auto& row : entries) if (!row.problem.empty()) ++blocked;
+                if (int(entries.size()) != n || blocked != (n == 1 ? 0 : n == 3 ? 2 : 3) ||
+                    (n == 1 && (entries[0].id != "Test-A" || entries[0].version != "1")) ||
+                    (n > 1 && findPackPathById(entries, "Legacy2").empty())) return fail("metadata-only catalog");
+            }
+        }
         auto packs = root / "packs";
         std::filesystem::create_directories(packs / "squarecat");
         std::filesystem::copy(square, packs / "squarecat", std::filesystem::copy_options::recursive);
@@ -1591,7 +1764,32 @@ int main(int argc, char** argv) {
         std::ofstream(customPath) << "hat|*|target\n";
         pet2.host = &host2;
         pet2.loadPrefs((root / "settings.json").u8string());
-        if (!pet2.switchCharacterPack("squarecat")) return fail("switch to scanned pack");
+        auto finishSelection = [&] {
+            while (pet2.packLoader.busy()) {
+                if (!pet2.packLoader.ready(std::chrono::seconds(12))) return false;
+                pet2.pollPack();
+            }
+            return pet2.packProgress.empty();
+        };
+        // A valid external pack reached via ".." must still be rejected, even
+        // when an incorrect menu listing claims it is the bundled character.
+        auto externalParent = (packs / "broken" / ".." / "squarecat").u8string();
+        pet2.requestExternalPack(externalParent);
+        if (!finishSelection() || pet2.packError.empty() || pet2.currentPackId != "dereqina")
+            return fail("external pack traversal");
+        auto mismatched = pet2.builtinListing();
+        mismatched.path = externalParent;
+        pet2.requestPack(mismatched);
+        if (!finishSelection() || pet2.packError.empty() || pet2.packDir != pack)
+            return fail("only the original builtin path is trusted");
+        pet2.singleTapUntil = 42;
+        pet2.pendingClicks = 1;
+        pet2.requestPack(listed.front());
+        pet2.requestPack(pet2.builtinListing());
+        pet2.requestPack(listed.front());
+        if (pet2.currentPackId != "dereqina" || !finishSelection() || !pet2.packError.empty())
+            return fail("background latest selection");
+        if (pet2.singleTapUntil != 0 || pet2.pendingClicks) return fail("clear stale tap");
         if (pet2.currentPackId != "squarecat" || pet2.pack.manifest.frameWidth != 24) return fail("switched pack active");
         if (pet2.pack.specCount() != 12 || pet2.pack.hasClip("tilt") || pet2.pack.hasClip("twirl"))
             return fail("custom pack stays independent of builtin extras");
@@ -1603,6 +1801,20 @@ int main(int argc, char** argv) {
             pet2.dialogue.candidate("hat",12,10,0) != "帽子專用句") return fail("pack-specific template");
         std::filesystem::remove(customPath);
         auto fixture = packs / "squarecat";
+        std::ofstream(customPath) << "# comment\r\n\r\nhat|bad|oops\r\n";
+        pet2.selectDialogue(false);
+        if (pet2.dialogueError.find("dialogue.txt 第 3 行") == std::string::npos ||
+            pet2.dialogue.candidate("hat",12,10,0) != "帽子專用句") return fail("custom issue and fallback");
+        std::filesystem::remove(customPath);
+        pet2.requestExternalPack(brokenDialogue.u8string());
+        if (!pet2.packLoader.ready(std::chrono::seconds(12))) return fail("pack worker timeout");
+        std::filesystem::rename(brokenDialogue, root / "removed");
+        if (!finishSelection() || pet2.packError.empty() || pet2.currentPackId != "squarecat" ||
+            pet2.activePackId() != "squarecat") return fail("removed before commit");
+        pet2.requestExternalPack(brokenDialogue.u8string());
+        pet2.requestPack(listed.front());
+        if (!finishSelection() || !pet2.packError.empty() || !pet2.dialogueError.empty())
+            return fail("ignore stale failure");
         std::filesystem::remove(fixture / "dialogue.json");
         if (!pet2.switchCharacterPack("squarecat") || !pet2.dialogue.candidate("beret",12,10,0).empty())
             return fail("silent external pack");
@@ -1618,15 +1830,51 @@ int main(int argc, char** argv) {
         auto first = raw.find("{\"id\":\"idle\"");
         auto end = raw.find("]}", first);
         auto one = raw.substr(first,end+2-first);
+        for (int bits = 0; bits < 8; ++bits) for (std::string other : {"", "wriggle", "nuzzle"}) {
+            std::string clips;
+            auto add = [&](const std::string& name) {
+                if (!clips.empty()) clips += ",";
+                clips += std::string(one).replace(7, 4, name);
+            };
+            if (!other.empty()) add(other);
+            if (bits & 1) add("rightstart");
+            if (bits & 2) add("rightwalk");
+            if (bits & 4) add("rightstop");
+            std::ofstream(ext / "manifest.json") << raw.substr(0,first) << clips << "]}";
+            if (!pet2.switchCharacterPack("squarecat") || pet2.pack.hasRightGait() != (bits == 7))
+                return fail("right gait matrix");
+            pet2.facingLeft = false;
+            pet2.trigger("walk");
+            if (pet2.shownFlip != (bits != 7) || !pet2.shown || pet2.shown->spec.id != (bits == 7 ? "rightwalk" : "walk"))
+                return fail("right gait playback");
+        }
         one.replace(7,4,"wriggle");
         std::ofstream(ext / "manifest.json") << raw.substr(0,first) << one << "]}";
         mf.close();
+        if (!pet2.switchCharacterPack("squarecat")) return fail("load valid extras");
+        auto previousSpecs = pet2.pack.specCount();
+        std::ofstream(ext / "manifest.json") << "{not-json";
+        if (pet2.switchCharacterPack("squarecat") || pet2.pack.specCount() != previousSpecs ||
+            pet2.packError.find("Extras") == std::string::npos) return fail("malformed extras preserves active pack");
+        std::filesystem::remove(ext / "manifest.json");
+        if (pet2.switchCharacterPack("squarecat") || pet2.packError.find("Extras") == std::string::npos)
+            return fail("present extras directory requires manifest");
+        std::ofstream(ext / "manifest.json") << raw.substr(0,first) << one << "]}";
         if (!pet2.switchCharacterPack("squarecat") || !pet2.pack.hasClip("wriggle") ||
             pet2.pack.hasRightGait()) return fail("partial extras fixture");
         pet2.facingLeft = false;
         pet2.trigger("walk");
         if (!pet2.shownFlip || pet2.activeClipID != "walk") return fail("mirror partial gait");
-        std::filesystem::remove(fixture / "frames" / "walk" / "000.png");
+        auto png = fixture / "frames" / "walk" / "000.png";
+        std::ofstream(png) << "broken";
+        auto previous = pet2.shown;
+        pet2.requestPack(listed.front());
+        if (!finishSelection() || pet2.shown != previous || pet2.packError.find("000.png") == std::string::npos)
+            return fail("corrupt PNG keeps live sample");
+        std::filesystem::copy_file(square / "frames" / "walk" / "000.png", png, std::filesystem::copy_options::overwrite_existing);
+        pet2.requestPack(listed.front());
+        if (!finishSelection() || !pet2.packError.empty()) return fail("repair and retry");
+        std::filesystem::remove(png);
         if (pet2.listCharacterPacks().size()!=1 || pet2.switchCharacterPack("squarecat") ||
             pet2.currentPackId!="squarecat") return fail("scan metadata, validate on selection");
         std::filesystem::remove_all(packs / "squarecat");
@@ -1638,6 +1886,11 @@ int main(int argc, char** argv) {
             !pet2.pack.hasClip("twirl"))
             return fail("fallback restores 29 clips");
         if (!pet2.pack.hitZones.hasBeret()) return fail("fallback keeps builtin beret");
+        pet2.savePrefs();
+        if (!pet2.preservePackChoice || pet2.activePackId() != "squarecat" || pet2.prefs.str("pet.packPath").empty())
+            return fail("temporary fallback must retain saved choice");
+        if (!pet2.restoreBuiltinPack() || pet2.preservePackChoice || pet2.activePackId() != "dereqina" || !pet2.prefs.str("pet.packPath").empty())
+            return fail("explicit builtin replaces unavailable choice");
 
         auto prefsFile = root / "ns.json";
         {

@@ -1,8 +1,13 @@
-# 德蕾琪娜 3D 0.9.8 · Windows
+# 桌寵 0.10.5 · Windows
 
-Win32 x64 分層視窗、系統匣、認證管理員、WinHTTP。版本字串 `0.9.8`。需求：Windows 10 1703 以上或 Windows 11，64 位元。資訊清單宣告 Per-Monitor V2 DPI。
+1. 對 ZIP 按右鍵選「全部解壓縮」。保留所有資料夾，雙擊 DesktopPet.exe。
+2. 輕點頭或帽子看愛心，雙擊伸懶腰。按住拖到其他視窗上緣，等導引線出現再放手。
+3. 右鍵點她 →「角色」可換人。菲歐妮另行下載，解壓後請保留 phoenix-fantasy 資料夾。
+4. 暫時不想被打擾可選「立即收起」。找不到或點不到她？重開 DesktopPet.exe，選「顯示角色」或「恢復互動」。要完全退出請選「結束桌寵」。
 
-與 macOS 共用 `macos/pack` 與 `macos/Extras`。`DereqinaPet.exe` 必須與 `pack`、`Extras` 放在同一層。
+Win32 x64 分層視窗、系統匣、認證管理員、WinHTTP。版本字串 `0.10.5`。需求：Windows 10 1703 以上或 Windows 11，64 位元。資訊清單宣告 Per-Monitor V2 DPI。
+
+與 macOS 共用 `macos/pack` 與 `macos/Extras`。`DesktopPet.exe` 必須與 `pack`、`Extras` 放在同一層。
 
 交叉編譯產物以 `-static` 連結，執行期只依賴系統 DLL。產物未做 Authenticode 簽章。SmartScreen 可能顯示「Windows 已保護您的電腦」；確認來源後選「其他資訊」再執行。
 
@@ -10,8 +15,8 @@ Win32 x64 分層視窗、系統匣、認證管理員、WinHTTP。版本字串 `0
 
 ## 開啟已建置的資料夾
 
-1. 確認 `DereqinaPet.exe`、`pack`、`Extras` 在同一層。
-2. 雙擊 `DereqinaPet.exe`。
+1. 確認 `DesktopPet.exe`、`pack`、`Extras` 在同一層。
+2. 雙擊 `DesktopPet.exe`。
 
 ## 從原始碼重建
 
@@ -23,7 +28,7 @@ cd windows
 sh build_win.sh
 ```
 
-`build_win.sh` 會先跑主機端 `tests/host_tests`，再產出 `dist/DereqinaPet.exe`，並把 `macos/pack`、`macos/Extras` 與本說明複製到 `dist/`。接著檢查 PE 匯入是否只有系統 DLL。
+`build_win.sh` 會先跑主機端 `tests/host_tests`，再產出 `dist/DesktopPet.exe`，並把 `macos/pack`、`macos/Extras` 與本說明複製到 `dist/`。接著檢查 PE 匯入是否只有系統 DLL。
 
 把整個 `dist/` 複製到 Windows 使用。
 
@@ -32,8 +37,8 @@ sh build_win.sh
 - 系統匣圖示，或在角色上按右鍵開啟選單。
 - 滑鼠停在附近約 0.3 秒會出現懸停工具列：選單、穿透、立即收起、結束。按下後拖出按鈕會取消。
 - 點貝雷帽、頭、衣袖、靴子或身體有不同反應；雙擊伸懶腰；拖到窗沿可坐下。同區 3 秒內連點三次起，才可能輕輕應一聲。
-- 「設定…」可切換靠近游標與自己找窗沿。其餘選項在系統匣選單。
-- 提醒、手動電量、選擇影格包、回到內建素材、快捷鍵與重設都在系統匣選單。
+- 「設定 → 陪伴設定…」可分別勾選靠近游標、自己找窗沿與全螢幕避讓。按「儲存」才套用。其餘選項在系統匣選單。
+- 提醒、手動電量、快捷鍵與重設都在系統匣選單。
 - 全域快捷鍵預設未指定。用「設定穿透快捷鍵…」「設定收起快捷鍵…」「清除快捷鍵」管理。註冊失敗時會提示，且選單不顯示該快捷鍵。
 - 設定檔：`%APPDATA%\DereqinaPet\settings.json`。
 
@@ -41,19 +46,21 @@ HoYoLAB 連動入口在系統匣「提醒與電量」。需填 UID、伺服器�
 
 ## 恢復控制
 
-同一時間只會有一個行程（mutex `Local\Dereqina3D`）。再次執行 `DereqinaPet.exe` 會通知既有行程，並跳出「德蕾琪娜 3D · 恢復控制」：
+同一時間只會有一個行程（mutex `Local\Dereqina3D`）。再次執行 `DesktopPet.exe` 會通知既有行程，並跳出「桌寵 · 恢復控制」：
 
-- 是：顯示角色
-- 否：恢復互動
-- 取消：關閉此提示
+- 顯示角色會解除手動收起。
+- 恢復互動會解除手動穿透。
+- 關閉只關閉對話框。「結束桌寵」會退出程式。
 
-「查看生效規則」與「結束德蕾琪娜 3D」在系統匣選單。若仍在避讓或規則穿透，提示會寫出原因。
+「查看生效規則」與「結束桌寵」在系統匣選單。若仍在避讓或規則穿透，提示會寫出原因。
 
-## 影格包
+## 新增角色
 
-系統匣 →「提醒與電量」→「選擇影格包…」或「回到內建素材」。自備包須符合 `dereqina-3d-pack-v1` 與必要片段。載入失敗時保留目前角色。
+「角色」選單的勾號表示正在使用的角色。選「德蕾琪娜（內建）」可永久切回預設角色。
 
-只有與內建包 manifest 完全相同時，才會再載入同層的 `Extras`。
+角色包可含觸摸區與台詞，純影格包以動作為主。先完整解壓 ZIP，從「角色 → 載入角色包或影格包資料夾…」選含 manifest.json 的資料夾。從原位置載入，請保留資料夾。想讓角色常駐清單，請把整個資料夾放在「角色 → 打開角色包資料夾」開啟的位置，再打開選單。
+
+載入失敗會保留目前角色。啟動時找不到上次的角色，可重新選擇資料夾，或暫用內建角色，下次開啟會再試原路徑。
 
 ## 隱私與本機資料
 
@@ -70,13 +77,13 @@ HoYoLAB 連動入口在系統匣「提醒與電量」。需填 UID、伺服器�
 ## 疑難排解
 
 **看不到角色**  
-看系統匣。再執行一次 `DereqinaPet.exe`，選「是」以顯示角色。若正在遊戲或全螢幕避讓，先結束該視窗。
+看系統匣。再執行一次 `DesktopPet.exe`，選「顯示角色」。若正在遊戲或全螢幕避讓，先結束該視窗。
 
 **無法點選**  
-再執行一次，選「否」以恢復互動。也可從系統匣關閉穿透。
+再執行一次，選「恢復互動」。也可從系統匣關閉穿透。
 
 **外部影格包載入失敗**  
-提示會保留目前角色。到「提醒與電量 → 回到內建素材」。
+提示會保留目前角色。到「角色 → 德蕾琪娜（內建）」。
 
 **找不到 pack**  
 確認 `pack\manifest.json` 與 `Extras` 和執行檔在同一層。
@@ -85,11 +92,12 @@ HoYoLAB 連動入口在系統匣「提醒與電量」。需填 UID、伺服器�
 
 先在系統匣「提醒與電量」選「解除 HoYoLAB 連動」，確認沒有錯誤提示。若認證管理員或設定檔仍有舊資料：
 
-1. 從系統匣結束德蕾琪娜 3D。
-2. 開啟「認證管理員 → Windows 認證」，刪除 `local.dereqina3d.hoyolab/ltuid_v2` 與 `local.dereqina3d.hoyolab/ltoken_v2`。或在命令提示字元：
+1. 從系統匣結束桌寵。
+2. 開啟「認證管理員 → Windows 認證」，刪除桌寵專用的 `local.dereqina3d.hoyolab/credentials.v1`（v0.10.3 及後續主線）及舊版的 `local.dereqina3d.hoyolab/ltuid_v2`、`local.dereqina3d.hoyolab/ltoken_v2`。或在命令提示字元：
 
 ```bat
 cmdkey /list | findstr dereqina
+cmdkey /delete:local.dereqina3d.hoyolab/credentials.v1
 cmdkey /delete:local.dereqina3d.hoyolab/ltuid_v2
 cmdkey /delete:local.dereqina3d.hoyolab/ltoken_v2
 ```

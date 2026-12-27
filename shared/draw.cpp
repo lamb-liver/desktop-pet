@@ -109,18 +109,136 @@ void Canvas::blitScaled(const RgbaImage& img, bool flipX, double alpha, bool plu
     }
 }
 
-void Canvas::blitSprite(const RgbaImage& img, bool flipX, double alpha, bool plusLighter, const SpriteXform& xf) {
-    if (xf.identity()) {
+double ReleasePoseOffset::strength(double elapsed) {
+    // Three frames at 15 fps. The base settle/sit playback clock is unchanged.
+    if(elapsed>=0.20-1e-9) return 0;
+    const double t = clamp01(elapsed / 0.20);
+    return 1 - t * t * (3 - 2 * t);
+}
+
+void ReleasePoseOffset::inverse(double& x, double& yUp, double weight) const {
+    if (!enabled || weight <= 0) return;
+    constexpr double knots[] = {0.21, 0.42, 0.63, 0.83};
+    const double y = 1 - yUp;
+    size_t k = 0;
+    while (k < 2 && y > knots[k + 1]) ++k;
+    double t = clamp01((y - knots[k]) / (knots[k + 1] - knots[k]));
+    x -= weight * (bands[k].x + t * (bands[k+1].x - bands[k].x));
+    yUp += weight * (bands[k].y + t * (bands[k+1].y - bands[k].y));
+}
+
+ReleasePoseOffset fitReleasePose(const RgbaImage& outgoing, const std::vector<RgbaImage>& settle) {
+    ReleasePoseOffset result;
+    if (settle.size()<4) return result;
+    const RgbaImage& incoming=settle.front();
+    if (outgoing.w <= 0 || outgoing.h <= 0 || outgoing.w != incoming.w || outgoing.h != incoming.h ||
+        outgoing.px.size() != size_t(outgoing.w)*outgoing.h*4 || incoming.px.size() != outgoing.px.size())
+        return result;
+    const int w = 144, h = std::max(1, int(std::lround(144.0 * incoming.h / incoming.w)));
+    Canvas a, b;
+    a.resize(w,h); b.resize(w,h);
+    a.blitScaled(outgoing, false, 1, false);
+    b.blitScaled(incoming, false, 1, false);
+    constexpr double knots[] = {0.21, 0.42, 0.63, 0.83};
+    auto pixel = [](const Canvas& c, int x, int y, int ch) {
+        if (x < 0 || x >= c.w || y < 0 || y >= c.h) return 0;
+        return int(c.px[(size_t(y)*c.w+x)*4+ch]);
+    };
+    auto diff = [&](const Canvas& c, const Canvas& d, int dx, int dy, int lo, int hi, int stride) {
+        double score = 0;
+        int n = 0;
+        for (int y = lo; y < hi; y += stride) for (int x = 0; x < w; x += stride) {
+            for (int ch=0; ch<3; ++ch) score += std::abs(pixel(c,x,y,ch)-pixel(d,x-dx,y-dy,ch))/3.0;
+            score += 0.85 * std::abs(pixel(c,x,y,3)-pixel(d,x-dx,y-dy,3));
+            ++n;
+        }
+        return score / (255 * std::max(1,n));
+    };
+    for (int k=0; k<4; ++k) {
+        int lo = std::max(0,int((knots[k]-.115)*h)), hi = std::min(h,int((knots[k]+.115)*h));
+        double best = diff(a,b,0,0,lo,hi,2);
+        int bx=0,by=0;
+        auto probe = [&](int dx,int dy) {
+            // Limit displacement and penalize gratuitous shifts of the original pose.
+            double score=diff(a,b,dx,dy,lo,hi,2)+.00008*(dx*dx+dy*dy);
+            if (score<best) {best=score;bx=dx;by=dy;}
+        };
+        // Coarse-to-fine local search to avoid delaying the release event.
+        for (int dy=-8;dy<=8;dy+=2) for (int dx=-12;dx<=12;dx+=2) probe(dx,dy);
+        const int cx=bx,cy=by;
+        for (int dy=std::max(-9,cy-1);dy<=std::min(9,cy+1);++dy)
+            for (int dx=std::max(-12,cx-1);dx<=std::min(12,cx+1);++dx) probe(dx,dy);
+        result.bands[k] = Pt{double(bx)/w,double(by)/h};
+    }
+    result.enabled=true;
+    // Reject offsets that do not measurably improve the full image,
+    // rather than distorting an already close release pose.
+    Canvas fitted;
+    fitted.resize(w,h);
+    fitted.blitSprite(incoming,false,1,false,SpriteXform{},&result,1);
+    const double base=diff(a,b,0,0,0,h,1);
+    const double candidate=diff(a,fitted,0,0,0,h,1);
+    auto outlineDiff = [](const Canvas& x,const Canvas& y) {
+        size_t n=0;
+        for (size_t i=3;i<x.px.size();i+=4) n += (x.px[i]>25)!=(y.px[i]>25);
+        return n;
+    };
+    if (candidate > base * .95 || outlineDiff(a,fitted) > outlineDiff(a,b))
+        return {};
+    // Check the entire 200 ms actual transition, including the decay seam.
+    // Leave a close or worse release unchanged instead of moving its jump.
+    auto step = [](const Canvas& x,const Canvas& y) {
+        double mae=0; size_t mismatch=0, uni=0;
+        for(size_t i=0;i<x.px.size();++i) {
+            mae+=std::abs(int(x.px[i])-int(y.px[i]));
+            if(i%4==3) {
+                bool a=x.px[i]>25,b=y.px[i]>25;
+                mismatch+=a!=b; uni+=a||b;
+            }
+        }
+        return std::pair<double,double>{mae/x.px.size(),100.*mismatch/std::max(size_t(1),uni)};
+    };
+    std::array<Canvas,4> raw;
+    raw[0]=b;
+    for(int i=1;i<4;++i) {
+        raw[i].resize(w,h);
+        raw[i].blitScaled(settle[i],false,1,false);
+    }
+    Canvas last=a, lastRaw=a, current;
+    current.resize(w,h);
+    double oldMae=0,oldOutline=0,newMae=0,newOutline=0;
+    for(int n=0;n<=12;++n) {
+        current.clear();
+        current.blitSprite(settle[n/4],false,1,false,SpriteXform{},&result,ReleasePoseOffset::strength(n/60.0));
+        auto oldStep=step(lastRaw,raw[n/4]),newStep=step(last,current);
+        oldMae=std::max(oldMae,oldStep.first); oldOutline=std::max(oldOutline,oldStep.second);
+        newMae=std::max(newMae,newStep.first); newOutline=std::max(newOutline,newStep.second);
+        lastRaw=raw[n/4]; std::swap(last,current);
+    }
+    if(newMae>oldMae+.02 || newOutline>oldOutline+.05) return {};
+    return result;
+}
+
+void Canvas::blitSprite(const RgbaImage& img, bool flipX, double alpha, bool plusLighter, const SpriteXform& xf,
+                        const ReleasePoseOffset* release, double strength) {
+    const bool warp = release && release->enabled && strength > 0;
+    const bool identity = xf.identity();
+    if (identity && !warp) {
         blitScaled(img, flipX, alpha, plusLighter);
         return;
     }
     if (img.w <= 0 || img.h <= 0 || w <= 0 || h <= 0) return;
     for (int y = 0; y < h; y++) {
         double ny = 1.0 - (y + 0.5) / h;
+        double rowX = 0, rowY = ny;
+        if (identity && warp) release->inverse(rowX,rowY,strength);
         for (int x = 0; x < w; x++) {
             double nx = (x + 0.5) / w;
-            double ox = nx, oy = ny;
-            inverseSprite(nx, ny, xf, ox, oy);
+            double ox = nx + rowX, oy = rowY;
+            if (!identity) {
+                inverseSprite(nx, ny, xf, ox, oy);
+                if (warp) release->inverse(ox, oy, strength);
+            }
             if (ox < 0 || oy < 0 || ox >= 1 || oy >= 1) continue;
             double u = ox * img.w - 0.5;
             if (flipX) u = img.w - 1 - u;
@@ -285,11 +403,11 @@ void drawEmoteBadge(Canvas& c, const std::string& glyph, double age, double dura
 void drawHoverBar(Canvas& c, int hoverIndex, bool passing) {
     c.clear();
     c.fillRoundRect(0.75, 0.75, c.w - 1.5, c.h - 1.5, 9, 19, 21, 18, 235);
-    c.strokeRoundRect(0.75, 0.75, c.w - 1.5, c.h - 1.5, 9, 1.2, 0xC6, 0xF6, 0x00, 217);
+    c.strokeRoundRect(0.75, 0.75, c.w - 1.5, c.h - 1.5, 9, 1.1, 159, 174, 159, 175);
     const char* glyphs[4] = {"menu", passing ? "passoff" : "pass", "hide", "power"};
     for (int i = 0; i < 4; i++) {
         double x = 4 + i * 34;
-        if (hoverIndex == i) c.fillRoundRect(x + 1, 3, 32, c.h - 6, 6, 0xC6, 0xF6, 0x00, 46);
+        if (hoverIndex == i) c.fillRoundRect(x + 1, 3, 32, c.h - 6, 6, 174, 196, 178, 55);
         uint8_t r = 240, g = 240, b = 240;
         if (i == 3) { r = 255; g = 115; b = 107; }
         else if (hoverIndex == i) { r = 0xC6; g = 0xF6; b = 0x00; }
@@ -301,7 +419,7 @@ void drawHoverBar(Canvas& c, int hoverIndex, bool passing) {
 void drawHintPill(Canvas& c, const std::string& text, bool battery, double batteryFrac) {
     c.clear();
     c.fillRoundRect(0.6, 0.6, c.w - 1.2, c.h - 1.2, 10, 19, 21, 18, 235);
-    c.strokeRoundRect(0.6, 0.6, c.w - 1.2, c.h - 1.2, 10, 1.1, 0xC6, 0xF6, 0x00, 210);
+    c.strokeRoundRect(0.6, 0.6, c.w - 1.2, c.h - 1.2, 10, 1.0, 159, 174, 159, 172);
     if (battery) {
         Canvas tmp; tmp.resize(18, 18);
         drawBatteryIcon(tmp, batteryFrac);

@@ -1,8 +1,17 @@
-# 架構地圖（0.9.4 內部重構）
+# 桌寵架構與技術選型
 
-這份只寫內部模組邊界。外部行為、偏好鍵、台詞檔、影格包與 CLI 維持 0.9.4。版號不升。回退點是 [`v0.9.4`](https://github.com/lamb-liver/dereqina-3d/releases/tag/v0.9.4)（`86f21f2`）。
+**目的**　讓角色在工作與遊戲之間陪伴玩家。碰她時能辨認回應，離開時不占用操作焦點。單一實例一次顯示一位角色，不登入也能互動、切換角色與使用手動提醒。
 
-macOS 仍是獨立 Swift，不編譯 `shared/`。Linux 與 Windows 繼續共用 `shared/`。
+## 為什麼這樣做
+
+| 選擇 | 理由與代價 |
+|---|---|
+| 離線預渲染透明 PNG，執行時播放影格與遮罩 | 讓常駐程式不必載入模型和骨架，三平台能播同一份動作。執行時只能選格、調整時序與銜接，無法直接求出新姿勢。大幅姿勢差不宜長時間混合，否則靴子和髮絲會出雙影。 |
+| 使用角色包資料描述角色 | 命中、步幅和落座由局部座標、遮罩與錨點決定。角色名、畫布中心和體型標籤都不能代替量測。背景驗證成功才切換，失敗保留目前角色與台詞。 |
+| macOS 用 Swift／AppKit，Windows 與 Linux 共用 C++ 規則 | 各平台保留透明視窗、焦點、系統選單及憑證庫的原生行為。Swift 不編譯 shared，因此雙擊、手勢和台詞要用同一組案例驗證兩套實作。 |
+| 本機偏好與憑證分開 | 讓帳號連動維持選用，保留既有識別碼及偏好鍵。持久憑證交給系統密鑰庫，回退不得復原已解除的連動。 |
+
+[角色行為](character-notes.md) · [角色包格式](character-pack.md) · [渲染規格](render-spec.md) · [驗收](acceptance.md) · [更新規劃](roadmap.md)
 
 ## 分層
 
@@ -15,20 +24,7 @@ macOS 仍是獨立 Swift，不編譯 `shared/`。Linux 與 Windows 繼續共用 
 
 時鐘與亂數仍由既有測試縫注入：macOS 走 `PetRuntime`，Linux／Windows 走 `Host` 與 `Companion.fakeClock`。
 
-## 重構前
-
-| 檔案 | 大約行數 | 混在一起的職責 |
-| --- | ---: | --- |
-| `macos/src/pet-main.swift` | 3164 | 狀態機、tick、抓放、氣泡、提醒、HoYoLAB、選單、避讓 |
-| `shared/companion.cpp` | 1553 | 讀包、偏好、移動、tick、繪製、連動、自測 |
-| `linux/src/main.cpp` | 1429 | Host、繪製、選單、設定、HoYoLAB、熱鍵、主迴圈 |
-| `windows/src/main_win.cpp` | 1468 | 同上，Win32 版 |
-| `macos/src/PetChrome.swift` | 756 | 向量圖示與懸停／氣泡視圖 |
-| `macos/src/Pet3DView.swift` | 484 | 繪製與滑鼠鍵盤 |
-
-0.8.6 已拆點擊、待機、選單。0.9.3 已把選句收成 `rules.hpp`／`Rules.swift`。這次繼續拆上帝檔，不重寫規則。
-
-## 重構後
+## 模組分工
 
 ### 共用 C++（Linux／Windows）
 
@@ -38,16 +34,22 @@ macOS 仍是獨立 Swift，不編譯 `shared/`。Linux 與 Windows 繼續共用 
 | `shared/dialogue_file.hpp` | 自訂台詞檔 |
 | `shared/pack.cpp`、`draw.cpp` | 影格包與軟體繪製 |
 | `shared/companion.hpp` | `Host` 與 `Companion` 狀態 |
-| `shared/companion_pack.cpp` | 讀包、外掛包、回到內建包 |
+| `shared/companion_pack.cpp` | 套用角色、重設動作、更新偏好與宿主通知 |
+| `shared/pack_loader.hpp`、`shared/companion_pack_loader.cpp` | 背景驗證、保留最新選擇、套用前複查路徑及角色 ID |
 | `shared/companion_prefs.cpp` | 偏好讀寫 |
 | `shared/companion.cpp` | 進入狀態、啟動、查詢 |
-| `shared/companion_motion.cpp` | 走路、窗沿、下落、跳躍 |
+| `shared/contact_clock.hpp`、`shared/gait_profiles.hpp` | 純步態時間／位移、依角色規格一次選擇校準曲線 |
+| `shared/clip_cache.hpp` | 影格快取淘汰；姿勢以唯讀 shared handle 持有影格 |
+| `shared/companion_motion.cpp` | 走路、窗沿、下落、跳躍的狀態切換及定位 |
+| `shared/desktop_layout.hpp` | 依視窗快照計算窗沿、遮擋、跨螢幕抓點與下落位置 |
 | `shared/companion_input.cpp` | 點擊、抓取、放下 |
 | `shared/companion_life.cpp` | 台詞、早安、提醒 |
 | `shared/companion_tick.cpp` | 主迴圈與狀態推進 |
 | `shared/companion_activity.cpp` | 遊戲避讓 |
-| `shared/companion_render.cpp` | 命中與繪製 |
-| `shared/companion_hoyolab.cpp` | HoYoLAB 連動 |
+| `shared/companion_render.cpp` | 建立命中與繪製共用的角色姿勢 |
+| `shared/sprite_pose.hpp`、`shared/panel_frame.hpp` | 角色混合及變形、陰影與提示合成、Windows 重繪判定 |
+| `shared/companion_hoyolab.cpp` | HoYoLAB 連動與世代驗證 |
+| `shared/note_requests.hpp` | 主執行緒持有回呼、目前帳號刷新與新帳號驗證各有獨立結果槽 |
 | `shared/companion_shell.cpp` | 選單命令 |
 | `shared/companion_recovery.cpp` | 自測、恢復、快捷鍵狀態 |
 
@@ -56,7 +58,9 @@ macOS 仍是獨立 Swift，不編譯 `shared/`。Linux 與 Windows 繼續共用 
 | 檔案 | 職責 |
 | --- | --- |
 | `macos/src/Rules.swift` | 與 `rules.hpp` 對齊的純規則 |
-| `macos/src/pet-main.swift` | `Companion3D` 儲存狀態、啟動與偏好 |
+| `macos/src/pet-main.swift` | `Companion3D` 儲存狀態、AppKit delegate 與恢復入口 |
+| `macos/src/CompanionStartup.swift`、`CompanionPreferences.swift` | 啟動順序與既有偏好載入 |
+| `macos/src/CompanionPack.swift` | 角色選擇、驗證與安裝套用 |
 | `macos/src/CompanionSimulation.swift` | tick、播放、狀態機 |
 | `macos/src/CompanionGrab.swift` | 抓放、摸頭、步態 |
 | `macos/src/CompanionChrome.swift` | 懸停列、氣泡、狀態列圖示 |
@@ -79,24 +83,17 @@ macOS 仍是獨立 Swift，不編譯 `shared/`。Linux 與 Windows 繼續共用 
 | `linux/src/linux_menu.cpp` | 系統匣選單 |
 | `linux/src/linux_settings.cpp` | 設定視窗 |
 | `linux/src/linux_hoyolab.cpp` | 連動表單 |
+| `linux/src/linux_note.cpp` | Secret Service 與受限時、可取消的 libcurl 請求 |
 | `linux/src/linux_hotkey.cpp` | 熱鍵與第二實例恢復 |
 | `linux/src/main.cpp` | 啟動與主迴圈 |
 | `windows/src/win_app.hpp` | `WinApp`／`WinHost` |
 | `windows/src/win_host.cpp` | Host、分層視窗、繪製 |
+| `windows/src/win_note.cpp` | WinHTTP 工作、主執行緒結果管理與關閉前取消 |
 | `windows/src/win_dialog.cpp` | 提示與 HoYoLAB 表單 |
 | `windows/src/win_menu.cpp` | 系統匣選單 |
 | `windows/src/win_input.cpp` | 視窗程序與熱鍵 |
 | `windows/src/main_win.cpp` | 啟動與訊息迴圈 |
 
-## 拆分理由
+## 改動時要維持的契約
 
-依單一職責與可測試邊界搬檔，方法本體不改。規則層本來就能在沒有 GTK／Win32／AppKit 主迴圈的情況下測。這次把 tick、移動、偏好、平台選單從上帝檔拿出來，之後改規則或改殼時比較不容易互相踩到。
-
-沒有為了拆而加空殼轉接。macOS 跨檔仍用模組內 `internal`；驗證腳本本來就讀這些成員。
-
-## 不變的外部契約
-
-- 互動與台詞規則維持 0.9.4
-- `pet.*`、`dialogue.txt`、`character.json`、`manifest.json`
-- `--self-test`、`--version`
-- 不減格、不新增外部依賴
+純規則可獨立測試。視窗層負責作業系統事件，繪製層只呈現狀態。保留既有 `pet.*`、`dialogue.txt`、`character.json`、`manifest.json`、`--self-test` 和 `--version`。若格式變更，在[發行指南](release.md)記錄舊版讀取、遷移與回退方式。

@@ -1,4 +1,5 @@
 #include "win_app.hpp"
+#include <commctrl.h>
 
 LRESULT CALLBACK panelProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (wmTaskbarCreated && msg == wmTaskbarCreated && gApp) {
@@ -58,14 +59,14 @@ LRESULT CALLBACK panelProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 LRESULT CALLBACK hoverProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_LBUTTONDOWN) {
         POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
-        int i = (p.x - 4) / 34;
+        int i = Product::hoverButtonAt(p.x, p.y);
         Product::hoverPress(gApp->pet.hoverMachine, i);
         SetCapture(hwnd);
         return 0;
     }
     if (msg == WM_LBUTTONUP) {
         POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
-        int i = (p.x - 4) / 34;
+        int i = Product::hoverButtonAt(p.x, p.y);
         RECT rc; GetClientRect(hwnd, &rc);
         bool inside = p.x >= 0 && p.y >= 0 && p.x < rc.right && p.y < rc.bottom;
         int activated = Product::hoverRelease(gApp->pet.hoverMachine, i, inside);
@@ -73,7 +74,10 @@ LRESULT CALLBACK hoverProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (activated == 0) showMenu(hwnd);
         else if (activated == 1) gApp->pet.togglePass();
         else if (activated == 2) gApp->pet.toggleHide();
-        else if (activated == 3) PostQuitMessage(0);
+        else if (activated == 3 &&
+            MessageBoxW(nullptr, L"結束桌寵將停止提醒。若只是暫時隱藏，請使用「收起」。",
+                        L"結束桌寵？", MB_OKCANCEL | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDOK)
+            PostQuitMessage(0);
         return 0;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
@@ -89,9 +93,7 @@ LRESULT CALLBACK trayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     if (msg == WM_NOTE) {
-        auto* pack = reinterpret_cast<std::tuple<std::function<void(bool, ZZZNote, std::string)>, bool, ZZZNote, std::string>*>(lp);
-        std::get<0>(*pack)(std::get<1>(*pack), std::get<2>(*pack), std::get<3>(*pack));
-        delete pack;
+        gApp->notes.poll();
         return 0;
     }
     if (msg == WM_HOTKEY) {
@@ -113,6 +115,15 @@ LRESULT CALLBACK trayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_TIMER) {
         // KillTimer does not remove WM_TIMER messages already in the queue.
         if (wp != activityId && (wp != animationId || !gApp->animationTimer)) return 0;
+        auto& selecting = gApp->pet;
+        selecting.pollPack();
+        if (selecting.manualPackPending && selecting.packProgress.empty()) {
+            selecting.manualPackPending = false;
+            if (!selecting.packError.empty()) {
+                auto text = W(selecting.packError) + L"\n\n已保留原角色。請從「角色」重新選擇資料夾。";
+                MessageBoxW(hwnd, text.c_str(), L"未更換角色", MB_OK | MB_ICONWARNING);
+            }
+        }
         static double lastTick = 0;
         static std::vector<double> tickMs;
         double now = mono();
@@ -125,13 +136,14 @@ LRESULT CALLBACK trayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (wp == activityId) {
             // Reminders, timed hiding and fullscreen detection must survive suspension.
+            gApp->notes.poll();
             gApp->pet.refreshActivity();
             gApp->syncAnimationTimer();
             if (!gApp->animationTimer) lastTick = 0;
         } else {
             if (gApp->quitAfter > 0 && lastTick > 0) tickMs.push_back((now - lastTick) * 1000.0);
             lastTick = now;
-            gApp->pet.tick();
+            gApp->host.animationTick();
         }
         if (gApp->talking && IsWindowVisible(gApp->hint)) {
             auto& surface = gApp->hintSurf;
@@ -155,6 +167,7 @@ LRESULT CALLBACK trayProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (gApp->recoverEvent && WaitForSingleObject(gApp->recoverEvent, 0) == WAIT_OBJECT_0)
             showRecovery(gApp);
         if (gApp->quitAfter > 0 && now - gApp->start >= gApp->quitAfter) {
+            if (tickMs.empty()) std::fprintf(stderr, "tick n=0 timer=%d shielded=%d refuge=%d\n", int(gApp->animationTimer), int(gApp->pet.shielded.value_or(false)), int(gApp->pet.refuge.has_value()));
             if (!tickMs.empty()) {
                 auto gaps = tickMs;
                 std::sort(gaps.begin(), gaps.end());
@@ -269,15 +282,4 @@ bool captureHotkey(WinApp* app, bool pass) {
         }
     }
     return false;
-}
-
-void showRecovery(WinApp* app) {
-    std::wstring text = W(app->pet.recoverySummary());
-    if (!app->hotkeyError.empty()) text += L"\n" + W(app->hotkeyError);
-    int cmd = MessageBoxW(app->trayWnd, (text + L"\n\n是：顯示角色\n否：恢復互動\n取消：關閉此提示").c_str(),
-                          L"德蕾琪娜 3D · 恢復控制", MB_YESNOCANCEL | MB_ICONINFORMATION);
-    if (cmd == IDYES && !app->pet.recoverShowCharacter())
-        MessageBoxW(app->trayWnd, W(app->pet.recoverySummary()).c_str(), L"仍在避讓", MB_OK | MB_ICONINFORMATION);
-    else if (cmd == IDNO && !app->pet.recoverInteraction())
-        MessageBoxW(app->trayWnd, W(app->pet.recoverySummary()).c_str(), L"仍在穿透", MB_OK | MB_ICONINFORMATION);
 }

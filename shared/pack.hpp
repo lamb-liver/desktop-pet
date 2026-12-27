@@ -1,5 +1,7 @@
 #pragma once
 #include "physics.hpp"
+#include "clip_cache.hpp"
+#include "release_pose.hpp"
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -60,8 +62,8 @@ public:
     std::string characterVersion;
     HitZones hitZones;
     std::vector<CharacterZone> characterZones;
-    std::string packDialogue;
-    const int maxCachedClips = 4;
+    std::string packDialogue, dialogueWarning;
+    static constexpr int maxCachedClips = ClipCache::capacity;
     bool hasPoses = false;
     bool externalGrab = false;
     bool hasDragWind() const {
@@ -71,8 +73,15 @@ public:
     std::string error;
     std::vector<int> croppedFrames;
     int specCount() const { return int(snapshots.size()); }
+    bool matchesGait(const char* id, int frames, bool loop) const {
+        auto it=snapshots.find(id);
+        if (it==snapshots.end()) return false;
+        const auto& spec=it->second.spec;
+        return spec.frames==frames && spec.loop==loop && spec.fps==15;
+    }
     bool hasRightGait() const { return hasClip("rightstart") && hasClip("rightwalk") && hasClip("rightstop"); }
     bool hasClip(const std::string& id) const { return snapshots.count(id) != 0; }
+    ReleasePoseOffset releasePoseFor(const std::string& clip, int phase) const;
     int cachedClipCount();
     int stretchLimit() const;
     bool stretchEnabled() const;
@@ -80,7 +89,9 @@ public:
 
     bool load(const std::string& packDir, const std::string& extrasDir);
     void adopt(PetPack& other);
-    LoadedClip& clip(const std::string& id);
+    ClipHandle acquire(const std::string& id);
+    // Short-lived borrowed view; use acquire across another lookup or trim.
+    const LoadedClip& clip(const std::string& id) { return *acquire(id); }
     void prefetch(const std::string& id);
     void setActiveClip(const std::string& id);
     void trimCache();
@@ -94,14 +105,12 @@ public:
 
 private:
     std::map<std::string, Snapshot> snapshots;
-    std::map<std::string, LoadedClip> cache;
-    std::vector<std::string> lruOrder;
-    std::vector<std::string> pinned{"idle"};
+    std::map<std::string,std::vector<ReleasePoseOffset>> releasePoses;
+    void loadReleasePoses(const std::string& root);
+    ClipCache cache;
     std::map<std::string, bool> failed;
     std::mutex mu;
     bool decodeInto(const std::string& id, LoadedClip& out);
-    void touchLocked(const std::string& id);
-    void evictLocked();
 };
 
 inline const CharacterZone* matchCharacterZone(double x, double y, bool seated, const std::vector<CharacterZone>& zones) {
@@ -121,6 +130,36 @@ inline PetTouch touchPack(double x, double y, bool seated, const PetPack& pack) 
         return PetTouch::Coat;
     }
     return touchZone(x, y, seated, pack.hitZones);
+}
+
+// Head gestures obey explicit pack actions, not the display name of a zone.
+inline bool headPatPack(double x, double y, bool seated, const PetPack& pack) {
+    if (!pack.characterZones.empty()) {
+        auto* zone = matchCharacterZone(x, y, seated, pack.characterZones);
+        return zone && zone->action == "headPat";
+    }
+    return headPatZone(touchZone(x, y, seated, pack.hitZones));
+}
+
+// Explicit zone clips are optional. A body tap is an acknowledgement,
+// not a request for a full greeting animation.
+inline std::string tapAction(PetTouch zone, bool seated, const PetPack& pack) {
+    if (seated) {
+        const char* id = (zone == PetTouch::LeftShoe || zone == PetTouch::RightShoe) ? "swing" : "seatpat";
+        return pack.hasClip(id) ? id : "";
+    }
+    if (zone == PetTouch::Coat) return {};
+    const char* id = touchReply(zone);
+    return pack.hasClip(id) ? id : "";
+}
+
+inline const char* tapGlyph(PetTouch zone) {
+    switch (zone) {
+    case PetTouch::LeftShoe: case PetTouch::RightShoe: return "!";
+    case PetTouch::Head: case PetTouch::Beret: case PetTouch::Shoulder: return "✦";
+    case PetTouch::Coat: return "♪";
+    }
+    return "♪";
 }
 
 inline std::string touchDialogueKey(double x, double y, bool seated, const PetPack& pack) {

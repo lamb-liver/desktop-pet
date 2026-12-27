@@ -1,3 +1,4 @@
+#include "contact_clock.hpp"
 #include "companion.hpp"
 #include "motion.hpp"
 #include "rules.hpp"
@@ -28,6 +29,7 @@ void Companion::tick() {
     double dt = playback;
     previousTime = now;
     if (menuOpen) return;
+    flushDeferredWidth();
     maybeShowIntro(now);
     motionClock = now;
     life.tick(dt);
@@ -38,29 +40,34 @@ void Companion::tick() {
         if (walking() && mode == CompanionMode::Free) enterState(PetState::StopWalk, "stop", now);
     }
     dragTilt = sway.angle;
-    if (deferredWalk && state == PetState::Idle && turnWait > 0) {
-        turnWait -= dt;
-        if (turnWait <= 0) {
-            double goal = *deferredWalk;
-            cancelPendingTurn();
-            facingLeft = pendingWalkLeft;
-            turnGate.snap(facingLeft);
-            planWalk(goal, screen.visible, now);
-        }
+    if (deferredWalk && state == PetState::Idle && deferredWalk->ready(dt)) {
+        const auto turn = *deferredWalk;
+        cancelPendingTurn();
+        facingLeft = turn.left;
+        turnGate.snap(facingLeft);
+        planWalk(turn.goal, screen.visible, now);
     }
     if (held) {
         if (dragged) updateHeldPose(now);
         else if (canClick() && pack.hasPoses && !seat) {
-            LoadedClip& look = pack.clip("look");
-            if (look.spec.id == "look") setSample(look, std::min(look.spec.frames - 1, 2), false);
+            auto lookHandle = pack.acquire("look");
+            const auto& look = *lookHandle;
+            if (look.spec.id == "look") setSample(lookHandle, std::min(look.spec.frames - 1, 2), false);
         }
         host->setPassThrough(false);
         host->requestRedraw();
         return;
     }
     std::string asset = playbackID(activeClipID);
-    LoadedClip& clip = pack.clip(asset);
-    if (drop || hop) clipTime += std::min(playback, 0.05);
+    auto clipHandle = pack.acquire(asset);
+    const auto& clip = *clipHandle;
+    const bool sync = state == PetState::Walk && walkGoal && contactClock();
+    Gait::Step step{};
+    if (sync) {
+        step = Gait::advance(*contactClock(), walkElapsed, dt, walkCycles, facingLeft);
+        clipTime = step.elapsed;
+    }
+    else if (drop || hop) clipTime += std::min(playback, 0.05);
     else if (state == PetState::StartWalk || state == PetState::StopWalk) clipTime += dt;
     else if (state == PetState::Walk) clipTime += dt * stridePlaybackRate(walkSpeed, strideSpeed());
     else clipTime += playback;
@@ -76,11 +83,15 @@ void Companion::tick() {
         double last = 2 * end + hold;
         finished = t >= last;
         frameIndex = int(std::lround(std::max(0.0, std::min(end, std::min(t, last - t)))));
+    } else if (sync) {
+        frameIndex = step.sample % clip.spec.frames;
     } else if (clip.spec.loop) {
         frameIndex = (phaseOffset + int(std::fmod(clipTime, dur) * clip.spec.fps)) % std::max(1, clip.spec.frames);
     } else {
-        finished = clipTime >= dur;
-        frameIndex = std::min(clip.spec.frames - 1, int(clipTime * clip.spec.fps));
+        const bool locked = (state == PetState::StartWalk || state == PetState::StopWalk) && contactClock();
+        int sample = locked ? Gait::frame(clipTime) : int(clipTime * clip.spec.fps);
+        finished = locked ? sample >= clip.spec.frames : clipTime >= dur;
+        frameIndex = std::min(clip.spec.frames - 1, sample);
     }
     if (prevShown) {
         crossfadeElapsed += playback;
@@ -91,12 +102,13 @@ void Companion::tick() {
         }
     }
     bool flip = !pack.hasRightGait() && !facingLeft && (activeClipID == "start" || activeClipID == "walk" || activeClipID == "stop");
-    setSample(clip, frameIndex, flip);
+    setSample(clipHandle, frameIndex, flip);
     if (releaseBridge) {
         double progress = *releaseBridge == "settle" ? clipTime * 15 / 9 : clipTime / std::max(0.01, drop ? drop->contactTime() : 0.01);
         if (progress < 1) {
-            LoadedClip& b = pack.clip(*releaseBridge);
-            if (b.spec.id == *releaseBridge) setSample(b, std::min(b.spec.frames - 1, int(progress * b.spec.frames)), false);
+            auto bHandle = pack.acquire(*releaseBridge);
+            const auto& b = *bHandle;
+            if (b.spec.id == *releaseBridge) setSample(bHandle, std::min(b.spec.frames - 1, int(progress * b.spec.frames)), false);
         } else releaseBridge.reset();
     }
     Pt cursor = host->cursor();
@@ -116,18 +128,20 @@ void Companion::tick() {
             bool inhale = index < 45 && breath >= 0.5;
             std::string name = inhale ? "breath" : "gaze";
             int pose = inhale && breath > 1.5 ? index + 45 : index;
-            LoadedClip& gaze = pack.clip(name);
-            if (gaze.spec.id == name) setSample(gaze, pose, false);
+            auto gazeHandle = pack.acquire(name);
+            const auto& gaze = *gazeHandle;
+            if (gaze.spec.id == name) setSample(gazeHandle, pose, false);
         } else social.watching = 0;
         // Leaving gaze keeps clipTime so idle breathing does not restart.
     }
     if (anticipation && state == PetState::Idle && canClick()) {
-        LoadedClip& c = pack.clip("look");
-        if (c.spec.id == "look") setSample(c, std::min(c.spec.frames - 1, 3), false);
+        auto cHandle = pack.acquire("look");
+        const auto& c = *cHandle;
+        if (c.spec.id == "look") setSample(cHandle, std::min(c.spec.frames - 1, 3), false);
     }
     if (!emoteGlyph.empty()) {
         emoteAge += playback;
-        if (emoteAge >= emoteDuration) emoteGlyph.clear();
+        if (emoteAge >= emoteDuration) { emoteGlyph.clear(); lastDrawnIndex = -1; }
     }
     if (singleTapUntil > 0 && now >= singleTapUntil) confirmTap();
     if (hoyolabLinked) {
@@ -151,9 +165,11 @@ void Companion::tick() {
     int fadeKey = int(crossfade * 40);
     int tiltKey = int(dragTilt * 10);
     int squashKey = int(squash.scaleY * 100);
-    bool poseChanged = shownIndex != lastDrawnIndex || fadeKey != lastDrawnFade || tiltKey != lastDrawnTilt ||
+    int releaseWarpKey=int(releasePoseStrength()*100);
+    bool poseChanged = releaseWarpKey != lastDrawnReleaseWarp || shownIndex != lastDrawnIndex || fadeKey != lastDrawnFade || tiltKey != lastDrawnTilt ||
                        squashKey != lastDrawnSquash || shownFlip != lastDrawnFlip || !emoteGlyph.empty();
     if (poseChanged) {
+        lastDrawnReleaseWarp=releaseWarpKey;
         lastDrawnIndex = shownIndex;
         lastDrawnFade = fadeKey;
         lastDrawnTilt = tiltKey;
@@ -177,8 +193,8 @@ void Companion::tick() {
     if (handlePetting(cursor, now)) return;
     if (strokesEnabled && canClick() && state == PetState::Idle && !seat && singleTapUntil <= 0 && position.contains(cursor.x, cursor.y) &&
         Polish::pettingAllowed(true, host->buttons() != 0, host->buttons() != 0, lastCursorSpeed, pettingDwell)) {
-        double ly = (cursor.y - position.y) / panelH();
-        if (ly >= 0.79 && ly <= 0.99 && visibleAlpha({cursor.x - position.x, cursor.y - position.y}) * 255 > pack.manifest.alphaThreshold) {
+        double lx = (cursor.x - position.x) / panelW(), ly = (cursor.y - position.y) / panelH();
+        if (headPatPack(lx, ly, false, pack) && visibleAlpha({cursor.x - position.x, cursor.y - position.y}) * 255 > pack.manifest.alphaThreshold) {
             if (auto response = strokes.sample((cursor.x - position.x) / panelW(), now)) {
                 if (canClick()) { social.contact(now); savePrefs(); }
                 std::string reply = *response;
@@ -214,7 +230,7 @@ void Companion::tick() {
                 if (complete) nextSwing = companionRnd(5.5, 11);
                 if (complete && activeClipID == "seattilt") nextSeattilt = now + 22;
                 int phase = 0;
-                LoadedClip& perch = pack.clip("perch");
+                const auto& perch = pack.clip("perch");
                 if (complete && activeClipID == "seatpat" && pack.hasPoses && perch.spec.frames > 24) phase = 24;
                 enterState(PetState::Perched, "perch", now, phase);
             }
@@ -292,24 +308,35 @@ void Companion::tick() {
         double ease = walkEaseFactor(walkElapsed, remainingTime);
         double edgeRemain = facingLeft ? position.x - area.minX() : area.maxX() - panelW() - position.x;
         if (walkGoal) edgeRemain = std::min(edgeRemain, std::abs(*walkGoal - position.x));
-        double factor = std::max(0.16, ease * edgeApproachFactor(edgeRemain, panelW()));
+        // Start and stop already contain acceleration. A second ramp here
+        // would hold the first walking pose for several hundred milliseconds.
+        double factor = sync ? 1.0 : std::max(0.16, ease * edgeApproachFactor(edgeRemain, panelW()));
         walkSpeed = strideSpeed() * factor;
-        walkElapsed = std::min(travelTime, walkElapsed + dt * factor);
-        position.x = clampd(walkOrigin + sign * walkSpan * (walkElapsed / std::max(0.001, travelTime)), area.minX(), area.maxX() - panelW());
-        host->place(position);
+        walkElapsed = sync ? step.elapsed : std::min(travelTime, walkElapsed + dt * factor);
+        double travel = sync ? step.distance * panelW() / pack.manifest.frameWidth
+                             : walkSpan * (walkElapsed / travelTime);
+        double x = clampd(walkOrigin + sign * travel, area.minX(), area.maxX() - panelW());
+        if (x != position.x) {
+            position.x = x;
+            host->place(position);
+        }
+        if (sync && deferredWalk && !Gait::late(frameIndex)) {
+            enterState(PetState::StopWalk, "stop", now);
+            break;
+        }
         walkCyclesDone = int(walkElapsed / 0.6);
         int cyclesLeft = std::max(0, walkCycles - walkCyclesDone);
-        if (!midWalkPaused && !visit && walkCyclesDone >= 1 && cyclesLeft >= 1 &&
+        if (!deferredWalk && !midWalkPaused && !visit && walkCyclesDone >= 1 && cyclesLeft >= 1 &&
             companionRnd(0, 1) < midWalkPauseChance(life.mood, walkCyclesDone, cyclesLeft) * dt * 1.8) {
             midWalkPaused = true;
             enterState(PetState::StopWalk, "stop", now);
             break;
         }
-        if (walkElapsed >= travelTime) enterState(PetState::StopWalk, "stop", now);
+        if (walkElapsed >= travelTime - (sync ? 1e-8 : 0)) enterState(PetState::StopWalk, "stop", now);
         break;
     }
     case PetState::Idle:
-        if (deferredWalk || turnWait > 0) return;
+        if (deferredWalk) return;
         if (!canAutonomous() || singleTapUntil > 0 || strokes.awaitingReturn(now)) return;
         if (canAutonomous()) {
             social.away += dt;
@@ -378,7 +405,7 @@ bool Companion::handlePetting(Pt cursor, double now) {
     double nx = (cursor.x - position.x) / panelW();
     double ny = (cursor.y - position.y) / panelH();
     bool over = visibleAlpha({cursor.x - position.x, cursor.y - position.y}) * 255 > pack.manifest.alphaThreshold;
-    auto reply = petting.sample(nx, ny, now, over, false);
+    auto reply = petting.sample(nx, ny, now, over && !headPatPack(nx, ny, false, pack), false);
     if (!reply) return false;
     social.contact(now);
     savePrefs();

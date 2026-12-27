@@ -9,13 +9,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     for (int i = 1; i < argc; i++) {
         std::wstring a = argv[i];
         if (a == L"--self-test" || a == L"--check-masks") selfTest = true;
-        else if (a == L"--version") { std::printf("DereqinaPet %s (Windows)\n", DEREQINA_VERSION); return 0; }
+        else if (a == L"--version") { std::printf("DesktopPet %s (Windows)\n", DEREQINA_VERSION); return 0; }
         else if (a == L"--pack" && i + 1 < argc) packW = argv[++i];
         else if (a == L"--extras" && i + 1 < argc) extrasW = argv[++i];
         else if (a == L"--quit-after" && i + 1 < argc) quitAfter = _wtof(argv[++i]);
         else if (a == L"--hint-check") hintCheck = true;
     }
     LocalFree(argv);
+    const bool bundled = packW.empty() && extrasW.empty();
     std::wstring dir = exeDir();
     if (packW.empty()) {
         if (dirExists(dir + L"\\pack")) packW = dir + L"\\pack";
@@ -54,6 +55,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         return 0;
     }
 
+    struct ShellApartment {
+        HRESULT result = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        ~ShellApartment() { if (SUCCEEDED(result)) CoUninitialize(); }
+    } apartment;
     WinApp app;
     gApp = &app;
     app.host.app = &app;
@@ -61,27 +66,22 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     app.mutex = mutex;
     app.recoverEvent = recover;
     app.pet.platform = Safety::Platform::Windows;
+    app.pet.useContactClock = bundled;
     app.quitAfter = quitAfter;
     app.hintCheck = hintCheck;
     app.start = mono();
     if (!app.pet.loadPack(U(packW), U(extrasW))) {
-        MessageBoxW(nullptr, W(app.pet.pack.error).c_str(), L"無法開啟影格包", MB_ICONERROR);
+        MessageBoxW(nullptr, W(app.pet.packError).c_str(), L"無法開啟影格包", MB_ICONERROR);
         return 1;
     }
     app.pet.loadPrefs(app.host.configDir() + "\\settings.json");
     app.pet.loadDialoguePreferences();
-    if (app.pet.packFallbackNotice) {
-        int choice = MessageBoxW(nullptr, W(Polish::packFallbackMessage(app.pet.packError)).c_str(),
-                                 L"影格包無法使用", MB_YESNO | MB_ICONWARNING);
-        if (choice == IDYES) app.pet.restoreBuiltinPack();
-        else app.pet.restoreBuiltinPack();
-        app.pet.packFallbackNotice = false;
-    }
+    if (app.pet.packFallbackNotice && !probe) resolveStartupPack(app.pet);
     app.pet.start(mono());
 
-    app.panel = makeLayered(L"Dereqina3DPanel", L"德蕾琪娜 3D", panelProc);
-    app.hover = makeLayered(L"Dereqina3DHover", L"德蕾琪娜工具列", hoverProc);
-    app.hint = makeLayered(L"Dereqina3DHint", L"德蕾琪娜提示", DefWindowProcW);
+    app.panel = makeLayered(L"Dereqina3DPanel", L"桌寵", panelProc);
+    app.hover = makeLayered(L"Dereqina3DHover", L"桌寵工具列", hoverProc);
+    app.hint = makeLayered(L"Dereqina3DHint", L"桌寵提示", DefWindowProcW);
     app.host.place(app.pet.position);
     ShowWindow(app.panel, SW_SHOWNOACTIVATE);
 
@@ -108,7 +108,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     app.pet.refreshActivity();
     app.syncAnimationTimer();
     if (!app.trayWnd || !SetTimer(app.trayWnd, activityId, 1000, nullptr)) {
-        MessageBoxW(app.panel, L"無法啟動背景計時器，請重新開啟桌寵。", L"德蕾琪娜", MB_ICONERROR);
+        MessageBoxW(app.panel, L"無法啟動背景計時器，請重新開啟桌寵。", L"桌寵", MB_ICONERROR);
         PostQuitMessage(1);
     }
     MSG msg{};
@@ -116,6 +116,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+    app.notes.close();
     KillTimer(app.trayWnd, animationId);
     KillTimer(app.trayWnd, activityId);
     if (app.quitAfter <= 0) app.pet.savePrefs();

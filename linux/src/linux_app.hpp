@@ -4,8 +4,6 @@
 #include <gdk/gdkx.h>
 #include <X11/Xlib.h>
 #include <X11/keysym.h>
-#include <curl/curl.h>
-#include <libsecret/secret.h>
 #include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -20,10 +18,9 @@
 #include <fstream>
 #include <optional>
 #include <string>
-#include <thread>
-#include <tuple>
 #include <vector>
 #include "../../shared/companion.hpp"
+#include "../../shared/note_requests.hpp"
 #include "../../shared/draw.hpp"
 #include "../../shared/product.hpp"
 #include "../../shared/safety.hpp"
@@ -87,21 +84,28 @@ inline std::string packsDir() {
     return dir;
 }
 
-inline const SecretSchema kSchema = {
-    "local.dereqina3d.hoyolab", SECRET_SCHEMA_NONE,
-    {{"account", SECRET_SCHEMA_ATTRIBUTE_STRING}, {nullptr, SECRET_SCHEMA_ATTRIBUTE_STRING}},
-    0, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
-
 struct LinuxHost;
 
 struct LinuxApp {
     LinuxHost* host = nullptr;
     Companion pet;
+    NoteRequestManager notes;
     GtkWidget* panel = nullptr;
     GtkWidget* hover = nullptr;
     GtkWidget* hint = nullptr;
     GtkStatusIcon* tray = nullptr;
     GtkWidget* menu = nullptr;
+    GtkWidget* settingsWindow = nullptr;
+    GtkWidget* settingsReminderStatus = nullptr;
+    GtkWidget* settingsReminderCancel = nullptr;
+    GtkWidget* settingsPackStatus = nullptr;
+    GtkWidget* settingsSizeStatus = nullptr;
+    GtkWidget* settingsSizeSpin = nullptr;
+    bool settingsUpdating = false;
+    bool ownWindowOverlap = false;
+    GtkWidget* settingsHoyoStatus = nullptr;
+    GtkWidget* settingsHoyoButton = nullptr;
+    GtkWidget* settingsHoyoUnlink = nullptr;
     cairo_surface_t* frame = nullptr;
     Canvas canvas;
     X11Scanner scan;
@@ -112,7 +116,8 @@ struct LinuxApp {
     int hoverIndex = -1;
     int hoverPressed = -1;
     std::string hintText;
-    double hintUntil = 0;
+    double hintUntil = 0, hintSeconds = 0;
+    bool hintDeferredForMenu = false;
     int hintWidth = 240;
     bool talking = false;
     bool dialogueFont = false;
@@ -120,9 +125,41 @@ struct LinuxApp {
     double hintFrac = 1;
     guint tickId = 0, scanId = 0;
     int recoverFd = -1;
+    guint recoverWatch = 0, recoverIdle = 0;
+    GtkWidget* recoveryWindow = nullptr;
+    Atom recoveryAtom = None;
+    Window recoveryOwner = None;
     bool passHotkeyLive = false, hideHotkeyLive = false;
     std::string hotkeyError;
-    std::vector<std::string> menuPackIds;
+    std::vector<PackListing> menuPacks;
+    guint packTimer = 0;
+    ~LinuxApp() { if (packTimer) g_source_remove(packTimer); }
+    void watchPack() {
+        if (packTimer) return;
+        packTimer = g_timeout_add(33, +[](gpointer data) -> gboolean {
+            auto* app = static_cast<LinuxApp*>(data);
+            app->pet.pollPack();
+            if (app->pet.packLoader.busy()) return G_SOURCE_CONTINUE;
+            app->packTimer = 0;
+            if (app->pet.manualPackPending) {
+                app->pet.manualPackPending = false;
+                if (!app->pet.packError.empty()) {
+                    GtkWidget* err = gtk_message_dialog_new(nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_ERROR,
+                        GTK_BUTTONS_NONE, "%s", Polish::packFallbackMessage(app->pet.packError).c_str());
+                    gtk_dialog_add_button(GTK_DIALOG(err), "回到內建素材", GTK_RESPONSE_ACCEPT);
+                    gtk_dialog_add_button(GTK_DIALOG(err), "關閉", GTK_RESPONSE_CANCEL);
+                    if (gtk_dialog_run(GTK_DIALOG(err)) == GTK_RESPONSE_ACCEPT) app->selectBuiltin();
+                    gtk_widget_destroy(err);
+                }
+            }
+            return G_SOURCE_REMOVE;
+        }, this);
+    }
+    void selectPack(const PackListing& item) {
+        pet.requestPack(item);
+        watchPack();
+    }
+    void selectBuiltin() { selectPack(pet.builtinListing()); }
 };
 
 struct LinuxHost : Host {
@@ -188,24 +225,8 @@ struct LinuxHost : Host {
         }
         return out;
     }
-    std::optional<int> frontPid() override {
-        auto a = app->scan.active();
-        if (!a) return std::nullopt;
-        auto pid = app->scan.cards(*a, "_NET_WM_PID");
-        if (pid.empty()) return std::nullopt;
-        return int(pid[0]);
-    }
-    bool frontIsSystem() override {
-        auto a = app->scan.active();
-        if (!a) return true;
-        XClassHint hint{};
-        std::string cls;
-        if (XGetClassHint(app->dpy, *a, &hint)) {
-            if (hint.res_class) { cls = hint.res_class; XFree(hint.res_class); }
-            if (hint.res_name) XFree(hint.res_name);
-        }
-        return GameShield::systemOwners().count(GameShield::lower(cls)) > 0;
-    }
+    std::optional<int> frontPid() override { return app->scan.frontInfo().pid; }
+    bool frontIsSystem() override { return app->scan.frontInfo().system; }
     bool classifyGame(const ActivityWindow& w) override { return w.game; }
     bool onBattery() override {
         for (int i = 0; i < 4; i++) {
@@ -238,7 +259,8 @@ struct LinuxHost : Host {
             gtk_widget_show_all(app->panel);
             if (GdkWindow* gw = gtk_widget_get_window(app->panel)) {
                 gdk_window_show(gw);
-                gdk_window_raise(gw);
+                if (app->ownWindowOverlap) gdk_window_lower(gw);
+                else gdk_window_raise(gw);
             }
             place(app->pet.position);
         } else {
@@ -291,109 +313,40 @@ struct LinuxHost : Host {
             gtk_window_move(GTK_WINDOW(app->hint), int(box->x), int(app->rootH - box->maxY()));
         }
         app->hintUntil = mono() + seconds;
+        app->hintSeconds = seconds;
+        app->hintDeferredForMenu = app->pet.menuOpen;
         app->hintWidth = width;
         gtk_window_resize(GTK_WINDOW(app->hint), width, 30);
         app->dialogueFont = glyph == "dialogue";
         app->hintText = text;
         app->hintBattery = battery;
         app->hintFrac = frac;
-        gtk_widget_show(app->hint);
+        if (!app->hintDeferredForMenu) gtk_widget_show(app->hint);
+        else gtk_widget_hide(app->hint);
         shapePass(app->hint, true);
         gtk_widget_queue_draw(app->hint);
     }
     void announcePass(bool passing) override {
-        std::string how = "系統匣選單恢復";
+        std::string how = "再次啟動程式恢復";
         auto pass = app->pet.advertisedPassShortcut();
         if (!pass.empty()) how = pass + "、" + how;
-        else if (app->pet.hoverChrome) how = "懸停工具列或" + how;
+        if (app->tray && gtk_status_icon_is_embedded(app->tray)) how += "，或從系統匣恢復";
         showHint(passing ? "穿透中 · " + how : "已恢復互動", "info", passing ? 3 : 1.6, false, 1);
     }
     void syncChrome() override;
     std::string configDir() override { return ::configDir(); }
     std::string packsDir() override { return ::packsDir(); }
-    bool secretRead(const std::string& account, std::string& value) override {
-        GError* err = nullptr;
-        gchar* pw = secret_password_lookup_sync(&kSchema, nullptr, &err, "account", account.c_str(), nullptr);
-        if (err) { g_error_free(err); return false; }
-        if (!pw) return false;
-        value = pw;
-        secret_password_free(pw);
-        return true;
-    }
-    bool secretWrite(const std::string& account, const std::string& value) override {
-        GError* err = nullptr;
-        gboolean ok = secret_password_store_sync(&kSchema, SECRET_COLLECTION_DEFAULT, "Dereqina HoYoLAB",
-                                                 value.c_str(), nullptr, &err, "account", account.c_str(), nullptr);
-        if (err) { g_error_free(err); return false; }
-        return ok;
-    }
-    bool secretDelete(const std::string& account, std::string& error) override {
-        GError* err = nullptr;
-        gboolean ok = secret_password_clear_sync(&kSchema, nullptr, &err, "account", account.c_str(), nullptr);
-        if (err) {
-            error = err->message ? err->message : "無法刪除登入憑證，請稍後再試。";
-            if (Safety::looksSensitive(error)) error = "無法刪除登入憑證，請稍後再試。";
-            g_error_free(err);
-            return false;
-        }
-        (void)ok;  // Secret Service treats a missing item as a successful clear.
-        GError* verifyErr = nullptr;
-        gchar* leftover = secret_password_lookup_sync(&kSchema, nullptr, &verifyErr, "account", account.c_str(), nullptr);
-        if (verifyErr) {
-            error = verifyErr->message ? verifyErr->message : "無法確認登入憑證已刪除，請稍後再試。";
-            if (Safety::looksSensitive(error)) error = "無法確認登入憑證已刪除，請稍後再試。";
-            g_error_free(verifyErr);
-            if (leftover) secret_password_free(leftover);
-            return false;
-        }
-        if (leftover) {
-            secret_password_free(leftover);
-            error = "登入憑證仍在密鑰庫中，請稍後再試。";
-            return false;
-        }
-        error.clear();
-        return true;
-    }
+    bool secretRead(const std::string& account, std::string& value) override;
+    bool secretWrite(const std::string& account, const std::string& value) override;
+    bool secretDelete(const std::string& account, std::string& error) override;
     void httpGetNote(const std::string& role, const std::string& server, const std::string& uid,
-                     const std::string& token, std::function<void(bool, ZZZNote, std::string)> done) override {
-        std::thread([=] {
-            std::string url = "https://sg-act-public-api.hoyolab.com/event/game_record_zzz/api/zzz/note?server=" + server + "&role_id=" + role;
-            CURL* c = curl_easy_init();
-            std::string body;
-            auto write = [](char* p, size_t s, size_t n, void* u) {
-                static_cast<std::string*>(u)->append(p, s * n);
-                return s * n;
-            };
-            struct curl_slist* hdr = nullptr;
-            std::string cookie = "Cookie: ltuid_v2=" + uid + "; ltoken_v2=" + token;
-            std::string ds = "DS: " + hoyolabDS();
-            hdr = curl_slist_append(hdr, cookie.c_str());
-            hdr = curl_slist_append(hdr, "x-rpc-client_type: 5");
-            hdr = curl_slist_append(hdr, "x-rpc-app_version: 1.5.0");
-            hdr = curl_slist_append(hdr, "x-rpc-language: zh-tw");
-            hdr = curl_slist_append(hdr, ds.c_str());
-            hdr = curl_slist_append(hdr, "Origin: https://act.hoyolab.com");
-            hdr = curl_slist_append(hdr, "Referer: https://act.hoyolab.com/");
-            curl_easy_setopt(c, CURLOPT_URL, url.c_str());
-            curl_easy_setopt(c, CURLOPT_HTTPHEADER, hdr);
-            curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, +write);
-            curl_easy_setopt(c, CURLOPT_WRITEDATA, &body);
-            curl_easy_setopt(c, CURLOPT_TIMEOUT, 15L);
-            CURLcode rc = curl_easy_perform(c);
-            curl_slist_free_all(hdr);
-            curl_easy_cleanup(c);
-            ZZZNote note;
-            std::string err;
-            bool ok = rc == CURLE_OK && parseZZZNote(body, note, err);
-            if (rc != CURLE_OK) err = std::string("網路連線失敗：") + curl_easy_strerror(rc);
-            g_idle_add_full(G_PRIORITY_DEFAULT, [](gpointer data) -> gboolean {
-                auto* pack = static_cast<std::tuple<std::function<void(bool, ZZZNote, std::string)>, bool, ZZZNote, std::string>*>(data);
-                std::get<0>(*pack)(std::get<1>(*pack), std::get<2>(*pack), std::get<3>(*pack));
-                delete pack;
-                return G_SOURCE_REMOVE;
-            }, new std::tuple<std::function<void(bool, ZZZNote, std::string)>, bool, ZZZNote, std::string>(done, ok, note, err), nullptr);
-        }).detach();
-    }
+                     const std::string& token, NoteRequests::Done done) override;
+    void httpValidateNote(const std::string& role, const std::string& server, const std::string& uid,
+                          const std::string& token, NoteRequests::Done done) override;
+    void cancelNoteRefresh() override;
+    void cancelNoteValidation() override;
+    void startNote(NoteLane lane, const std::string& role, const std::string& server, const std::string& uid,
+                   const std::string& token, NoteRequests::Done done);
 };
 
 void canvasToSurface(const Canvas& c, cairo_surface_t*& surf);
@@ -408,6 +361,13 @@ gboolean onMotion(GtkWidget*, GdkEventMotion* e, gpointer data);
 gboolean onHoverButton(GtkWidget*, GdkEventButton* e, gpointer data);
 GtkWidget* makePopup(const char* title, int w, int h);
 void rebuildMenu(LinuxApp* app);
+void openMenu(LinuxApp* app, const GdkEvent* event, bool fromTray = false, guint button = 0, guint time = GDK_CURRENT_TIME);
+void refreshSettingsStatus(LinuxApp* app);
+void confirmQuit(LinuxApp* app);
+void openPackFolder(LinuxApp* app);
+void openDialogueFile(LinuxApp* app);
+void choosePackFolder(LinuxApp* app);
+void choosePackPath(LinuxApp* app);
 void requestReminder(LinuxApp* app, const std::string& kind, double minutes);
 void promptManualEnergy(LinuxApp* app);
 void promptHoYoLAB(LinuxApp* app);
@@ -421,4 +381,6 @@ GdkFilterReturn hotkeyFilter(GdkXEvent* xevent, GdkEvent*, gpointer data);
 void showRecovery(LinuxApp* app);
 gboolean onRecoverIO(GIOChannel*, GIOCondition, gpointer data);
 std::string recoverSocketPath();
-void notifyRunningInstance();
+bool notifyRunningInstance();
+void initRecoveryChannel(LinuxApp* app);
+void closeRecoveryChannel(LinuxApp* app);

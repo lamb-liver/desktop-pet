@@ -1,19 +1,19 @@
-# 德蕾琪娜 3D 0.9.8 · macOS
+# 桌寵 0.10.5 · macOS
 
-Apple Silicon，macOS 13 以上。版本號 `0.9.8`，Bundle ID `local.dereqina.pet3d.companion`。建置目標為 `arm64-apple-macos13.0`。Intel Mac 不在此版支援範圍。
+Apple Silicon，macOS 13 以上。版本號 `0.10.5`，Bundle ID `local.dereqina.pet3d.companion`。建置目標為 `arm64-apple-macos13.0`。Intel Mac 不在此版支援範圍。
 
 本機產物以 `codesign --sign -` 做臨時簽章，未經公證。若系統無法驗證開發者，先確認來源，參閱[根目錄的開啟說明](../README.md#macos)及 [Apple 安全指引](https://support.apple.com/zh-tw/102445)。
 
 ## 第一次開啟
 
-桌寵沒有 Dock 圖示。點螢幕頂端選單列的角色圖示，或在角色身上按右鍵，就能開啟選單。
+App 顯示名稱為「桌寵」。從 v0.10.2 起，請開啟 `桌寵.app`，內部執行檔為 `DesktopPet`。桌寵沒有 Dock 圖示。點螢幕頂端選單列的角色圖示，或在角色身上按右鍵，就能開啟選單。
 
 | 想做的事 | 操作 |
 |---|---|
 | 找回收起的角色 | 再打開一次 App，在「恢復控制」選「顯示角色」。遇到遊戲避讓或 App 規則時，先看「查看生效規則」。 |
 | 角色在別的螢幕 | 在目標螢幕的選單列選「大小與位置 → 移到此螢幕」。若已限制可用螢幕，先確認「設定 → 桌面」。 |
 | 點不到角色 | 再開一次 App，選「恢復互動」。若穿透由 App 規則啟用，先查看該規則。 |
-| 完全退出 | 從選單列選單最下方選「結束德蕾琪娜 3D」。選「立即收起」會讓程式留在背景。 |
+| 完全退出 | 從選單列選單最下方選「結束桌寵」。選「立即收起」會讓程式留在背景。 |
 
 回報問題時可複製「設定 → 支援」的版本列。從 Git 建置時會附上提交識別碼前 12 碼。「本機修改」表示建置來源還有未提交的變動。請勿附上帳號憑證或私人路徑。
 
@@ -25,10 +25,10 @@ Apple Silicon，macOS 13 以上。版本號 `0.9.8`，Bundle ID `local.dereqina.
 
 ```bash
 bash macos/build.sh
-open ./德蕾琪娜3D.app
+open ./桌寵.app
 ```
 
-`macos/build.sh` 會把 `macos/pack`、`macos/Extras` 與 `macos/NOTICE.txt` 複製進 App，輸出到專案根目錄的 `德蕾琪娜3D.app`。若根目錄已有其他版本或不同 Bundle ID 的同名 App，建置會停止，避免覆寫。
+`macos/build.sh` 會把 `macos/pack`、`macos/Extras` 與 `macos/NOTICE.txt` 複製進 App，輸出到專案根目錄的 `桌寵.app`。若根目錄已有其他版本或不同 Bundle ID 的同名 App，建置會停止，避免覆寫。
 
 需要 Swift、以及系統內建的 `codesign`。CI 使用 `macos/build_p0.sh`，會在建置後跑 Safety／Product／Polish／HoYoLAB／連動狀態測試並打包。
 
@@ -75,7 +75,7 @@ python3 verification/test.py "$PWD/pack" --replay
 
 ## 恢復控制
 
-角色收起、穿透，或工具列與快捷鍵都不可用時，再打開一次 App。既有行程會跳出「德蕾琪娜 3D · 恢復控制」，按鈕為：
+角色收起、穿透，或工具列與快捷鍵都不可用時，再打開一次 App。既有行程會跳出「桌寵 · 恢復控制」，按鈕為：
 
 - 顯示角色
 - 恢復互動
@@ -131,11 +131,19 @@ python3 verification/test.py "$PWD/pack" --replay
 
 ### 鑰匙圈與解除
 
-- 服務名為 `local.dereqina3d.hoyolab`。新版合併存入 `session.v1`。仍使用兩筆舊資料的帳號可能需在「設定 → 提醒」選「授權舊版鑰匙圈並同步…」。
-- 確認「解除並清除」後會停止同步，清除本機連動設定與快照，並嘗試刪除 `session.v1`、`ltoken_v2` 和 `ltuid_v2`。若清除未完成，到「設定 → 提醒」選「重試清除鑰匙圈資料…」。
+若在沒有主動操作時看到 `local.dereqina3d.hoyolab` 的密碼要求，請先按「拒絕」。桌寵的連動表單不需要 Mac 登入密碼。
+
+以下說明適用於 v0.10.5。v0.10.2 的發行檔仍使用舊授權流程。
+
+1. 啟動、背景更新與手動重試只會靜默讀取。舊帳號可在「設定 → 提醒」選「讀取舊版連動資料…」。讀取成功且同步通過時，桌寵會嘗試合併憑證，讀回核對成功才切換，原資料保留。
+2. 若鑰匙圈鎖定或新版無法讀取，先確認 Mac 已解鎖，選「重試或重新驗證…」。重試失敗才會打開表單。請核對遮罩 UID 與伺服器，在兩個安全欄位填入原帳號的 `ltuid_v2`、`ltoken_v2`，不需要 Mac 密碼。
+3. 「測試連線」不儲存。「驗證並連動」成功後會另存一筆憑證，靜默讀回核對後才恢復同步。取消或失敗都保留原連動和快照。變更角色或伺服器仍須先解除原連動。
+
+- 服務名為 `local.dereqina3d.hoyolab`。合併憑證使用 `session.v1`，重新驗證時使用 `session.v1.<UUID>`。本機偏好只記錄對應的隨機識別碼，不存 Cookie。
+- 確認「解除並清除」後會停止同步，清除本機連動設定與快照，並嘗試刪除所有已記錄的 `session.v1.<UUID>`、`session.v1`、`ltoken_v2` 和 `ltuid_v2`。若清除未完成，到「設定 → 提醒」選「重試清除鑰匙圈資料…」。
 - 「僅本次連動」解除時不需讀寫鑰匙圈。重設桌寵偏好不會刪除鑰匙圈憑證。
 
-解除後可用「鑰匙圈存取」確認該服務已無上述項目，或執行：
+解除後用「鑰匙圈存取」搜尋服務名，確認所有項目（含帶 UUID 的紀錄）都已清除。下列指令只檢查三個固定名稱。
 
 ```bash
 security find-generic-password -s local.dereqina3d.hoyolab -a session.v1
@@ -173,7 +181,7 @@ macOS 版不要求螢幕錄製權限，也不取用其他 App 的視窗標題。
 ## 解除連動與完整移除
 
 1. 選單列 →「絕區零電量」→「解除目前帳號」→「解除並清除」。確認沒有待清理提示。
-2. 用上一節的 `security find-generic-password` 確認鑰匙圈已無憑證。若仍在，可在「鑰匙圈存取」刪除，或：
+2. 用「鑰匙圈存取」搜尋服務名，確認包括帶 UUID 的項目都已清除。若仍在，可在「鑰匙圈存取」刪除，或：
 
 ```bash
 security delete-generic-password -s local.dereqina3d.hoyolab -a session.v1
@@ -182,7 +190,7 @@ security delete-generic-password -s local.dereqina3d.hoyolab -a ltoken_v2
 ```
 
 3. 「設定 → 一般」關閉「登入時啟動」，或到系統設定的登入項目移除。
-4. 結束 App，刪除 `德蕾琪娜3D.app`。
+4. 結束 App，刪除 `桌寵.app`。
 5. 刪除本機偏好與備用素材：
 
 ```bash

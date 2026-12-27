@@ -1,3 +1,4 @@
+#include "contact_clock.hpp"
 #include "companion.hpp"
 #include "motion.hpp"
 #include "rules.hpp"
@@ -45,11 +46,14 @@ std::string Companion::playbackID(const std::string& id) const {
     return id;
 }
 
-double Companion::strideSpeed() const { return 50.6 * panelW() / 144.0; }
+double Companion::strideSpeed() const {
+    const auto* profile = contactClock();
+    return (profile ? profile->speed : Gait::defaultSpeed) * panelW() / 288.;
+}
 
-void Companion::setSample(LoadedClip& clip, int index, bool flip) {
-    shown = &clip;
-    shownIndex = std::max(0, std::min(clip.spec.frames - 1, index));
+void Companion::setSample(const ClipHandle& clip, int index, bool flip) {
+    shown = clip;
+    shownIndex = std::max(0, std::min(clip->spec.frames - 1, index));
     shownFlip = flip;
 }
 
@@ -59,7 +63,8 @@ void Companion::enterState(PetState next, const std::string& clip, double now, i
     if (next != PetState::Walk && next != PetState::StartWalk && next != PetState::StopWalk) walkGoal.reset();
     if (next != PetState::Hopping) hop.reset();
     std::string asset = playbackID(clip);
-    LoadedClip& c = pack.clip(asset);
+    auto cHandle = pack.acquire(asset);
+    const auto& c = *cHandle;
     if (c.spec.id != asset) {
         if (!refuge) dropToFloor(now);
         else enterState(PetState::Idle, "idle", now);
@@ -97,7 +102,17 @@ void Companion::enterState(PetState next, const std::string& clip, double now, i
         shown->spec.id != c.spec.id && !shown->mask.empty() && !c.mask.empty()) {
         target = closestFrame(0, c.spec.frames - 1, 1);
     }
-    if (next == PetState::StopWalk && firstFrame == 0 && shown && !shown->mask.empty() && !c.mask.empty()) {
+    if (next == PetState::StopWalk && firstFrame == 0 && state == PetState::Walk &&
+        shown && contactClock()) {
+        const auto brake = Gait::brake(*contactClock(), shownIndex, facingLeft, deferredWalk.has_value());
+        target = brake.pose;
+        if (brake.align) {
+            double x = std::round(position.x) + (facingLeft ? -1 : 1) *
+                       brake.offset * panelW() / pack.manifest.frameWidth;
+            position.x = clampd(x,screen.visible.minX(),screen.visible.maxX()-panelW());
+            if (host) host->place(position);
+        }
+    } else if (next == PetState::StopWalk && firstFrame == 0 && shown && !shown->mask.empty() && !c.mask.empty()) {
         bool early = state == PetState::StartWalk && shownIndex < 8;
         int lo = early ? 10 : 0;
         int hi = std::min(c.spec.frames - 1, early ? 17 : 9);
@@ -134,6 +149,7 @@ void Companion::enterState(PetState next, const std::string& clip, double now, i
         crossfadeElapsed = crossfadeDuration;
     }
     releaseBridge.reset();
+    releasePose={};
     if (pack.hasPoses && shown && (shown->spec.id == "wriggle" || shown->spec.id == "wind")) {
         if (next == PetState::SitDown) releaseBridge = "settle";
         if (next == PetState::Falling && drop && drop->cause == DropCause::Release) {
@@ -141,6 +157,8 @@ void Companion::enterState(PetState next, const std::string& clip, double now, i
             if (curve.flightBlend >= 0.55) releaseBridge = "flight";
         }
     }
+    if(releaseBridge=="settle" && !motionReduced() && shown && !shownFlip)
+        releasePose=pack.releasePoseFor(shown->spec.id,shownIndex);
     if (releaseBridge) {
         prevShown = nullptr;
         crossfade = 1;
@@ -153,10 +171,11 @@ void Companion::enterState(PetState next, const std::string& clip, double now, i
     frameIndex = phaseOffset;
     pack.setActiveClip(asset);
     if (releaseBridge) {
-        LoadedClip& tr = pack.clip(*releaseBridge);
-        if (tr.spec.id == *releaseBridge) setSample(tr, 0, false);
-        else setSample(c, target, flip);
-    } else setSample(c, target, flip);
+        auto trHandle = pack.acquire(*releaseBridge);
+        const auto& tr = *trHandle;
+        if (tr.spec.id == *releaseBridge) setSample(trHandle, 0, false);
+        else setSample(cHandle, target, flip);
+    } else setSample(cHandle, target, flip);
     if (host) host->requestRedraw();
 }
 

@@ -15,8 +15,8 @@ void showMenu(HWND hwnd) {
     std::wstring hideTitle = W(hideTitleUtf8);
     if (hideTitleUtf8 == "顯示角色") AppendMenuW(m, MF_STRING, 40, hideTitle.c_str());
     else AppendMenuW(m, MF_STRING, 31, hideTitle.c_str());
-    AppendMenuW(m, MF_STRING, 30, W(Safety::menuTitle("滑鼠穿透", gApp->pet.passHotkey)).c_str());
-    auto note = Product::passAnnotation({gApp->pet.lockClickThrough, gApp->pet.temporaryUntil.has_value(), false, gApp->pet.mode == CompanionMode::Quiet});
+    AppendMenuW(m, MF_STRING | (gApp->pet.passThrough() ? MF_CHECKED : 0), 30, W(Safety::menuTitle("滑鼠穿透", gApp->pet.passHotkey)).c_str());
+    auto note = Product::passAnnotation({gApp->pet.lockClickThrough, gApp->pet.temporaryUntil.has_value(), false, false});
     if (!note.empty()) AppendMenuW(m, MF_STRING | MF_GRAYED, 0, W(note).c_str());
     HMENU timed = CreatePopupMenu();
     AppendMenuW(timed, MF_STRING, 50, L"收起 10 分鐘");
@@ -26,9 +26,9 @@ void showMenu(HWND hwnd) {
     AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(timed), L"計時選項");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     HMENU modes = CreatePopupMenu();
-    AppendMenuW(modes, MF_STRING, 10, L"自由活動");
-    AppendMenuW(modes, MF_STRING, 11, L"原地陪伴");
-    AppendMenuW(modes, MF_STRING, 12, L"安靜陪伴");
+    AppendMenuW(modes, MF_STRING | (gApp->pet.mode == CompanionMode::Free ? MF_CHECKED : 0), 10, L"自由活動");
+    AppendMenuW(modes, MF_STRING | (gApp->pet.mode == CompanionMode::Stay ? MF_CHECKED : 0), 11, L"原地陪伴");
+    AppendMenuW(modes, MF_STRING | (gApp->pet.mode == CompanionMode::Quiet ? MF_CHECKED : 0), 12, L"安靜陪伴");
     AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(modes), L"陪伴模式");
     HMENU interact = CreatePopupMenu();
     if (gApp->pet.seat) {
@@ -36,15 +36,16 @@ void showMenu(HWND hwnd) {
         AppendMenuW(interact, MF_STRING, 61, L"起身");
     }
     AppendMenuW(interact, MF_STRING, 1, L"打招呼");
-    AppendMenuW(interact, MF_STRING, 2, L"伸懶腰");
+    AppendMenuW(interact, MF_STRING | (gApp->pet.pack.stretchEnabled() ? 0 : MF_GRAYED), 2, L"伸懶腰");
     AppendMenuW(interact, MF_STRING, 3, L"整理頭髮");
     AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(interact), L"互動");
     HMENU place = CreatePopupMenu();
-    AppendMenuW(place, MF_STRING, 20, L"小 · 108 pt");
-    AppendMenuW(place, MF_STRING, 21, L"標準 · 144 pt");
-    AppendMenuW(place, MF_STRING, 22, L"中大 · 180 pt");
-    AppendMenuW(place, MF_STRING, 23, L"大 · 216 pt");
-    AppendMenuW(place, MF_STRING, 34, L"自由桌面漫步（不強制掉落）");
+    AppendMenuW(place, MF_STRING | (gApp->pet.widthPt == 108 ? MF_CHECKED : 0), 20, L"小 · 108 pt");
+    AppendMenuW(place, MF_STRING | (gApp->pet.widthPt == 144 ? MF_CHECKED : 0), 21, L"標準 · 144 pt");
+    AppendMenuW(place, MF_STRING | (gApp->pet.widthPt == 180 ? MF_CHECKED : 0), 22, L"中大 · 180 pt");
+    AppendMenuW(place, MF_STRING | (gApp->pet.widthPt == 216 ? MF_CHECKED : 0), 23, L"大 · 216 pt");
+    AppendMenuW(place, MF_STRING | (gApp->pet.freeRoamDesktop ? MF_CHECKED : 0), 34, L"自由桌面漫步（不強制掉落）");
+    if (gApp->pet.deferredWidth) AppendMenuW(place, MF_STRING | MF_GRAYED, 0, W("待套用大小 · " + std::to_string(*gApp->pet.deferredWidth) + " pt").c_str());
     AppendMenuW(place, MF_STRING, 35, L"回到螢幕底部");
     AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(place), L"大小與位置");
     HMENU remind = CreatePopupMenu();
@@ -57,31 +58,59 @@ void showMenu(HWND hwnd) {
         AppendMenuW(remind, MF_STRING, 81, L"解除 HoYoLAB 連動");
     } else {
         AppendMenuW(remind, MF_STRING, 80, L"連動 HoYoLAB 即時電量…");
+        if (!gApp->pet.hoyolabError.empty()) AppendMenuW(remind, MF_STRING, 81, L"重試清除 HoYoLAB 憑證");
     }
+    if (!gApp->pet.hoyolabLinkStatus.empty()) AppendMenuW(remind, MF_STRING | MF_GRAYED, 0, W(gApp->pet.hoyolabLinkStatus).c_str());
+    if (gApp->pet.hoyolabLinkPending) AppendMenuW(remind, MF_STRING, 82, L"取消待驗證的 HoYoLAB 連動");
     if (!gApp->pet.reminderStatus().empty()) AppendMenuW(remind, MF_STRING | MF_GRAYED, 0, W(gApp->pet.reminderStatus()).c_str());
     if (gApp->pet.hoyolabLinked) AppendMenuW(remind, MF_STRING | MF_GRAYED, 0, W(gApp->pet.hoyolabStatus(true)).c_str());
-    AppendMenuW(remind, MF_STRING, 38, L"選擇影格包…");
-    AppendMenuW(remind, MF_STRING, 39, L"回到內建素材");
     AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(remind), L"提醒與電量");
     HMENU lines = CreatePopupMenu();
     AppendMenuW(lines, MF_STRING, 73, L"開啟台詞檔…");
+    AppendMenuW(lines, MF_STRING, 76, L"檢查台詞（不載入）…");
     AppendMenuW(lines, MF_STRING, 74, L"重新載入台詞");
     AppendMenuW(lines, MF_STRING, 75, L"恢復內建台詞（保留自訂檔）");
     AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(lines), L"對話台詞");
     HMENU packs = CreatePopupMenu();
     auto currentId = gApp->pet.currentPackId.empty() ? std::string("dereqina") : gApp->pet.currentPackId;
-    AppendMenuW(packs, MF_STRING | (currentId == "dereqina" ? MF_CHECKED : 0), 100, L"德蕾琪娜");
-    gApp->menuPackIds = {"dereqina"};
+    AppendMenuW(packs, MF_STRING | (currentId == "dereqina" ? MF_CHECKED : 0), 100, L"德蕾琪娜（內建）");
+    gApp->menuPacks = {gApp->pet.builtinListing()};
+    for (const auto& note : {gApp->pet.packProgress, gApp->pet.packError, gApp->pet.dialogueError})
+        if (!note.empty()) AppendMenuW(packs, MF_STRING | MF_GRAYED, 0, W(note).c_str());
     int packCmd = 101;
-    for (auto& pack : gApp->pet.listCharacterPacks()) {
+    auto installed = gApp->pet.listCharacterPacks();
+    auto hasId = [&](const std::string& id) {
+        return std::any_of(installed.begin(), installed.end(), [&](const PackListing& p) {
+            return packIdKey(p.id) == packIdKey(id);
+        });
+    };
+    auto bundled = std::filesystem::path(exeDir()) / "phoenix-fantasy";
+    if (!hasId("phoenix-fantasy") && packFolderReady(bundled))
+        AppendMenuW(packs, MF_STRING | (currentId == "phoenix-fantasy" ? MF_CHECKED : 0),
+                    182, L"菲歐妮・空想症候群");
+    if (currentId != "dereqina" && !hasId(currentId) &&
+        !(currentId == "phoenix-fantasy" && packFolderReady(bundled)))
+        AppendMenuW(packs, MF_STRING | MF_CHECKED | MF_GRAYED, 0, W("目前使用 · " + currentId).c_str());
+    for (auto& pack : installed) {
+        if (!pack.problem.empty()) {
+            AppendMenuW(packs, MF_STRING | MF_GRAYED, 0, W(pack.problem).c_str());
+            continue;
+        }
         if (packCmd > 180) break;
-        gApp->menuPackIds.push_back(pack.id);
-        AppendMenuW(packs, MF_STRING | (currentId == pack.id ? MF_CHECKED : 0), packCmd++, W(pack.name).c_str());
+        gApp->menuPacks.push_back(pack);
+        AppendMenuW(packs, MF_STRING | (currentId == pack.id ? MF_CHECKED : 0), packCmd++, W(pack.title()).c_str());
     }
     AppendMenuW(packs, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(packs, MF_STRING, 38, L"載入角色包或影格包資料夾…");
     AppendMenuW(packs, MF_STRING, 181, L"打開角色包資料夾");
-    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(packs), L"角色包");
-    AppendMenuW(m, MF_STRING, 70, L"設定…");
+    AppendMenuW(packs, MF_STRING, 183, L"如何新增角色？");
+    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(packs), L"角色");
+    HMENU settings = CreatePopupMenu();
+    AppendMenuW(settings, MF_STRING, 70, L"陪伴設定…");
+    AppendMenuW(settings, MF_STRING | (gApp->pet.approachCursor ? MF_CHECKED : 0), 83, L"靠近游標");
+    AppendMenuW(settings, MF_STRING | (gApp->pet.seekSill ? MF_CHECKED : 0), 84, L"自己找窗沿");
+    AppendMenuW(settings, MF_STRING | (gApp->pet.pinned ? MF_CHECKED : 0), 85, L"永遠置頂");
+    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(settings), L"設定");
     AppendMenuW(m, MF_STRING, 43, L"設定穿透快捷鍵…");
     AppendMenuW(m, MF_STRING, 44, L"設定收起快捷鍵…");
     AppendMenuW(m, MF_STRING, 45, L"清除快捷鍵");
@@ -90,7 +119,7 @@ void showMenu(HWND hwnd) {
     AppendMenuW(m, MF_STRING, 72, L"重設為預設值…");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING | MF_GRAYED, 0, W(Product::bundledVersionLabel()).c_str());
-    AppendMenuW(m, MF_STRING, 99, L"結束德蕾琪娜 3D");
+    AppendMenuW(m, MF_STRING, 99, L"結束桌寵");
     POINT p; GetCursorPos(&p);
     SetForegroundWindow(hwnd);
     int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, hwnd, nullptr);
@@ -142,17 +171,25 @@ void showMenu(HWND hwnd) {
     case 37: promptManualEnergy(hwnd); break;
     case 80: promptHoYoLAB(hwnd); break;
     case 81: unlinkHoYoLABFromUI(hwnd); break;
+    case 82: pet.cancelHoYoLABLink(); break;
     case 38: chooseExternalPack(hwnd); break;
-    case 39: pet.restoreBuiltinPack(); break;
+    case 182: pet.requestExternalPack(U(exeDir() + L"\\phoenix-fantasy")); break;
+    case 183:
+        MessageBoxW(hwnd, L"角色包可包含專屬動作、觸摸區和台詞。影格包主要提供動作。即使只有影格包，也可以從同一入口載入。\n\n"
+                          L"先解壓 ZIP，再選擇含 manifest.json 的資料夾。程式會記住路徑，請保留原資料夾。\n\n"
+                          L"想要常駐在清單裡？把整個角色資料夾放入「打開角色包資料夾」的位置，再開一次選單。",
+                    L"新增角色", MB_OK | MB_ICONINFORMATION);
+        break;
     case 34: pet.toggleFreeRoam(); break;
     case 35: pet.returnToFloor(); break;
     case 36:
         MessageBoxW(hwnd,
+            L"• 點頭或帽子會出現愛心，雙擊伸懶腰。右鍵選「角色」可以換人。\n"
             L"• 開啟選單：在她身上按右鍵、把滑鼠停在她身上再按頭頂的「⋯」，或點系統匣圖示。\n"
             L"• 拖曳：按住她拖到窗沿，出現導引線時放手就會坐下。\n"
             L"• 立即收起與結束是分開的操作。\n"
             L"• 若角色收起或穿透後找不到，再執行一次程式即可叫出恢復選單。\n",
-            L"德蕾琪娜 3D · 操作說明", MB_OK | MB_ICONINFORMATION);
+            L"桌寵 · 操作說明", MB_OK | MB_ICONINFORMATION);
         break;
     case 50: pet.hideFor(10); break;
     case 51: pet.hideFor(30); break;
@@ -167,17 +204,25 @@ void showMenu(HWND hwnd) {
             MessageBoxW(hwnd, L"無法開啟台詞檔，請檢查檔案與權限", L"對話台詞", MB_OK | MB_ICONWARNING);
         break;
     }
+    case 76: {
+        auto result = pet.inspectDialogue();
+        MessageBoxW(hwnd, W(result.second).c_str(), L"檢查台詞", MB_OK | (result.first ? MB_ICONINFORMATION : MB_ICONWARNING));
+        break;
+    }
     case 74: pet.selectDialogue(false); break;
     case 75: pet.selectDialogue(true); break;
-    case 100: pet.switchCharacterPack("dereqina"); break;
+    case 100: pet.requestPack(pet.builtinListing()); break;
     case 181: {
         auto dir = pet.packsRoot();
         std::filesystem::create_directories(std::filesystem::u8path(dir));
         ShellExecuteW(hwnd, L"open", W(dir).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         break;
     }
-    case 70: showSettings(hwnd); break;
-    case 71: pet.seenIntro = false; pet.introAt = 0; pet.maybeShowIntro(pet.host->uptime()); break;
+    case 70: showSettings(nullptr); break;
+    case 83: pet.toggleApproachCursor(); break;
+    case 84: pet.toggleSeekSill(); break;
+    case 85: pet.togglePinned(); break;
+    case 71: pet.seenDragTip = false; pet.seenIntro = false; pet.introAt = 0; pet.maybeShowIntro(pet.host->uptime()); break;
     case 72:
         if (MessageBoxW(hwnd, W(Product::resetConfirmationText()).c_str(), L"重設為預設值？", MB_OKCANCEL | MB_ICONQUESTION) == IDOK)
             pet.resetToDefaults();
@@ -186,8 +231,8 @@ void showMenu(HWND hwnd) {
     default:
         if (cmd >= 101 && cmd <= 180) {
             int index = cmd - 100;
-            if (index >= 0 && index < int(gApp->menuPackIds.size()))
-                pet.switchCharacterPack(gApp->menuPackIds[size_t(index)]);
+            if (index >= 0 && index < int(gApp->menuPacks.size()))
+                pet.requestPack(gApp->menuPacks[size_t(index)]);
         }
         break;
     }

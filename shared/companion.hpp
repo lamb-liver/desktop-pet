@@ -1,10 +1,13 @@
 #pragma once
+#include "contact_clock.hpp"
 #include "draw.hpp"
+#include "desktop_layout.hpp"
+#include "panel_frame.hpp"
 #include "energy.hpp"
 #include "geom.hpp"
 #include "motion.hpp"
 #include "pack.hpp"
-#include "pack_catalog.hpp"
+#include "pack_loader.hpp"
 #include "physics.hpp"
 #include "polish.hpp"
 #include "product.hpp"
@@ -12,6 +15,8 @@
 #include "settings.hpp"
 #include "shield.hpp"
 #include <functional>
+#include <future>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -48,18 +53,12 @@ struct Host {
     virtual bool secretDelete(const std::string& account, std::string& error) = 0;
     virtual void httpGetNote(const std::string& role, const std::string& server, const std::string& uid,
                              const std::string& token, std::function<void(bool, ZZZNote, std::string)> done) = 0;
-};
-
-struct Seat {
-    unsigned long long id = 0;
-    double fraction = 0.5;
-};
-
-struct Support {
-    unsigned long long id = 0;
-    Rect box;
-    double x = 0;
-    Rect line;
+    virtual void httpValidateNote(const std::string& role, const std::string& server, const std::string& uid,
+                                 const std::string& token, std::function<void(bool, ZZZNote, std::string)> done) {
+        httpGetNote(role, server, uid, token, std::move(done));
+    }
+    virtual void cancelNoteRefresh() {}
+    virtual void cancelNoteValidation() {}
 };
 
 struct Companion {
@@ -68,6 +67,7 @@ struct Companion {
     Settings prefs;
     std::string packDir, extrasDir;
     int widthPt = 144;
+    std::optional<int> deferredWidth;
     CompanionMode mode = CompanionMode::Free;
     PetState state = PetState::Idle;
     std::string activeClipID = "idle";
@@ -91,9 +91,9 @@ struct Companion {
     PettingDetector petting;
     InactivityWatch inactivity;
     GlanceWatch glance;
-    double walkSpeed = 0, lastWalkX = 0, turnWait = 0;
-    std::optional<double> deferredWalk;
-    bool pendingWalkLeft = false, midWalkPaused = false;
+    double walkSpeed = 0, lastWalkX = 0;
+    std::optional<Gait::Turn> deferredWalk;
+    bool midWalkPaused = false;
     int walkCyclesDone = 0;
     double motionClock = 0;
     std::optional<Pt> lastUserCursor;
@@ -110,9 +110,13 @@ struct Companion {
     int walkCycles = 0;
     double walkElapsed = 0, walkSpan = 0, walkOrigin = 0, gaitClipTime = 0;
     std::optional<std::string> releaseBridge;
+    ReleasePoseOffset releasePose;
+    double releasePoseStrength() const;
     Curiosity curiosity;
     SocialState social;
     HeadStroke strokes;
+    bool grabMayStroke = false, grabMoved = false;
+    std::optional<std::string> grabStrokeReply;
     PetTouch grabbedZone = PetTouch::Coat;
     std::string grabbedDialogue = "coat";
     std::optional<std::pair<std::string, double>> anticipation;
@@ -157,29 +161,46 @@ struct Companion {
     double nextPoll = 0;
     bool fetching = false;
     int hoyolabEpoch = 0;
+    int hoyolabLinkEpoch = 0;
+    bool hoyolabLinkPending = false;
+    bool hoyolabBundledCredentials = false;
+    std::string hoyolabLinkStatus;
     std::optional<bool> wasFull;
     bool energyAnnouncedFull = false;
     bool energyOffline = false;
     bool energyAuthExpired = false;
     double lastEnergyOkAt = 0;
-    std::string packError;
+    std::string packError, packProgress, dialogueError;
+    PackLoader packLoader;
+    PackListing builtinListing() const;
+    void requestPack(PackListing target, bool catalog = true);
+    void requestExternalPack(const std::string& path);
+    void pollPack();
+    bool commitPack(const PackRequest& request, PetPack& candidate, bool startup = false);
+    bool rejectPack(const std::string& problem);
+    bool manualPackPending = false;
     bool packFallbackNotice = false;
+    bool preservePackChoice = false;
     std::string builtinPackDir, builtinExtrasDir;
     std::string currentPackId = "dereqina";
     double lastCursorSpeed = 0;
     double pettingDwell = 0;
     double grabPanelW = 144, grabPanelH = 156;
-    bool sizeAppliedThisDrag = false;
-    LoadedClip* shown = nullptr;
-    LoadedClip* prevShown = nullptr;
+
+    // Only measured profiles opt in. Other external packs retain their timing.
+    const Gait::Profile* packGait = nullptr;
+    bool useContactClock = false;
+    const Gait::Profile* contactClock() const { return useContactClock ? packGait : nullptr; }
+    ClipHandle shown, prevShown;
     int shownIndex = 0, prevIndex = 0;
     bool shownFlip = false, prevFlip = false;
     double crossfade = 1, crossfadeElapsed = 1, crossfadeDuration = 0.18;
+    int lastDrawnReleaseWarp = 0;
     int lastDrawnIndex = -1, lastDrawnFade = -1, lastDrawnTilt = 0, lastDrawnSquash = -1;
     bool lastDrawnFlip = false;
     std::optional<Rect> sillGuide;
     std::string lastMorning;
-    bool seenIntro = false;
+    bool seenIntro = false, seenDragTip = false;
     double introAt = 0;
     bool menuOpen = false;
     // Tests pin the local clock. Production leaves this empty and reads the host.
@@ -203,6 +224,7 @@ struct Companion {
     bool prepareDialogueFile();
     void loadDialoguePreferences();
     void selectDialogue(bool builtin);
+    std::pair<bool,std::string> inspectDialogue() const;
     void savePrefs();
     void start(double now);
     void tick();
@@ -215,6 +237,8 @@ struct Companion {
     void cancelHide();
     void setMode(CompanionMode m);
     void setWidth(int pt);
+    bool sizeBusy() const;
+    void flushDeferredWidth();
     void trigger(const std::string& clip);
     bool remind(const std::string& kind, double minutes, bool confirmedReplace = false);
     void cancelReminder();
@@ -232,6 +256,7 @@ struct Companion {
     void refreshActivity(bool immediate = false);
     bool hitTest(Pt cursor) const;
     double visibleAlpha(Pt local) const;
+    PanelFrame panelFrame() const;
     void render(Canvas& canvas);
     std::string activityName() const;
     std::string statusTitle() const;
@@ -261,8 +286,9 @@ struct Companion {
     double floorOrigin(const Rect& area) const;
     Pt sitPoint() const;
     std::string selfTest();
-    void linkHoYoLAB(const std::string& role, const std::string& server, const std::string& id, const std::string& token);
+    bool linkHoYoLAB(const std::string& role, const std::string& server, const std::string& id, const std::string& token);
     bool unlinkHoYoLAB();
+    void cancelHoYoLABLink();
     void refreshHoYoLAB(bool force);
     std::string hoyolabStatus(bool compact) const;
     std::string energyFreshnessLine() const;
@@ -288,7 +314,6 @@ private:
     void cancelPendingTurn() {
         if (deferredWalk && state == PetState::StopWalk) walkGoal.reset();
         deferredWalk.reset();
-        turnWait = 0;
     }
     bool planWalk(double x, const Rect& area, double now);
     void chooseTarget(const Rect& area);
@@ -310,13 +335,15 @@ private:
     void updatePreview(double now);
     void applyProtection(bool hide, double now, bool immediate = false);
     void restOnDisplay(const ScreenInfo& display, double now);
-    std::vector<std::pair<unsigned long long, Rect>> windowRects();
-    double seatLevel(const Rect& box, const Rect& area) const;
-    void setSample(LoadedClip& clip, int index, bool flip);
+    DesktopLayout::Layout layout(Rect area) const;
+    void placeOnSill(const DesktopLayout::Placement& placement);
+    void activatePack(PetPack& next, std::string path, std::string id, std::string extras);
+    void setSample(const ClipHandle& clip, int index, bool flip);
     double strideSpeed() const;
     bool walking() const { return state == PetState::StartWalk || state == PetState::Walk || state == PetState::StopWalk; }
     ScreenInfo* screenFor(Pt p, std::vector<ScreenInfo>& screens);
     SpriteXform spriteXform() const;
+    SpritePose spritePose() const;
     LocalClock localClock() const;
     int localHour() const;
     int localMinute() const;

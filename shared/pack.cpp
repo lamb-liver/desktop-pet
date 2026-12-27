@@ -224,22 +224,23 @@ void PetPack::adopt(PetPack& other) {
     hitZones = other.hitZones;
     characterZones = std::move(other.characterZones);
     packDialogue = std::move(other.packDialogue);
+    dialogueWarning = std::move(other.dialogueWarning);
     hasPoses = other.hasPoses;
     externalGrab = other.externalGrab;
     error = std::move(other.error);
     croppedFrames = std::move(other.croppedFrames);
     snapshots = std::move(other.snapshots);
+    releasePoses = std::move(other.releasePoses);
     cache = std::move(other.cache);
-    lruOrder = std::move(other.lruOrder);
-    pinned = std::move(other.pinned);
     failed = std::move(other.failed);
 }
 
 bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
     error.clear();
     snapshots.clear();
-    cache.clear();
-    lruOrder.clear();
+    releasePoses.clear();
+    std::string releaseRoot;
+    cache = ClipCache{};
     failed.clear();
     hasPoses = false;
     externalGrab = false;
@@ -346,7 +347,12 @@ bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
     }
     {
         std::vector<uint8_t> dialogueBytes;
-        if (readFile(joinPath(packDir, "dialogue.json"), dialogueBytes, 65536)) {
+        dialogueWarning.clear();
+        auto file = joinPath(packDir, "dialogue.json");
+        std::error_code ec;
+        auto status = std::filesystem::symlink_status(std::filesystem::u8path(file), ec);
+        if (std::filesystem::exists(status)) dialogueWarning = "dialogue.json 無法讀取或沒有有效台詞";
+        if (std::filesystem::is_regular_file(status) && readFile(file, dialogueBytes, 65536)) {
             try {
                 Json j = parseJson(std::string(dialogueBytes.begin(), dialogueBytes.end()));
                 std::string rows;
@@ -380,6 +386,7 @@ bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
                     }
                 }
                 packDialogue = rows;
+                if (!rows.empty()) dialogueWarning.clear();
             } catch (...) {
                 packDialogue.clear();
             }
@@ -456,45 +463,106 @@ bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
             snapshots[spec.id] = std::move(snap);
         }
         hasPoses = true;
+        releaseRoot = extrasDir;
         error.clear();
     }
 
     if (!hasPoses) {
         std::string localExtras = joinPath(packDir, "Extras");
-        bool extraDir = std::filesystem::is_directory(std::filesystem::u8path(localExtras), ec);
-        std::vector<uint8_t> extraBytes;
-        if (extraDir && readFile(joinPath(localExtras, "manifest.json"), extraBytes, 200000)) {
-            PackManifest extra;
-            std::string extraErr;
-            std::string extraText(extraBytes.begin(), extraBytes.end());
-            if (parseManifest(extraText, extra, extraErr) && extra.clips.size() <= 64) {
-                Budget extraBudget;
-                extraBudget.reserve(extraBytes.size(), 0);
-                bool extraOk = true;
-                std::map<std::string, Snapshot> extraSnaps;
-                for (auto& spec : extra.clips) {
-                    if (spec.id.empty() || snapshots.count(spec.id)) continue;
-                    Snapshot snap;
-                    if (!validateClip(localExtras, spec, manifest, extraBudget, snap, extraErr)) { extraOk = false; break; }
-                    extraSnaps[spec.id] = std::move(snap);
-                }
-                if (extraOk) {
-                    for (auto& kv : extraSnaps) snapshots[kv.first] = std::move(kv.second);
-                    if (!extraSnaps.empty()) {
-                        externalGrab = snapshots.count("wriggle") != 0;
-                        hasPoses = externalGrab || snapshots.count("nuzzle");
-                    }
-                }
+        ec.clear();
+        auto status = std::filesystem::symlink_status(std::filesystem::u8path(localExtras), ec);
+        if (ec && ec != std::errc::no_such_file_or_directory) {
+            error = "無法檢查 Extras 資料夾";
+            return false;
+        }
+        if (std::filesystem::exists(status)) {
+            std::vector<uint8_t> extraBytes;
+            if (!std::filesystem::is_directory(std::filesystem::u8path(localExtras), ec) ||
+                !readFile(joinPath(localExtras, "manifest.json"), extraBytes, 200000)) {
+                error = "Extras · 缺少或無法讀取 manifest.json";
+                return false;
             }
+            PackManifest extra;
+            std::string extraText(extraBytes.begin(), extraBytes.end());
+            if (!parseManifest(extraText, extra, error) ||
+                extra.schema != manifest.schema || extra.clips.size() > 64) {
+                error = "Extras · manifest.json 格式、版本或片段數有誤";
+                return false;
+            }
+            Budget extraBudget;
+            extraBudget.reserve(extraBytes.size(), 0);
+            std::set<std::string> extraIds;
+            std::map<std::string, Snapshot> extraSnaps;
+            for (auto& spec : extra.clips) {
+                if (spec.id.empty() || !extraIds.insert(spec.id).second) {
+                    error = "Extras · 片段名稱重複或空白 · " + spec.id;
+                    return false;
+                }
+                if (snapshots.count(spec.id)) continue;
+                Snapshot snap;
+                if (!validateClip(localExtras, spec, manifest, extraBudget, snap, error)) {
+                    error = "Extras · " + error;
+                    return false;
+                }
+                extraSnaps[spec.id] = std::move(snap);
+            }
+            for (auto& kv : extraSnaps) snapshots[kv.first] = std::move(kv.second);
+            externalGrab = snapshots.count("wriggle") != 0;
+            hasPoses = externalGrab || snapshots.count("nuzzle");
+            releaseRoot = localExtras;
         }
     }
 
+    if (!releaseRoot.empty()) loadReleasePoses(releaseRoot);
     croppedFrames = snapshots["stretch"].cropped;
     LoadedClip idle;
     if (!decodeInto("idle", idle)) { error = "無法解碼 idle"; return false; }
-    cache["idle"] = std::move(idle);
-    lruOrder = {"idle"};
+    cache.insert("idle", std::make_shared<LoadedClip>(std::move(idle)));
     return true;
+}
+
+// Optional author-generated calibration, bound to exact sprite+mask bytes.
+// Invalid, absent, stale or unknown packs preserve the original release path.
+void PetPack::loadReleasePoses(const std::string& root) {
+    std::vector<uint8_t> bytes;
+    if (!readFile(joinPath(root,"release-pose.json"), bytes, 200000)) return;
+    try {
+        Json j=parseJson(std::string(bytes.begin(),bytes.end()));
+        if(j.num("version")!=1) return;
+        Sha256 digest;
+        for(const auto& required:std::vector<std::pair<std::string,int>>{{"wriggle",24},{"wind",240},{"settle",9}}) {
+            auto it=snapshots.find(required.first);
+            if(it==snapshots.end() || it->second.spec.frames!=required.second || it->second.spec.fps!=15) return;
+            for(const auto& row:it->second.frames) digest.update(row.data(),row.size());
+            const auto& mask=it->second.compressedMask;
+            digest.update(mask.data(),mask.size());
+        }
+        if(j.str("sourceDigest")!=digest.hex()) return;
+        std::map<std::string,std::vector<ReleasePoseOffset>> ready;
+        for(const auto& key:std::vector<std::pair<std::string,int>>{{"wriggle",24},{"wind",240}}) {
+            auto* entries=j.get(key.first);
+            if(!entries || entries->type!=Json::ARR || int(entries->a.size())!=key.second) return;
+            auto& poses=ready[key.first];
+            for(const auto& entry:entries->a) {
+                ReleasePoseOffset pose;
+                if(entry.type!=Json::NUL) {
+                    if(entry.type!=Json::ARR || entry.a.size()!=8) return;
+                    for(int k=0;k<8;++k) if(entry.a[k].type!=Json::NUM || !std::isfinite(entry.a[k].n) ||
+                        std::abs(entry.a[k].n)>(k%2?0.06:0.084)) return;
+                    for(int k=0;k<4;++k) pose.bands[k]={entry.a[k*2].n,entry.a[k*2+1].n};
+                    pose.enabled=true;
+                }
+                poses.push_back(pose);
+            }
+        }
+        releasePoses=std::move(ready);
+    } catch(...) { releasePoses.clear(); }
+}
+
+ReleasePoseOffset PetPack::releasePoseFor(const std::string& clip,int phase) const {
+    auto it=releasePoses.find(clip);
+    if(it==releasePoses.end() || phase<0 || size_t(phase)>=it->second.size()) return {};
+    return it->second[phase];
 }
 
 bool PetPack::decodeInto(const std::string& id, LoadedClip& out) {
@@ -512,60 +580,34 @@ bool PetPack::decodeInto(const std::string& id, LoadedClip& out) {
     return true;
 }
 
-void PetPack::touchLocked(const std::string& id) {
-    lruOrder.erase(std::remove(lruOrder.begin(), lruOrder.end(), id), lruOrder.end());
-    lruOrder.push_back(id);
-}
-
-void PetPack::evictLocked() {
-    while (int(cache.size()) > maxCachedClips) {
-        auto it = std::find_if(lruOrder.begin(), lruOrder.end(), [&](const std::string& id) {
-            return std::find(pinned.begin(), pinned.end(), id) == pinned.end();
-        });
-        if (it == lruOrder.end()) break;
-        cache.erase(*it);
-        lruOrder.erase(it);
-    }
-}
-
-LoadedClip& PetPack::clip(const std::string& id) {
+ClipHandle PetPack::acquire(const std::string& id) {
     std::lock_guard<std::mutex> lock(mu);
-    auto hit = cache.find(id);
-    if (hit != cache.end()) {
-        if (lruOrder.empty() || lruOrder.back() != id) touchLocked(id);
-        return hit->second;
-    }
-    if (failed[id] || !snapshots.count(id)) return cache["idle"];
-    LoadedClip decoded;
-    if (!decodeInto(id, decoded)) {
+    if (auto hit = cache.find(id)) return hit;
+    if (snapshots.count(id) && !failed.count(id)) {
+        auto decoded = std::make_shared<LoadedClip>();
+        if (decodeInto(id, *decoded)) {
+            cache.insert(id, decoded);
+            return decoded;
+        }
         failed[id] = true;
-        return cache["idle"];
     }
-    cache[id] = std::move(decoded);
-    touchLocked(id);
-    evictLocked();
-    return cache[id];
+    if (auto idle = cache.find("idle")) return idle;
+    static const auto empty = std::make_shared<const LoadedClip>();
+    return empty;
 }
 
 void PetPack::prefetch(const std::string& id) {
-    clip(id);
+    acquire(id);
 }
 
 void PetPack::setActiveClip(const std::string& id) {
     std::lock_guard<std::mutex> lock(mu);
-    pinned = {"idle", id};
-    evictLocked();
+    cache.activate(id);
 }
 
 void PetPack::trimCache() {
     std::lock_guard<std::mutex> lock(mu);
-    for (auto it = cache.begin(); it != cache.end();) {
-        if (std::find(pinned.begin(), pinned.end(), it->first) == pinned.end()) it = cache.erase(it);
-        else ++it;
-    }
-    lruOrder.erase(std::remove_if(lruOrder.begin(), lruOrder.end(), [&](const std::string& id) {
-        return std::find(pinned.begin(), pinned.end(), id) == pinned.end();
-    }), lruOrder.end());
+    cache.trim();
 }
 
 int PetPack::cachedClipCount() {

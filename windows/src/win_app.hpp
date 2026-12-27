@@ -33,6 +33,7 @@
 #include "../../shared/safety.hpp"
 #include "../../shared/version.hpp"
 #include "win_decide.hpp"
+#include "note_requests.hpp"
 
 #pragma comment(lib, "winhttp.lib")
 #pragma comment(lib, "credui.lib")
@@ -74,6 +75,9 @@ inline bool dirExists(const std::wstring& p) {
 struct WinApp;
 struct WinHost : Host {
     WinApp* app = nullptr;
+    bool batchWalk=false, walkDirty=false;
+    std::optional<Rect> walkPlacement;
+    void animationTick();
     double uptime() override;
     double unixNow() override;
     Pt cursor() override;
@@ -101,6 +105,12 @@ struct WinHost : Host {
     void hideChrome() override;
     void httpGetNote(const std::string& role, const std::string& server, const std::string& uid,
                      const std::string& token, std::function<void(bool, ZZZNote, std::string)> done) override;
+    void httpValidateNote(const std::string& role, const std::string& server, const std::string& uid,
+                          const std::string& token, std::function<void(bool, ZZZNote, std::string)> done) override;
+    void cancelNoteRefresh() override;
+    void cancelNoteValidation() override;
+    void startNote(NoteLane lane, const std::string& role, const std::string& server, const std::string& uid,
+                   const std::string& token, NoteRequests::Done done);
 };
 
 struct Surface {
@@ -117,8 +127,11 @@ struct Surface {
 struct WinApp {
     WinHost host;
     Companion pet;
+    NoteRequestManager notes;
     HWND panel = nullptr, hover = nullptr, hint = nullptr, trayWnd = nullptr;
     Canvas canvas;
+    std::optional<PanelStamp> panelStamp;
+    unsigned long long reusedFrames = 0;
     Surface panelSurf, hoverSurf, hintSurf;
     std::vector<ActivityWindow> cachedWins;
     double winsAt = -1;
@@ -135,7 +148,7 @@ struct WinApp {
     HANDLE mutex = nullptr;
     bool passHotkeyLive = false, hideHotkeyLive = false;
     std::string hotkeyError;
-    std::vector<std::string> menuPackIds;
+    std::vector<PackListing> menuPacks;
 };
 
 inline constexpr UINT_PTR animationId = 1, activityId = 2;
@@ -167,6 +180,7 @@ void promptHoYoLAB(HWND hwnd);
 void unlinkHoYoLABFromUI(HWND hwnd);
 void promptManualEnergy(HWND hwnd);
 void chooseExternalPack(HWND hwnd);
+void resolveStartupPack(Companion& pet);
 void showSettings(HWND hwnd);
 void showMenu(HWND hwnd);
 void addTrayIcon(WinApp* app);

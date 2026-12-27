@@ -73,6 +73,7 @@ BOOL CALLBACK enumWins(HWND hwnd, LPARAM lp) {
     RECT r{};
     if (!windowFrame(hwnd, r)) return TRUE;
     DWORD pid = 0; GetWindowThreadProcessId(hwnd, &pid);
+    if (pid == GetCurrentProcessId()) return TRUE; // exclude our settings and dialogs too
     int virtH = GetSystemMetrics(SM_CYVIRTUALSCREEN);
     int virtY = GetSystemMetrics(SM_YVIRTUALSCREEN);
     ActivityWindow w;
@@ -161,13 +162,17 @@ void ensureSurface(Surface& s, int w, int h) {
 }
 
 void present(WinApp* app, HWND hwnd, const Canvas& c, int x, int y) {
+    if (hwnd == app->panel) app->panelStamp.reset();
     Surface& s = *surfaceFor(app, hwnd);
     bool samePx = s.w == c.w && s.h == c.h && s.pixels.size() == c.px.size()
         && std::memcmp(s.pixels.data(), c.px.data(), c.px.size()) == 0;
     switch (presentKind(samePx, s.placed, s.x == x && s.y == y, s.w == c.w && s.h == c.h)) {
     case PresentKind::Skip: skipPresents++; return;
     case PresentKind::Move:
-        SetWindowPos(hwnd, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        if (!SetWindowPos(hwnd, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)) {
+            s.placed = false;
+            return;
+        }
         s.x = x; s.y = y;
         movePresents++;
         return;
@@ -180,18 +185,51 @@ void present(WinApp* app, HWND hwnd, const Canvas& c, int x, int y) {
     SIZE sz{ c.w, c.h };
     POINT src{0, 0};
     BLENDFUNCTION bf{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
-    UpdateLayeredWindow(hwnd, s.screen, &pt, &sz, s.mem, &src, 0, &bf, ULW_ALPHA);
+    if (!UpdateLayeredWindow(hwnd, s.screen, &pt, &sz, s.mem, &src, 0, &bf, ULW_ALPHA)) {
+        s.placed = false;
+        return;
+    }
     s.x = x; s.y = y; s.placed = true;
     fullPresents++;
 }
 
+// During walking, submit the final bitmap and position atomically. The
+// shared P1 PanelFrame remains the only source of sprite and hit geometry.
+void WinHost::animationTick() {
+    auto& p=app->pet;
+    const bool walking=p.state==PetState::StartWalk || p.state==PetState::Walk || p.state==PetState::StopWalk;
+    if(!walking || !app->panel || !IsWindowVisible(app->panel)) {p.tick();return;}
+    batchWalk=true;walkDirty=false;walkPlacement.reset();
+    p.tick();
+    batchWalk=false;
+    if(!walkDirty) {if(walkPlacement) place(*walkPlacement);return;}
+    if(!IsWindowVisible(app->panel)) {app->panelStamp.reset();return;}
+    if(!walkPlacement) {requestRedraw();return;}
+    auto panel=p.panelFrame();
+    auto stamp=panel.stamp();
+    const auto frame=*walkPlacement;
+    const int x=int(std::lround(frame.x));
+    const int y=desktopYDown(GetSystemMetrics(SM_YVIRTUALSCREEN),GetSystemMetrics(SM_CYVIRTUALSCREEN),frame.maxY());
+    panel.draw(app->canvas);
+    present(app,app->panel,app->canvas,x,y);
+    app->panelStamp=std::move(stamp);
+}
 void WinHost::place(Rect frame) {
+    if(batchWalk) {walkPlacement=frame;return;}
     if (!app->panel) return;
     int virtH = GetSystemMetrics(SM_CYVIRTUALSCREEN);
     int virtY = GetSystemMetrics(SM_YVIRTUALSCREEN);
     int x = int(std::lround(frame.x));
     int y = desktopYDown(virtY, virtH, frame.maxY());
-    SetWindowPos(app->panel, app->pet.pinned ? HWND_TOPMOST : HWND_NOTOPMOST, x, y, int(std::lround(frame.w)), int(std::lround(frame.h)), SWP_NOACTIVATE);
+    const int w=int(std::lround(frame.w)),h=int(std::lround(frame.h));
+    // Moving a pinned pet must not lift it above its own settings dialog.
+    bool onTop = (GetWindowLongW(app->panel, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+    UINT flags = SWP_NOACTIVATE | (onTop == app->pet.pinned ? SWP_NOZORDER : 0);
+    if(SetWindowPos(app->panel, app->pet.pinned ? HWND_TOPMOST : HWND_NOTOPMOST, x, y, w, h, flags)) {
+        auto& surface=app->panelSurf;
+        surface.x=x;surface.y=y;
+        if(surface.w!=w || surface.h!=h) surface.placed=false;
+    } else app->panelSurf.placed=false;
 }
 void WinHost::hideChrome() {
     if (app->hover) ShowWindow(app->hover, SW_HIDE);
@@ -209,11 +247,13 @@ void WinApp::syncAnimationTimer() {
     // Never advance a motion by the time spent hidden. The activity timer retries on failure.
     pet.previousTime = host.uptime();
     pet.lastDrawnIndex = -1;
+    panelStamp.reset();
     animationTimer = SetTimer(trayWnd, animationId, 33, nullptr) != 0;
 }
 
 void WinHost::setVisible(bool visible) {
     app->syncAnimationTimer();
+    app->panelStamp.reset();
     if (app->panel) ShowWindow(app->panel, visible ? SW_SHOWNOACTIVATE : SW_HIDE);
     if (!visible) hideChrome();
 }
@@ -231,11 +271,23 @@ void WinHost::setPassThrough(bool pass) {
     // toolbar hit testing, including explicit and timed pass-through.
 }
 void WinHost::requestRedraw() {
-    if (!app->panel || !IsWindowVisible(app->panel)) return;
-    app->pet.render(app->canvas);
-    Canvas& c = app->canvas;
-    RECT r; GetWindowRect(app->panel, &r);
-    present(app, app->panel, c, r.left, r.top);
+    if(batchWalk) {walkDirty=true;return;}
+    if (!app->panel || !IsWindowVisible(app->panel)) { app->panelStamp.reset(); return; }
+    auto frame = app->pet.panelFrame();
+    auto next = frame.stamp();
+    RECT r{};
+    if (!GetWindowRect(app->panel, &r)) return;
+    const auto& surface = app->panelSurf;
+    if (next && app->panelStamp && next->matches(*app->panelStamp) && surface.placed &&
+        surface.x == r.left && surface.y == r.top && surface.w == r.right-r.left &&
+        surface.h == r.bottom-r.top) {
+        ++app->reusedFrames;
+        ++skipPresents;
+        return;
+    }
+    frame.draw(app->canvas);
+    present(app, app->panel, app->canvas, r.left, r.top);
+    app->panelStamp = std::move(next);
 }
 void paintHintText(Canvas& c, HFONT font, const std::wstring& text, int left) {
     if (!font || text.empty() || c.w < 8 || c.h < 8) return;
@@ -327,6 +379,14 @@ void WinHost::showHint(const std::string& text, const std::string& glyph, double
         if (!box) { app->talking = false; return; }
         x = int(box->x);
         y = desktopYDown(GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN), box->maxY());
+    }
+    if (!app->talking) {
+        MONITORINFO monitor{sizeof(MONITORINFO)};
+        if (GetMonitorInfoW(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST), &monitor)) {
+            const auto& work = monitor.rcWork;
+            x = std::clamp<int>(x, work.left, std::max<LONG>(work.left, work.right - c.w));
+            y = std::clamp<int>(r.top - 68, work.top, std::max<LONG>(work.top, work.bottom - c.h));
+        }
     }
     app->hintText = text;
     app->hintUntil = mono() + hintDurationSec(seconds);
@@ -454,38 +514,4 @@ bool WinHost::secretDelete(const std::string& account, std::string& error) {
     }
     error.clear();
     return true;
-}
-
-void WinHost::httpGetNote(const std::string& role, const std::string& server, const std::string& uid,
-                          const std::string& token, std::function<void(bool, ZZZNote, std::string)> done) {
-    std::thread([=] {
-        std::wstring path = L"/event/game_record_zzz/api/zzz/note?server=" + W(server) + L"&role_id=" + W(role);
-        std::wstring agent = W(std::string("Dereqina3D/") + DEREQINA_VERSION);
-        HINTERNET ses = WinHttpOpen(agent.c_str(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, nullptr, nullptr, 0);
-        HINTERNET con = WinHttpConnect(ses, L"sg-act-public-api.hoyolab.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
-        HINTERNET req = WinHttpOpenRequest(con, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
-        std::wstring headers = L"Cookie: ltuid_v2=" + W(uid) + L"; ltoken_v2=" + W(token) +
-            L"\r\nx-rpc-client_type: 5\r\nx-rpc-app_version: 1.5.0\r\nx-rpc-language: zh-tw\r\nDS: " + W(hoyolabDS()) +
-            L"\r\nOrigin: https://act.hoyolab.com\r\nReferer: https://act.hoyolab.com/\r\n";
-        std::string body;
-        bool net = req && WinHttpSendRequest(req, headers.c_str(), DWORD(-1), nullptr, 0, 0, 0) && WinHttpReceiveResponse(req, nullptr);
-        if (net) {
-            DWORD avail = 0;
-            while (WinHttpQueryDataAvailable(req, &avail) && avail) {
-                std::string chunk(avail, 0);
-                DWORD got = 0;
-                WinHttpReadData(req, chunk.data(), avail, &got);
-                chunk.resize(got);
-                body += chunk;
-            }
-        }
-        if (req) WinHttpCloseHandle(req);
-        if (con) WinHttpCloseHandle(con);
-        if (ses) WinHttpCloseHandle(ses);
-        ZZZNote note; std::string err;
-        bool ok = net && parseZZZNote(body, note, err);
-        if (!net) err = "網路連線失敗";
-        auto* pack = new std::tuple<std::function<void(bool, ZZZNote, std::string)>, bool, ZZZNote, std::string>(done, ok, note, err);
-        PostMessageW(gApp->trayWnd, WM_NOTE, 0, reinterpret_cast<LPARAM>(pack));
-    }).detach();
 }

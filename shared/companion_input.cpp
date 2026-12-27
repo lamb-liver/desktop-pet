@@ -30,31 +30,20 @@ void Companion::confirmTap() {
     anticipation.reset();
     double now = host->uptime();
     if (interactive() && seatedTap == seat.has_value() && !held && !passThrough() && !menuOpen && !dragged) {
+        bool spoken = false;
         if (canClick()) {
-            std::string key = grabbedDialogue.empty() ? Rules::zoneName(grabbedZone) : grabbedDialogue;
-            bool tease = tapRepeat.note(key, now);
-            bool spoken = speak(tease ? "repeat" : key);
-            if (!spoken) {
-                switch (grabbedZone) {
-                case PetTouch::Head:
-                case PetTouch::Beret: break;
-                case PetTouch::LeftShoe:
-                case PetTouch::RightShoe: respond("!"); break;
-                case PetTouch::Shoulder: respond("✦"); break;
-                case PetTouch::Coat: respond("♪"); break;
-                }
-            }
-        } else {
-            switch (grabbedZone) {
-            case PetTouch::Head:
-            case PetTouch::Beret: break;
-            case PetTouch::LeftShoe:
-            case PetTouch::RightShoe: respond("!"); break;
-            case PetTouch::Shoulder: respond("✦"); break;
-            case PetTouch::Coat: respond("♪"); break;
-            }
+            const std::string key = grabbedDialogue.empty() ? Rules::zoneName(grabbedZone) : grabbedDialogue;
+            spoken = speak(tapRepeat.note(key, now) ? "repeat" : key);
         }
-        if (!seat) trigger(canClick() && pack.hasClip(touchReply(grabbedZone)) ? touchReply(grabbedZone) : "greeting");
+        if (!spoken) respond(tapGlyph(grabbedZone));
+        if (!canClick()) return;
+        const auto reply = tapAction(grabbedZone, seat.has_value(), pack);
+        // Ordinary taps do not enqueue long animations behind current
+        // activities. Explicit menu actions/double clicks still may queue.
+        if (reply.empty()) return;
+        if (seat && state == PetState::Perched && activeClipID != reply)
+            enterState(PetState::Perched, reply, now);
+        else if (!seat && state == PetState::Idle) trigger(reply);
     }
 }
 
@@ -74,27 +63,17 @@ void Companion::tap(int count) {
         return;
     }
     PetTouch zone = canClick() && (pack.hasPoses || !pack.characterZones.empty()) ? grabbedZone : PetTouch::Coat;
-    if (quiet()) {
-        switch (zone) {
-        case PetTouch::Head:
-        case PetTouch::Beret: break;
-        case PetTouch::LeftShoe:
-        case PetTouch::RightShoe: respond("!"); break;
-        case PetTouch::Shoulder: respond("✦"); break;
-        case PetTouch::Coat: respond("♪"); break;
-        }
-    }
+    // Immediate acknowledgement does not affect the dialogue cooldown or
+    // commit a single-click action before the double-click window closes.
+    if (emoteGlyph != "heart" && (!canClick() || quiet() || state == PetState::Action ||
+        tapAction(zone, seat.has_value(), pack).empty())) respond(tapGlyph(zone));
     seatedTap = seat.has_value();
     singleTapUntil = now + host->doubleClickInterval();
     if (seat) {
         standAt = std::max(standAt, now + 6);
-        if (state == PetState::Perched && canClick() && pack.hasPoses) {
-            std::string id = (zone == PetTouch::LeftShoe || zone == PetTouch::RightShoe) ? "swing" : "seatpat";
-            if (pack.hasClip(id) && activeClipID != id) enterState(PetState::Perched, id, now);
-        }
         return;
     }
-    if (state == PetState::Idle && canClick() && pack.hasPoses) {
+    if (state == PetState::Idle && canClick() && pack.hasPoses && !tapAction(zone, false, pack).empty()) {
         anticipation = {"look", now};
         pack.prefetch("look");
     }
@@ -103,7 +82,7 @@ void Companion::tap(int count) {
 
 void Companion::trigger(const std::string& clipID) {
     singleTapUntil = 0;
-    if (refuge || (shielded && *shielded) || (clipID == "stretch" && !pack.stretchEnabled())) return;
+    if (refuge || (shielded && *shielded) || !pack.hasClip(clipID) || (clipID == "stretch" && !pack.stretchEnabled())) return;
     double now = host->uptime();
     social.rest();
     if (state == PetState::Action) {
@@ -132,21 +111,36 @@ void Companion::trigger(const std::string& clipID) {
 }
 
 void Companion::grab(Pt p) {
+    releasePose={};
     if (deferredWalk) {
         cancelPendingTurn();
         visit.reset();
     }
+    grabMayStroke = grabMoved = false;
+    grabStrokeReply.reset();
     {
         double nx = (p.x - position.x) / panelW(), ny = (p.y - position.y) / panelH();
         grabbedZone = touchPack(nx, ny, seat.has_value(), pack);
         grabbedDialogue = touchDialogueKey(nx, ny, seat.has_value(), pack);
+        grabMayStroke = strokesEnabled && canClick() && !motionReduced() && !lowPower() &&
+            state == PetState::Idle && !seat && headPatPack(nx, ny, false, pack) && hitTest(p);
     }
     curiosity.reset(5);
     motion = FollowThrough();
     social.rest();
     if (canClick() && pack.hasPoses) pack.prefetch("look");
     emoteGlyph.clear();
+    if (grabbedZone == PetTouch::Head || grabbedZone == PetTouch::Beret) {
+        respond("heart");
+        if (!emoteGlyph.empty()) {
+            // Draw a visible first frame even before the next animation tick.
+            emoteDuration = 0.36;
+            emoteAge = 0.06;
+            host->requestRedraw();
+        }
+    }
     strokes.interrupt();
+    if (grabMayStroke) strokes.sample((p.x - position.x) / panelW(), host->uptime());
     singleTapUntil = 0;
     anticipation.reset();
     queuedAction.reset();
@@ -156,7 +150,7 @@ void Companion::grab(Pt p) {
     held = Pt{p.x - position.x, p.y - position.y};
     grabPanelW = panelW();
     grabPanelH = panelH();
-    sizeAppliedThisDrag = false;
+
     hop.reset();
     dragMotion.begin(p, host->uptime());
     grabStart = p;
@@ -166,11 +160,38 @@ void Companion::grab(Pt p) {
 
 void Companion::drag(Pt p) {
     if (!held) return;
-    if (!dragged && !Polish::dragExceeded(p.x - grabStart.x, p.y - grabStart.y)) return;
+    if (grabStrokeReply) { lastPointer = p; return; }
     double now = host->uptime();
     if (!dragged) {
+        double dx = p.x - grabStart.x, dy = p.y - grabStart.y;
+        bool exceeded = Polish::dragExceeded(dx, dy);
+        grabMoved = grabMoved || exceeded;
+        if (grabMayStroke) {
+            // Match the macOS distinction: small horizontal return strokes pet;
+            // a firm outward/vertical movement still picks up the character.
+            const double distance = hypot2(dx, dy);
+            const double headLimit = clampd(22 * panelW() / 144, 16.5, 26);
+            const double nx = (p.x - position.x) / panelW(), ny = (p.y - position.y) / panelH();
+            if (distance > headLimit || (distance > 6 && std::abs(dy) > std::abs(dx) + 2) ||
+                !headPatPack(nx, ny, false, pack) || !hitTest(p)) {
+                grabMayStroke = false;
+                strokes.interrupt();
+            } else {
+                grabStrokeReply = strokes.sample(nx, now);
+                lastPointer = p;
+                return;
+            }
+        }
+        if (!exceeded) return;
+    }
+    if (!dragged) {
+        if (emoteGlyph == "heart") { emoteGlyph.clear(); lastDrawnIndex = -1; }
         grabSpeech.begin(now);
-        grabSpeech.noteLift(speak("lift"));
+        if (!seenDragTip && !quiet() && interactive() && !passThrough() && platform == Safety::Platform::Windows) {
+            seenDragTip = true;
+            host->showHint("拖到視窗上緣，看到導引線就放手", "info", 3, false, 1);
+            grabSpeech.noteLift(false);
+        } else grabSpeech.noteLift(speak("lift"));
         tapRepeat.reset();
         pack.prefetch("rise");
         if (pack.hasPoses && canClick() && !lowPower() && !motionReduced()) pack.prefetch("wind");
@@ -178,7 +199,7 @@ void Companion::drag(Pt p) {
                                                        shown->spec.id == "seatpat" || shown->spec.id == "seattilt" ||
                                                        shown->spec.id == "sit"));
         // A seated pose cannot stay in the air. Start the held pose at once.
-        if (pack.externalGrab || sway.grip) sway = DragSway{};
+        if (pack.externalGrab || contactClock() || sway.grip) sway = DragSway{};
         lastGrabUpdate = now;
         liftTime = fromSeat ? now - Rules::kHeldPoseDelay : now;
         singleTapUntil = 0;
@@ -196,25 +217,15 @@ void Companion::drag(Pt p) {
     invalidSeatSince = -1;
     insideShelf = false;
     auto screens = host->screens();
-    ScreenInfo* next = nullptr;
-    for (auto& s : screens) {
-        if (s.visible.w < 32 || s.visible.h < 32) continue;
-        if (s.frame.contains(p.x, p.y)) { next = &s; break; }
-    }
-    if (next && next->key != screen.key) {
-        screen = *next;
-        if (!sizeAppliedThisDrag && (std::abs(screen.scale - 1) > 0.01 || std::abs(panelW() - grabPanelW) > 0.5)) {
-            Polish::GrabAnchor grab{held->x, held->y, grabPanelW, grabPanelH};
-            grab = Polish::rescaleGrab(grab, panelW(), panelH());
-            held = Pt{grab.x, grab.y};
-            sizeAppliedThisDrag = true;
-        }
-    }
-    Rect rect = screen.visible;
-    position.x = clampd(p.x - held->x, rect.minX(), rect.maxX() - panelW());
-    position.y = clampd(p.y - held->y, rect.minY(), rect.maxY() - panelH());
-    position.w = panelW();
-    position.h = panelH();
+    const auto* next = DesktopLayout::screenAt(screens, p);
+    bool crossed = next && next->key != screen.key;
+    if (crossed) screen = *next;
+    const auto placement = DesktopLayout::drag(p, {held->x, held->y, grabPanelW, grabPanelH},
+                                               crossed, screen.visible, panelW(), panelH());
+    held = Pt{placement.anchor.x, placement.anchor.y};
+    grabPanelW = placement.anchor.panelW;
+    grabPanelH = placement.anchor.panelH;
+    position = placement.frame;
     host->place(position);
     updateHeldPose(now);
 }
@@ -241,7 +252,8 @@ void Companion::updateHeldPose(double now) {
     if (t >= 0 && canRespond() && pack.hasPoses) {
         if (!pack.hasDragWind()) level.reset();
         std::string name = level ? "wind" : "wriggle";
-        LoadedClip& c = pack.clip(name);
+        auto cHandle = pack.acquire(name);
+        const auto& c = *cHandle;
         if (c.spec.id == name) {
             const double f = pack.externalGrab ? t + 0.003 : std::min(t, 2.4) + std::max(0.0, t - 2.4) * 0.36;
             const int period = level ? 24 : c.spec.frames;
@@ -263,10 +275,11 @@ void Companion::updateHeldPose(double now) {
                     crossfadeDuration = motionReduced() ? 0 : 0.12;
                 }
             }
-            setSample(c, index, false);
+            setSample(cHandle, index, false);
         }
     }
-    const double dt = pack.externalGrab ? clampd(now - lastGrabUpdate, 0, 0.05) : 1.0 / 30.0;
+    const bool suspended = pack.externalGrab || contactClock();
+    const double dt = suspended ? clampd(now - lastGrabUpdate, 0, 0.05) : 1.0 / 30.0;
     lastGrabUpdate = now;
     if (prevShown) {
         crossfadeElapsed += dt;
@@ -278,9 +291,9 @@ void Companion::updateHeldPose(double now) {
     }
     double clearance = position.y - floorOrigin(screen.visible);
     double freedom = clampd(clearance / 32, 0, 1);
-    if (pack.externalGrab && motionReduced()) sway = DragSway{};
+    if (suspended && motionReduced()) sway = DragSway{};
     else {
-        if (pack.externalGrab && held) sway.grip = Pt{held->x / panelW(), held->y / panelH()};
+        if (suspended && held) sway.grip = Pt{held->x / panelW(), held->y / panelH()};
         sway.advance(v.dx, dt, true, preview ? 0 : freedom);
     }
     dragTilt = sway.angle;
@@ -291,6 +304,14 @@ void Companion::release(int clicks, Pt p) {
     auto shownPreview = preview;
     if (p.x != lastPointer.x || p.y != lastPointer.y) drag(p);
     held.reset();
+    // The shown preview is copied above for release validation only. It is
+    // never a persistent decoration of the seated/standing sprite.
+    preview.reset();
+    sillGuide.reset();
+    auto strokeReply = std::move(grabStrokeReply);
+    grabStrokeReply.reset();
+    grabMayStroke = false;
+    strokes.interrupt();
     double now = host->uptime();
     previousTime = now;
     if (dragged && tryPerch(sitPoint(), std::nullopt, shownPreview ? &*shownPreview : nullptr, p)) {
@@ -309,5 +330,16 @@ void Companion::release(int clicks, Pt p) {
         dropToFloor(now, DropCause::Release, impulse.dy, impulse.dx);
         return;
     }
-    if (!drop) tap(clicks);
+    if (strokeReply && canClick() && strokesEnabled) {
+        social.contact(now);
+        savePrefs();
+        inactivity.note(now);
+        life.noteInteraction();
+        std::string reply = *strokeReply;
+        if (pack.hasClip("nuzzle") && social.contacts >= 3 && reply == "look") reply = "nuzzle";
+        speak("pat");
+        trigger(reply);
+        return;
+    }
+    if (!grabMoved && !drop) tap(clicks);
 }

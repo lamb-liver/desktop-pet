@@ -1,0 +1,94 @@
+#pragma once
+#include "physics.hpp"
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+// Pure contact timing. Distances are source pixels until the caller scales
+// them to the desktop. Profiles are selected once per pack activation.
+namespace Gait {
+constexpr double fps = 15.;
+constexpr int halfCycle = 9;
+constexpr int firstLateFrame = 6;
+constexpr double halfSeconds = halfCycle / fps;
+constexpr double defaultSpeed = 101.2;
+
+struct Side {
+    std::array<double, halfCycle> stride;
+    std::array<double, 11> stop;
+};
+
+struct Profile {
+    double speed;
+    Side left, right;
+
+    double distance(int sample, bool facingLeft) const {
+        const auto& side = facingLeft ? left : right;
+        return (sample / halfCycle) * (speed * halfSeconds) + side.stride[sample % halfCycle];
+    }
+    double braking(int sample, bool facingLeft) const {
+        return (facingLeft ? left : right).stop[std::min(10, sample)];
+    }
+};
+
+struct Turn {
+    double goal;
+    bool left;
+    double remaining = 0.22;
+    bool ready(double dt) { remaining -= dt; return remaining <= 0; }
+};
+
+inline int frame(double seconds) {
+    return int(std::floor(seconds * fps + 1e-8));
+}
+inline bool late(int index) { return index % halfCycle >= firstLateFrame; }
+
+struct Step {
+    double elapsed;
+    int sample;
+    double distance;
+};
+inline Step advance(const Profile& p, double elapsed, double dt, int cycles, bool left) {
+    const double next = std::min(elapsed + dt, cycles * halfSeconds);
+    const int sample = frame(next);
+    return {next, sample, p.distance(sample, left)};
+}
+
+struct Brake {
+    int pose;
+    double offset;
+    bool align;
+};
+inline Brake brake(const Profile& p, int index, bool left, bool reversing) {
+    const int phase = index % halfCycle;
+    const double x = p.distance(phase, left);
+    int best = 0;
+    for (int i = 1; i <= halfCycle; ++i)
+        if (std::abs(p.braking(i, left)-x) < std::abs(p.braking(best, left)-x)) best = i;
+    return {best, p.braking(best, left)-x, reversing && phase > 0 && !late(index)};
+}
+
+// Start/stop curves historically use a 30 Hz clock and 0.19 units/tick.
+inline double displacement(const Profile* p, const std::string& clip, double time, bool left) {
+    if (!p) return gaitTravel(clip, time);
+    const int i = frame(time / 30.);
+    const double units = 0.19 * 30 / p->speed;
+    if (clip == "stop") return p->braking(i, left) * units;
+    if (i >= 15) return gaitTravel("start", 30) + p->distance(i-15, left) * units;
+    return gaitTravel(clip, i * 2.);
+}
+
+struct Plan {
+    int cycles;
+    double span, total, start;
+};
+inline Plan plan(const Profile* p, double speed, double scale, double requested,
+                 double available, bool left) {
+    const double stride = speed * halfSeconds;
+    const double start = speed * 26 / 30;
+    const double fixed = p ? start + p->braking(10, left) * scale : speed * 36 / 30;
+    const int count = int(std::max(0., std::round((requested-fixed)/stride)));
+    const int cycles = std::min(count, int(std::max(0., std::floor((available-fixed)/stride))));
+    return {cycles, stride * cycles, fixed + stride * cycles, start};
+}
+} // namespace Gait

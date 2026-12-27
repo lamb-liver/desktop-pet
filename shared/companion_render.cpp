@@ -12,21 +12,17 @@
 
 #include "companion_rng.hpp"
 
+double Companion::releasePoseStrength() const {
+    return releasePose.enabled && !held && !motionReduced() && releaseBridge=="settle" &&
+           shown && shown->spec.id=="settle" ? ReleasePoseOffset::strength(clipTime) : 0;
+}
+SpritePose Companion::spritePose() const {
+    return {shown, prevShown, shownIndex, prevIndex, shownFlip, prevFlip, crossfade, spriteXform(), releasePose, releasePoseStrength()};
+}
+
 double Companion::visibleAlpha(Pt local) const {
     if (!shown || position.w <= 0 || position.h <= 0) return 0;
-    double x = local.x / position.w, y = local.y / position.h;
-    if (x < 0 || y < 0 || x >= 1 || y >= 1) return 0;
-    SpriteXform xf = spriteXform();
-    if (!xf.identity()) {
-        double ox = x, oy = y;
-        inverseSprite(x, y, xf, ox, oy);
-        x = ox;
-        y = oy;
-        if (x < 0 || y < 0 || x >= 1 || y >= 1) return 0;
-    }
-    double current = shown->alpha(shownIndex, x, y, shownFlip) * (prevShown && crossfade < 0.99 ? crossfade : 1);
-    if (prevShown && crossfade < 0.99) current += prevShown->alpha(prevIndex, x, y, prevFlip) * (1 - crossfade);
-    return current;
+    return spritePose().alpha(local.x / position.w, local.y / position.h);
 }
 
 SpriteXform Companion::spriteXform() const {
@@ -34,7 +30,7 @@ SpriteXform Companion::spriteXform() const {
     xf.scaleX = squash.scaleX;
     xf.scaleY = squash.scaleY;
     xf.tiltDeg = dragTilt;
-    if (pack.externalGrab && sway.grip && position.h > 0 && position.w > 0) {
+    if (sway.grip && position.h > 0 && position.w > 0) {
         xf.grip = sway.grip;
         xf.aspect = position.w / position.h;
     }
@@ -56,27 +52,23 @@ bool Companion::hitTest(Pt cursor) const {
     return visibleAlpha({cursor.x - position.x, cursor.y - position.y}) * 255 > pack.manifest.alphaThreshold;
 }
 
-void Companion::render(Canvas& canvas) {
+PanelFrame Companion::panelFrame() const {
 #ifdef _WIN32
-    canvas.resize(int(std::lround(panelW())), int(std::lround(panelH())));
+    const double scale = 1;
 #else
-    canvas.resize(int(std::lround(panelW() * screen.scale)), int(std::lround(panelH() * screen.scale)));
+    const double scale = screen.scale;
 #endif
-    canvas.clear();
     double clearance = std::max(0.0, position.y - floorOrigin(screen.visible));
     ShadowPose shadow = contactShadowPose(clearance, panelH(), std::abs(walkSpeed), squash.scaleY, seat.has_value());
     if (dragged) shadow.alpha *= std::max(0.0, 1 - clearance / 36.0) / std::max(0.05, 1 - clampd(clearance / std::max(40.0, panelH() * 0.65), 0, 1));
     double yFrac = seat ? pack.manifest.seatYFrac : pack.manifest.footYFrac;
-    if (sillGuide || insideShelf) drawSillGuide(canvas, yFrac, sillGuide.has_value());
-    drawContactShadow(canvas, yFrac, shadow.alpha, shadow.width, shadow.height);
-    SpriteXform xf = spriteXform();
-    if (prevShown && crossfade < 0.99 && prevIndex < int(prevShown->images.size()))
-        canvas.blitSprite(prevShown->images[prevIndex], prevFlip, 1 - crossfade, false, xf);
-    if (shown && shownIndex < int(shown->images.size()))
-        canvas.blitSprite(shown->images[shownIndex], shownFlip, prevShown && crossfade < 0.99 ? crossfade : 1,
-                          prevShown && crossfade < 0.99, xf);
-    if (!emoteGlyph.empty())
-        drawEmoteBadge(canvas, emoteGlyph, emoteAge, emoteDuration, emoteX, emoteY, emoteDrift, batteryFrac);
+    return {spritePose(), int(std::lround(panelW()*scale)), int(std::lround(panelH()*scale)),
+            held.has_value() && dragged && sillGuide.has_value(), insideShelf, yFrac, shadow, emoteGlyph,
+            emoteAge, emoteDuration, emoteX, emoteY, emoteDrift, batteryFrac};
+}
+
+void Companion::render(Canvas& canvas) {
+    panelFrame().draw(canvas);
 }
 
 std::string Companion::activityName() const {
