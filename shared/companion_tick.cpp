@@ -40,7 +40,8 @@ void Companion::tick() {
         if (walking() && mode == CompanionMode::Free) enterState(PetState::StopWalk, "stop", now);
     }
     dragTilt = sway.angle;
-    if (deferredWalk && state == PetState::Idle && deferredWalk->ready(dt)) {
+    if (deferredWalk && state == PetState::Idle && deferredWalk->ready(dt) &&
+        (!contactClock() || !prevShown)) {
         const auto turn = *deferredWalk;
         cancelPendingTurn();
         facingLeft = turn.left;
@@ -68,6 +69,8 @@ void Companion::tick() {
         clipTime = step.elapsed;
     }
     else if (drop || hop) clipTime += std::min(playback, 0.05);
+    else if (state == PetState::StopWalk && deferredWalk && contactClock() && !prevShown)
+        clipTime += Gait::turnStopDelta(clipTime, dt);
     else if (state == PetState::StartWalk || state == PetState::StopWalk) clipTime += dt;
     else if (cruising) {
         // The shipped start and stop clips already accelerate and brake.
@@ -305,6 +308,12 @@ void Companion::tick() {
                 if (walkGoal && !deferredWalk) position.x = clampd(*walkGoal, area.minX(), area.maxX() - panelW());
                 host->place(position);
                 rest(now);
+                // Use the gait blend for the neutral bridge. The idle gate above
+                // also waits for a fully blended sample before reversing.
+                if (deferredWalk && contactClock()) {
+                    deferredWalk->remaining = crossfadeSeconds(false, true);
+                    if (prevShown) crossfadeDuration = std::min(crossfadeDuration, deferredWalk->remaining);
+                }
             }
         }
         break;

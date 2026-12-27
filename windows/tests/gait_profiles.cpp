@@ -39,6 +39,21 @@ int main(int argc, char** argv) {
         assert(Gait::frame(1/fps - .002, fps) == 1);
         assert(Gait::frame(1/fps - .004, fps) == 0);
     }
+    assert(Gait::turnStopDelta(0, 1./30) == 1./30);
+    assert(Gait::turnStopDelta(.8, .11) == .11);
+    for (double dt : {1./60, 1./30, .046}) {
+        for (int first = 0; first <= 9; ++first) {
+            double time = first / Gait::fps;
+            int ticks = 0;
+            while (time < 18 / Gait::fps) {
+                const double next = time + Gait::turnStopDelta(time, dt);
+                assert(next >= time + dt && Gait::frame(next) <= Gait::frame(time) + 1);
+                time = next;
+                ++ticks;
+            }
+            assert(ticks * dt < (18 - first) / Gait::fps);
+        }
+    }
     for (const auto* p : {&Gait::dereqina, &Gait::phoenix}) {
         for (bool left : {false, true}) {
             const auto plan = Gait::plan(p, p->speed, 1, 3.6*p->speed, 1000, left);
