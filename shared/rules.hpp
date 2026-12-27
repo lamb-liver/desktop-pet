@@ -1,5 +1,6 @@
 #pragma once
 #include "physics.hpp"
+#include "speech_policy.hpp"
 #include <algorithm>
 #include <string>
 #include <sstream>
@@ -141,9 +142,11 @@ struct GrabSpeech {
     double began = -std::numeric_limits<double>::infinity();
     bool active = false;
     bool liftSpoken = false;
+    bool triedStruggle = false, triedHold = false;
 
     void begin(double now) {
         began = now;
+        triedStruggle = triedHold = false;
         active = true;
         liftSpoken = false;
     }
@@ -168,6 +171,16 @@ struct GrabSpeech {
         if (perched) return "perch";
         (void)now;
         return "drop";
+    }
+
+    // Called every update. A quiet roll must not reroll on the next frame.
+    std::string takeHeldEvent(double now, bool oncePerPhase) {
+        auto event = holdEvent(now);
+        if (!oncePerPhase || event.empty()) return event;
+        auto& tried = event == "hold" ? triedHold : triedStruggle;
+        if (tried) return {};
+        tried = true;
+        return event;
     }
 };
 
@@ -197,20 +210,25 @@ struct Dialogue {
     ;
     std::string custom;
     std::string packDefault;
+    SpeechPolicy speech;
     bool useBuiltin = true;
     std::vector<std::string> zoneEvents;
     std::string defaults() const { return useBuiltin && packDefault.empty() ? &builtIn[1] : packDefault; }
     LineMemory memory;
     double lastShown = -std::numeric_limits<double>::infinity();
 
-    std::string candidate(const std::string& event, int hour, double now, unsigned pick, bool exact = false) const {
+    std::string candidate(const std::string& event, int hour, double now, unsigned pick,
+                          unsigned voiceRoll, unsigned tierRoll, bool exact=false) const {
         if (now - lastShown < kLineCooldown) return {};
+        if (custom.empty() && !speech.allows(event, voiceRoll)) return {};
         static const char* periods[] = {"night", "morning", "day", "evening"};
         const char* period = periods[static_cast<int>(dayPart(hour))];
         const char* source = !custom.empty() ? custom.c_str() : (!packDefault.empty() ? packDefault.c_str() : (useBuiltin ? builtIn : ""));
         std::istringstream input(source);
         const auto groups = exact ? std::vector<std::string>{event} : lineGroups(event);
         std::vector<std::vector<std::string>> buckets(groups.size());
+        const bool tiers = custom.empty() && !speech.specialRows.empty();
+        std::vector<std::vector<std::string>> special(tiers ? groups.size() : 0);
         for (std::string row; std::getline(input, row); ) {
             auto a = row.find('|');
             if (a == std::string::npos) continue;
@@ -221,13 +239,22 @@ struct Dialogue {
             auto group = row.substr(0, a), line = row.substr(b + 1);
             if (line.empty() || memory.recent(line)) continue;
             for (size_t i = 0; i < groups.size(); ++i) {
-                if (group == groups[i]) { buckets[i].push_back(line); break; }
+                if (group != groups[i]) continue;
+                if (tiers && speech.specialRows.count(row)) special[i].push_back(line);
+                else buckets[i].push_back(line);
+                break;
             }
         }
-        for (const auto& choices : buckets) {
+        for (size_t i=0; i<groups.size(); ++i) {
+            const auto& choices = tiers && tierRoll < unsigned(speech.specialPercent) && !special[i].empty()
+                ? special[i] : buckets[i];
             if (!choices.empty()) return choices[pick % choices.size()];
         }
         return {};
+    }
+    // Retain the v0.11.1 exact-event API for functional reminders.
+    std::string candidate(const std::string& event, int hour, double now, unsigned pick, bool exact=false) const {
+        return candidate(event, hour, now, pick, 0, 99, exact);
     }
     void shown(const std::string& line, double now) {
         memory.remember(line);

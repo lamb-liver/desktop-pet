@@ -1,4 +1,4 @@
-// Aggregate point samples from the local 288 x 312, 15 fps renderer.
+// Aggregate point samples from the local 15 fps renderer.
 // Coordinates use the top-left origin; travel is positive in the direction of motion.
 import {readFileSync, statSync} from 'node:fs'
 import {join} from 'node:path'
@@ -46,24 +46,42 @@ export function contacts(clip, frames, stepPx, floorY, tolerance=1) {
   return runs
 }
 
-export function summarize(dir) {
+// Older trial files have neither dimension. The orthographic height ("frame")
+// must describe the actual capture, including any top extension.
+function projection(data) {
+  const legacy = data.width === undefined && data.height === undefined
+  const width = legacy ? 288 : data.width, height = legacy ? 312 : data.height
+  if (![width,height].every(n=>Number.isInteger(n) && n>0 && n<=2048 && n%2===0) ||
+      ![data.rigScale,data.frame].every(n=>Number.isFinite(n) && n>0))
+    throw Error('Invalid projection '+data.id)
+  return {width,height}
+}
+
+export function summarize(dir, {coreOnly=false}={}) {
   const load = id => JSON.parse(readFileSync(join(dir,id+'.json'),'utf8'))
   const idle=load('idle')
   const anchor=idle.frames[0]
   const floorY=Math.max(...['左','右'].map(s=>anchor.bounds[s+'鞋'][3]))
-  const stepPx=0.19*idle.rigScale*312/idle.frame
+  const {width,height}=projection(idle)
+  const stepPx=0.19*idle.rigScale*height/idle.frame
+  // Compare to 50.6 pt/s at a 144 pt panel width, in native capture pixels.
+  const defaultStepPx=50.6*(width/144)/30
   const clips={}
-  for (const id of ['idle','start','walk','stop','rightstart','rightwalk','rightstop','sit','perch','rise','twirl']) {
-    const data=load(id)
+  const ids=['idle','start','walk','stop','rightstart','rightwalk','rightstop','sit','perch','rise']
+  if (!coreOnly) ids.push('twirl')
+  for (const id of ids) {
+    const data=id==='idle' ? idle : load(id)
+    const size=projection(data)
     const {frames}=data
-    if (data.id!==id || !frames.length || data.frame!==idle.frame || data.rigScale!==idle.rigScale)
+    if (data.id!==id || !frames.length || data.frame!==idle.frame || data.rigScale!==idle.rigScale ||
+        size.width!==width || size.height!==height)
       throw Error('Inconsistent trial '+id)
     const info=clips[id]={frames:frames.length,yaw:data.angle,seconds:frames.length/15,
       pngBytes:frames.reduce((n,_,i)=>n+statSync(join(dir,id,i+'.png')).size,0),renderSeconds:data.seconds}
     if (/start|walk|stop/.test(id)) {
       info.travelPx=stepPx*travel(id.replace(/^right/,''),frames.length)
       info.contacts=contacts(id,frames,stepPx,floorY)
-      info.defaultSpeedContacts=contacts(id,frames,50.6*2/30,floorY)
+      info.defaultSpeedContacts=contacts(id,frames,defaultStepPx,floorY)
       info.groundDeltaPx=range(frames.map(f=>Math.max(f.bounds.左鞋[3],f.bounds.右鞋[3])-floorY))
     }
     if (['sit','perch','rise'].includes(id)) {
@@ -78,8 +96,12 @@ export function summarize(dir) {
       info.nearestVertexDistanceModelUnits=range(near)
     }
   }
-  return {width:288,height:312,fps:15,stepPx,floorY,
+  return {width,height,fps:15,stepPx,floorY,...(coreOnly ? {twirl:'not tested'} : {}),
     ankleCenterX:(anchor.pts.左足首[0]+anchor.pts.右足首[0])/2,clips}
 }
-if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href)
-  console.log(JSON.stringify(summarize(process.argv[2]),rounded,2))
+if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
+  const [dir,option,...rest]=process.argv.slice(2)
+  if (!dir || rest.length || (option!==undefined && option!=='--core'))
+    throw Error('usage: node trial.mjs TRIAL_DIR [--core]')
+  console.log(JSON.stringify(summarize(dir,{coreOnly:option==='--core'}),rounded,2))
+}

@@ -97,7 +97,13 @@ bool Companion::speak(const std::string& event, const std::string& notice, bool 
     if (!quiet() && !passThrough() && !menuOpen) {
         // Dialogue must not consume the motion scheduler's random sequence.
         static thread_local std::mt19937 choices{std::random_device{}()};
-        auto line = dialogue.candidate(event, localHour(), now, choices(), !notice.empty());
+        unsigned voice = 0, tier = 99;
+        if (dialogue.custom.empty() && now - dialogue.lastShown >= Rules::kLineCooldown) {
+            std::uniform_int_distribution<unsigned> percent(0,99);
+            if (dialogue.speech.chance.count(event)) voice = percent(choices);
+            if (!dialogue.speech.specialRows.empty()) tier = percent(choices);
+        }
+        auto line = dialogue.candidate(event, localHour(), now, choices(), voice, tier, !notice.empty());
         if (!line.empty() && !notice.empty() && event != "water" && event != "rest") line = notice;
         if (!line.empty() && host->showDialogue(line, !notice.empty(), false)) {
             emoteGlyph.clear();
@@ -110,7 +116,7 @@ bool Companion::speak(const std::string& event, const std::string& notice, bool 
 }
 
 void Companion::speakHeld(double now) {
-    auto event = grabSpeech.holdEvent(now);
+    auto event = grabSpeech.takeHeldEvent(now, dialogue.custom.empty() && dialogue.speech.oncePerPhase);
     if (!event.empty()) speak(event);
 }
 

@@ -224,6 +224,7 @@ void PetPack::adopt(PetPack& other) {
     hitZones = other.hitZones;
     characterZones = std::move(other.characterZones);
     packDialogue = std::move(other.packDialogue);
+    speech = std::move(other.speech);
     dialogueWarning = std::move(other.dialogueWarning);
     hasPoses = other.hasPoses;
     externalGrab = other.externalGrab;
@@ -250,6 +251,7 @@ bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
     hitZones = {};
     characterZones.clear();
     packDialogue.clear();
+    speech = {};
     croppedFrames.clear();
     rootURL = packDir;
     extrasURL = extrasDir;
@@ -358,18 +360,33 @@ bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
             try {
                 Json j = parseJson(std::string(dialogueBytes.begin(), dialogueBytes.end()));
                 std::string rows;
-                auto append = [&](const std::string& event, const std::string& period, const std::string& text) {
+                SpeechPolicy policy;
+                const auto* config = j.get("_delivery");
+                bool enabled = config && config->num("version", 0) == 1;
+                if (enabled) {
+                    auto percent = [](double n, int fallback) {
+                        return n >= 0 && n <= 100 && std::floor(n) == n ? int(n) : fallback;
+                    };
+                    policy.oncePerPhase = config->flag("oncePerPhase", false);
+                    policy.specialPercent = percent(config->num("specialPercent", 0), 0);
+                    if (auto* rates = config->get("chance"))
+                        for (const auto& [key,value] : rates->o)
+                            if (value.type == Json::NUM) policy.chance[key] = percent(value.n, 100);
+                }
+                auto append = [&](const std::string& event, const std::string& period, const std::string& text, bool special=false) {
                     if (event.empty() || text.empty() || text.size() > 96) return;
                     if (period != "*" && period != "morning" && period != "day" && period != "evening" && period != "night") return;
                     for (unsigned char c : text) if (c < 32 || c == 127) return;
-                    rows += event + "|" + period + "|" + text + "\n";
+                    auto row = event + "|" + period + "|" + text;
+                    if (enabled && special) policy.specialRows.insert(row);
+                    rows += row + "\n";
                 };
                 auto takeLines = [&](const Json& node) {
                     if (node.type == Json::ARR) {
                         for (auto& item : node.a) {
                             if (item.type == Json::STR) append("general", "*", item.s);
                             else if (item.type == Json::OBJ)
-                                append(item.str("event", "general"), item.str("period", "*"), item.str("text"));
+                                append(item.str("event", "general"), item.str("period", "*"), item.str("text"), item.flag("special",false));
                         }
                     }
                 };
@@ -382,13 +399,16 @@ bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
                             for (auto& item : kv.second.a) {
                                 if (item.type == Json::STR) append(kv.first, "*", item.s);
                                 else if (item.type == Json::OBJ)
-                                    append(kv.first, item.str("period", "*"), item.str("text", item.s));
+                                    append(kv.first, item.str("period", "*"), item.str("text", item.s), item.flag("special",false));
                             }
                         }
                     }
                 }
                 packDialogue = rows;
-                if (!rows.empty()) dialogueWarning.clear();
+                if (!rows.empty()) {
+                    speech = std::move(policy);
+                    dialogueWarning.clear();
+                }
             } catch (...) {
                 packDialogue.clear();
             }

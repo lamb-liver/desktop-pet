@@ -46,6 +46,10 @@ def compile_probe(temp, sha, harness='main.swift'):
     (temp / 'Safe.swift').write_text('import Foundation\nenum Polish {\n' + polish[start:end] + '\n}')
     shutil.copyfile(HERE / harness, temp / 'main.swift')
     flags = ['-D', 'MEMORY'] if harness == 'memory.swift' else []
+    # Historical revisions predate the optional dialogue policy.
+    if 'let speech: SpeechPolicy' in pack:
+        (temp / 'Rules.swift').write_text(src('Rules'))
+        flags.append('Rules.swift')
     subprocess.run(['swiftc', '-O', *flags, 'Safe.swift', 'PetPack.swift', 'CharacterPack.swift',
                     'main.swift', '-o', 'test'], cwd=temp, check=True)
 
