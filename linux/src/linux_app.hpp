@@ -98,6 +98,9 @@ struct LinuxApp {
     GtkWidget* settingsWindow = nullptr;
     GtkWidget* settingsReminderStatus = nullptr;
     GtkWidget* settingsReminderCancel = nullptr;
+    GtkWidget* reminderList = nullptr;
+    GtkWidget* pauseReminder = nullptr;
+    std::string reminderRows;
     GtkWidget* settingsPackStatus = nullptr;
     GtkWidget* settingsSizeStatus = nullptr;
     GtkWidget* settingsSizeSpin = nullptr;

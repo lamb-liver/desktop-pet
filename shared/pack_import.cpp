@@ -1,0 +1,103 @@
+#include "pack_import.h"
+#include "pack_zip.h"
+#include "version.hpp"
+#include <filesystem>
+#include <fstream>
+#include <set>
+#include <vector>
+#ifdef PET_USE_ZLIB
+#include <zlib.h>
+#else
+#include "stb_image.h"
+#endif
+
+namespace {
+namespace fs = std::filesystem;
+using Bytes = std::vector<uint8_t>;
+
+bool decode(const PetZipFile& f, Bytes& out) {
+    out.resize(f.size + 1);
+    if (!f.method) memcpy(out.data(), f.data, f.size);
+    else {
+#ifdef PET_USE_ZLIB
+        z_stream stream{};
+        if (inflateInit2(&stream, -MAX_WBITS) != Z_OK) return false;
+        stream.next_in = const_cast<Bytef*>(f.data);
+        stream.avail_in = f.compressed;
+        stream.next_out = out.data();
+        stream.avail_out = uInt(out.size());
+        int rc = inflate(&stream, Z_FINISH);
+        inflateEnd(&stream);
+        if (rc != Z_STREAM_END || stream.avail_in || stream.total_out != f.size) return false;
+#else
+        if (stbi_zlib_decode_noheader_buffer(reinterpret_cast<char*>(out.data()), int(out.size()),
+            reinterpret_cast<const char*>(f.data), int(f.compressed)) != int(f.size)) return false;
+#endif
+    }
+    out.pop_back();
+    uint32_t crc = ~0u;
+    for (auto b : out) {
+        crc ^= b;
+        for (int bit = 0; bit < 8; ++bit) crc = (crc >> 1) ^ ((crc & 1) ? 0xedb88320u : 0u);
+    }
+    return ~crc == f.crc;
+}
+
+const char *extract(const fs::path& file, const fs::path& dest) {
+    if (!fs::is_regular_file(file) || !fs::is_directory(fs::symlink_status(dest)) || !fs::is_empty(dest))
+        return "無法開啟 ZIP 或暫存目錄";
+    auto size = fs::file_size(file);
+    if (size > 128u*1024*1024) return "ZIP 超過 128 MB";
+    Bytes zip(size), data;
+    PetZip z{};
+    if (!std::ifstream(file,std::ios::binary).read(reinterpret_cast<char*>(zip.data()), size) ||
+        !petZipOpen(&z, zip.data(), size)) return "請選擇標準角色包 ZIP";
+    std::set<std::string> paths;
+    std::string folder, release;
+    while (z.count) {
+        PetZipFile entry{};
+        if (!petZipNext(&z, zip.data(), &entry)) return "ZIP 含不安全路徑、連結、超出限制或不支援的格式";
+        std::string path(entry.name), key(path);
+        for (char& c : key) if (c >= 'A' && c <= 'Z') c += 32;
+        if (!paths.insert(key).second) return "ZIP 檔名重複";
+        if (!decode(entry, data)) return "ZIP 資料損壞，請重新下載";
+        if (path == "README.txt" || path == "NOTICE.txt") {
+            if (path == "README.txt") {
+                const std::string text(data.begin(), data.end()), prefix = "適用於桌寵 v";
+                auto pos = text.find(prefix);
+                if (pos != std::string::npos) {
+                    pos += prefix.size();
+                    release = text.substr(pos, text.find_first_of(" \r\n",pos) - pos);
+                    if (release != DEREQINA_VERSION) return "角色包適用版本不符，請下載同版 ZIP";
+                }
+            }
+            continue;
+        }
+        auto slash = path.find('/');
+        if (slash == std::string::npos) return "ZIP 需包含一個角色資料夾";
+        if (folder.empty()) folder = path.substr(0,slash);
+        if (folder != path.substr(0,slash)) return "一次只能匯入一個角色";
+        if (path.back() == '/') continue;
+        auto target = dest / fs::u8path(path.substr(slash+1));
+        auto ext = target.extension().string();
+        if (ext != ".json" && ext != ".png" && ext != ".deflate" && ext != ".txt")
+            return "含有不支援的角色檔案";
+        fs::create_directories(target.parent_path());
+        std::ofstream output(target, std::ios::binary);
+        output.write(reinterpret_cast<const char*>(data.data()), data.size());
+        output.close();
+        if (!output) return "寫入失敗，請檢查剩餘空間";
+    }
+    if (!fs::is_regular_file(dest/"manifest.json") || !fs::is_regular_file(dest/"character.json"))
+        return "缺少角色或影格清單";
+    if (!release.empty() && !(std::ofstream(dest/".release") << release).flush())
+        return "無法寫入版本資訊";
+    return nullptr;
+}
+}
+
+const char *petAppVersion() { return DEREQINA_VERSION; }
+const char *petExtractPack(const char *archive, const char *destination) {
+    try { return extract(fs::u8path(archive),fs::u8path(destination)); }
+    catch (...) { return "匯入失敗，請檢查 ZIP 與資料夾權限"; }
+}

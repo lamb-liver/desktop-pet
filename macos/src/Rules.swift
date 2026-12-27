@@ -262,10 +262,10 @@ struct Dialogue {
         }.filter { $0.count == 3 }
     }
 
-    func candidate(_ event: String, hour: Int, now: Double) -> String? {
+    func candidate(_ event: String, hour: Int, now: Double, exact: Bool = false) -> String? {
         guard now - lastShown >= Rules.lineCooldown else { return nil }
         let period = Rules.dayPart(hour).rawValue
-        for group in Rules.lineGroups(event) {
+        for group in exact ? [event] : Rules.lineGroups(event) {
             let choices = rows.filter {
                 $0[0] == group && ($0[1] == "*" || $0[1] == period) && !memory.recent($0[2])
             }

@@ -1,6 +1,6 @@
 """Build the actual Swift sources with an isolated AppKit test entry point."""
 from pathlib import Path
-import difflib, subprocess, sys, tempfile
+import difflib, subprocess, sys, tempfile, zipfile
 
 v = Path(__file__).resolve().parent
 root = v.parent
@@ -13,7 +13,7 @@ begin = read('begin')
 sources = sorted(str(x) for x in (root / 'src').glob('*.swift') if x.name != 'main.swift')
 head = 'import AppKit\nimport QuartzCore\n'
 setup = """PetRuntime.defaults = prefs
-CharacterPackCatalog.supportRootOverride = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("dereqina-support")
+CharacterPackCatalog.supportRootOverride = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("dereqina-support")
 CharacterPackCatalog.packsRootOverride = CharacterPackCatalog.supportRoot.appendingPathComponent("packs")
 PetRuntime.resources = URL(fileURLWithPath:CommandLine.arguments[2])
 PetRuntime.cursor = { mockCursor }
@@ -42,7 +42,37 @@ with tempfile.TemporaryDirectory() as d:
     f = Path(d)/'main.swift'
     f.write_text(main)
     exe = Path(d)/'runner'
-    subprocess.run(['swiftc','-Onone','-target','arm64-apple-macos13.0',*sources,str(f),'-o',str(exe)],check=True)
+    shared = root.parent/'shared'
+    obj = Path(d)/'pack_import.o'
+    subprocess.run(['clang++','-target','arm64-apple-macos13.0','-std=c++17','-O2','-DPET_USE_ZLIB','-c',str(shared/'pack_import.cpp'),'-o',str(obj)],check=True)
+    subprocess.run(['swiftc','-import-objc-header',str(shared/'pack_import.h'),str(obj),'-lc++','-lz','-Onone','-target','arm64-apple-macos13.0',*sources,str(f),'-o',str(exe)],check=True)
+    if "func characterPackChecks()" in suite or "--dialog" in sys.argv:
+        pack_dir = root.parent/'packs/phoenix-fantasy'
+        with zipfile.ZipFile(Path(d)/'valid.zip', 'w', zipfile.ZIP_DEFLATED, compresslevel=1) as z:
+            for file in pack_dir.rglob('*'):
+                if file.is_file() and not file.name.startswith('.'):
+                    z.write(file, file.relative_to(pack_dir.parent))
+            z.write(root.parent/'.github/releases/phoenix-fantasy.txt', 'README.txt')
+        for case, name in [('escape','../escape.txt'), ('link','pack/link.png'),
+                           ('case','pack/MANIFEST.json'), ('wrong','README.txt'),
+                           ('corrupt','pack/invalid.png'), ('limit','pack/large.png')]:
+            path = Path(d)/(case+'.zip')
+            with zipfile.ZipFile(path,'w') as z:
+                z.writestr('pack/manifest.json','{}')
+                z.writestr('pack/character.json','{}')
+                entry = zipfile.ZipInfo(name)
+                if case == 'link':
+                    entry.external_attr = 0o120777 << 16
+                z.writestr(entry, '適用於桌寵 v0.0.1 程式' if case == 'wrong' else 'fixture')
+            if case == 'corrupt':
+                path.write_bytes(path.read_bytes().replace(b'fixture', b'invalid'))
+            if case == 'limit':
+                import struct
+                blob = bytearray(path.read_bytes())
+                for offset in [blob.rfind(b'PK\x03\x04')+22, blob.rfind(b'PK\x01\x02')+24]:
+                    struct.pack_into('<I',blob,offset,33*1024*1024)
+                    struct.pack_into('<I',blob,offset-4,33*1024*1024)
+                path.write_bytes(blob)
     replay = '--replay' in sys.argv
     result = subprocess.run([str(exe),str(pack),str(root)], cwd=d, timeout=120,
                             stdout=subprocess.PIPE if replay else None, text=True)

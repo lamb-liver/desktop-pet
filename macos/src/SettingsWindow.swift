@@ -1,4 +1,23 @@
 import AppKit
+import UniformTypeIdentifiers
+
+private final class PackDropTabs: NSTabView {
+    weak var pet: Companion3D?
+    private func zip(_ sender: NSDraggingInfo) -> URL? {
+        guard let urls = sender.draggingPasteboard.readObjects(forClasses:[NSURL.self],
+            options:[.urlReadingFileURLsOnly:true]) as? [URL], urls.count == 1,
+            urls[0].pathExtension.lowercased() == "zip" else { return nil }
+        return urls[0]
+    }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        zip(sender) == nil ? [] : .copy
+    }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard let url = zip(sender), let pet else { return false }
+        pet.importPack(url)
+        return true
+    }
+}
 
 private final class SettingsPageView: NSView {
     override var isFlipped: Bool { true }
@@ -6,7 +25,7 @@ private final class SettingsPageView: NSView {
 
 final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTextFieldDelegate {
     weak var companion: Companion3D?
-    private let tabs = NSTabView()
+    private let tabs = PackDropTabs()
     private var sizeField: NSTextField?
     private var displayedWidth: Int?
     private var sizeStepper: NSStepper?
@@ -32,6 +51,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         window.center()
         self.init(window: window)
         self.companion = companion
+        tabs.pet = companion
+        tabs.registerForDraggedTypes([.fileURL])
         window.delegate = self
         build()
     }
@@ -390,10 +411,23 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             NSButton(title:"25 分鐘後提醒休息", target:self, action:#selector(remindRest)),
             NSButton(title:"45 分鐘後提醒喝水", target:self, action:#selector(remindWater))
         ])
-        if pet.activeReminder != nil {
-            reminders.addArrangedSubview(NSButton(title:"取消提醒", target:self, action:#selector(cancelReminder)))
-        }
+        reminders.addArrangedSubview(NSButton(title:"手動電量…", target:pet, action:#selector(Companion3D.promptZZZBatteryReminder)))
         stack.addArrangedSubview(reminders)
+        stack.addArrangedSubview(NSStackView(views: [
+            NSButton(title:"每 45 分鐘喝水", target:pet, action:#selector(Companion3D.repeatWater)),
+            NSButton(title:"每 60 分鐘休息", target:pet, action:#selector(Companion3D.repeatRest))
+        ]))
+        stack.addArrangedSubview(NSTextField(labelWithString:"進行中提醒（" + String(pet.reminders.count) + "）"))
+        for r in pet.reminders.sorted(by: { $0.fireAt < $1.fireAt }) {
+            let row = NSStackView(views: [NSTextField(labelWithString:r.summary)])
+            for title in [r.remaining == nil ? "暫停" : "恢復", "刪除"] {
+                let button = NSButton(title:title, target:self, action:#selector(editReminder(_:)))
+                button.identifier = NSUserInterfaceItemIdentifier(r.id.uuidString)
+                row.addArrangedSubview(button)
+            }
+            stack.addArrangedSubview(row)
+        }
+        stack.addArrangedSubview(NSTextField(labelWithString:"HoYoLAB 帳號同步"))
         let offline = checkbox("完全離線", on:pet.energy.offline, action:#selector(Companion3D.toggleOffline))
         offline.target = pet
         let hidden = checkbox("收起時停止同步", on:pet.energy.pauseWhenHidden, action:#selector(Companion3D.toggleHiddenSync))
@@ -437,7 +471,17 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         stack.addArrangedSubview(version)
         stack.addArrangedSubview(note("Apple Silicon · macOS 13 以上"))
         stack.addArrangedSubview(note("移除前，先在「提醒」解除帳號連動，再到「一般」關閉登入時啟動。"))
-        stack.addArrangedSubview(NSButton(title: "選擇影格包…", target: self, action: #selector(choosePack)))
+        stack.addArrangedSubview(NSStackView(views:[
+            NSButton(title:"匯入角色包 ZIP…", target:self, action:#selector(chooseZip)),
+            NSButton(title:"選擇影格包…", target:self, action:#selector(choosePack))
+        ]))
+        stack.addArrangedSubview(note("也可以把一個角色包 ZIP 拖到設定視窗。"))
+        if let pack = companion?.pack {
+            let item = PackListing(id:pack.characterId, name:pack.characterName, url:pack.rootURL,
+                                   builtin:pack.characterId == "dereqina", version:pack.characterVersion)
+            stack.addArrangedSubview(note(item.name + " · " + item.detail))
+        }
+        if let message = companion?.packMessage, !message.isEmpty { stack.addArrangedSubview(note(message)) }
         stack.addArrangedSubview(NSButton(title: "還原內建影格包", target: self, action: #selector(restorePack)))
         stack.addArrangedSubview(note("偏好存在本機。永久連動使用鑰匙圈，僅本次連動不儲存憑證。診斷不會上傳角色畫面。"))
         stack.addArrangedSubview(note("若角色收起或穿透後找不到，再打開一次 App 即可叫出恢復控制。"))
@@ -538,11 +582,20 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     @objc private func addRule() { companion?.selectGame(); reload() }
     @objc private func remindRest() { companion?.remindRest25() }
     @objc private func remindWater() { companion?.remindWater45() }
-    @objc private func cancelReminder() { companion?.cancelReminder() }
+    @objc private func editReminder(_ button: NSButton) {
+        guard let key = button.identifier, let id = UUID(uuidString:key.rawValue) else { return }
+        companion?.editReminder(id, delete:button.title == "刪除")
+    }
     @objc private func refreshEnergy() { companion?.refreshHoYoLABFromMenu(); reload() }
     @objc private func removeEnergy() { companion?.unlinkHoYoLAB() }
     @objc private func setupEnergy() { companion?.setupHoYoLAB(); reload() }
     @objc private func toggleBattery(_ sender: NSButton) { companion?.toggleBatterySaver() }
+    @objc private func chooseZip() {
+        let picker = NSOpenPanel()
+        picker.allowedContentTypes = [.zip]
+        picker.allowsMultipleSelection = false
+        if picker.runModal() == .OK, let url = picker.url { companion?.importPack(url) }
+    }
     @objc private func choosePack() { companion?.choosePackFromMenu(); reload() }
     @objc private func restorePack() { companion?.restoreBuiltInPack(); reload() }
 }

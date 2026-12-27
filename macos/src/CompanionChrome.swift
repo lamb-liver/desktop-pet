@@ -17,14 +17,14 @@ extension Companion3D {
         let now = PetRuntime.uptime()
         let hour = localClock().hour
         if !quiet && !passThrough && !menuOpen && (notice != nil || hoverEnergyHint || now >= hintHideAt),
-           let line = dialogue.candidate(event, hour: hour, now: now) {
-            let text = notice.map { $0 + " · " + line } ?? line
+           let line = dialogue.candidate(event, hour: hour, now: now, exact: notice != nil) {
+            let text = (event == "water" || event == "rest") ? line : (notice ?? line)
             let size = CGSize(width: PetHintView.width(for: text, dialogue: notice == nil, showsGlyph: false), height: 30)
             if speechOrigin(size) != nil {
                 showHint(text, glyph: .info, seconds: notice == nil ? 3.2 : 6,
                          accent: .systemPink, speech: true, dialogueFont: notice == nil, showsGlyph: false)
                 view.emote = nil
-                dialogue.shown(line, now: now)
+                dialogue.shown(text, now: now)
                 return true
             }
         }

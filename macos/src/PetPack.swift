@@ -284,7 +284,7 @@ private final class PackReader {
 }
 
 final class PetPack {
-    let rootURL: URL
+    var rootURL: URL
     let manifest: PackManifest
     let characterId: String
     let characterName: String

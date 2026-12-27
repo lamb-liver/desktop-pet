@@ -159,7 +159,7 @@ int main(int argc,char** argv) {
         SendMessageW(app.trayWnd,WM_TIMER,animationId,0);
         if(!pet.recoverShowCharacter() || !app.animationTimer) return 9;
     }
-    pet.remind("rest",.02,true);
+    pet.remind("rest",.02);
     pet.hideFor(.03);
     // Expiry is polled once per second, followed by the fullscreen clear grace period.
     double hiddenAt = mono();

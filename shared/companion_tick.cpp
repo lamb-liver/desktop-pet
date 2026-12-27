@@ -165,9 +165,10 @@ void Companion::tick() {
             batteryFrac = double(live.current) / std::max(1, live.max);
             bool full = live.current >= live.max;
             if (!full) energyAnnouncedFull = false;
-            else if (Polish::mayAnnounceFull(*energy, host->unixNow(), energyFreshness(), energyAnnouncedFull) && interactive() && !refuge) {
+            else if ((reminderKind.empty() || reminderFireAt > host->unixNow()) && now >= reminderGate &&
+                     Polish::mayAnnounceFull(*energy, host->unixNow(), energyFreshness(), energyAnnouncedFull) && interactive() && !refuge) {
                 energyAnnouncedFull = true;
-                speak("full", "絕區零電量已回滿（240/240） · " + energyFreshnessLine(), true);
+                speak("full", "絕區零電量已回滿（240/240）", true);
             }
         }
     }

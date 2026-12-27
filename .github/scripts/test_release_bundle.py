@@ -41,10 +41,11 @@ class ReleaseBundleTests(unittest.TestCase):
             path = Path(tmp) / "mac.zip"
             root = "桌寵.app/Contents/"
             entries = {"MacOS/DesktopPet": b"fixture", "Info.plist": plistlib.dumps({
-                "CFBundleVersion": v, "CFBundleShortVersionString": v}),
+                "CFBundleVersion": v, "CFBundleShortVersionString": v, "CFBundleName": "桌寵",
+                "CFBundleDisplayName": "桌寵", "CFBundleIconFile": "AppIcon.icns"}),
                 "Resources/pack/manifest.json": b"{}", "Resources/Extras/manifest.json": b"{}",
                 "Resources/Extras/release-pose.json": b"{}", "Resources/fonts/OFL.txt": b"",
-                "Resources/NOTICE.txt": notice, "_CodeSignature/CodeResources": b"fixture"}
+                "Resources/AppIcon.icns": b"icns", "Resources/NOTICE.txt": notice, "_CodeSignature/CodeResources": b"fixture"}
             with zipfile.ZipFile(path, "w") as z:
                 for entry, contents in entries.items():
                     z.writestr(root + entry, contents)
@@ -104,7 +105,9 @@ class ReleaseBundleTests(unittest.TestCase):
                                 for entry, contents in files.items():
                                     z.writestr(root + "Resources/" + entry, contents)
                                 z.writestr(root + "Info.plist", plistlib.dumps({
-                                    "CFBundleVersion": v, "CFBundleShortVersionString": v}))
+                                    "CFBundleVersion": v, "CFBundleShortVersionString": v, "CFBundleName": "桌寵",
+                                    "CFBundleDisplayName": "桌寵", "CFBundleIconFile": "AppIcon.icns"}))
+                                z.writestr(root + "Resources/AppIcon.icns", b"icns")
                                 z.writestr(root + "MacOS/DesktopPet", b"fixture")
                                 z.writestr(root + "_CodeSignature/CodeResources", b"fixture")
                             else:

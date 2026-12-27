@@ -317,7 +317,8 @@ extension Companion3D {
         extraGames.removeAll()
         AppRule.save(appRules, to: PetRuntime.defaults)
         clearHotkeys()
-        cancelReminder()
+        reminders.removeAll()
+        remindersChanged()
         stayOnSill = false
         syncMenu()
     }

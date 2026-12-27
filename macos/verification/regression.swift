@@ -168,7 +168,7 @@ func dueBatteryTest() throws {
     check(due.statusLine(at: due.fireAt.addingTimeInterval(-3600)).hasSuffix("剩 1 時 0 分") &&
           due.statusLine(at: due.fireAt.addingTimeInterval(-60.1)).hasSuffix("剩 2 分") &&
           due.statusLine(at: due.fireAt).hasSuffix("提醒已到"), "reminder clock rounds up until due")
-    c.activeReminder = due
+    c.reminders = [due]
     c.shielded = true
     c.checkReminders(now:1)
     check(replies.isEmpty && c.activeReminder == due,"game holds battery reminder")
@@ -178,12 +178,12 @@ func dueBatteryTest() throws {
     replies.removeFirst()(.success(ZZZNote(current:82,max:240,restore:56880)))
     c.checkReminders(now:8)
     check(c.activeReminder == nil && c.reminderInspectLine()?.contains("82/240") == true,"consumption supersedes estimate")
-    c.activeReminder = due
+    c.reminders = [due]
     c.checkReminders(now:9)
     replies.removeFirst()(.failure(URLError(.notConnectedToInternet)))
     c.checkReminders(now:10)
     check(c.reminderInspectLine() == due.kind.banner,"offline remains explicitly estimated")
-    c.activeReminder = due
+    c.reminders = [due]
     c.checkReminders(now:11)
     replies.removeFirst()(.success(ZZZNote(current:240,max:240,restore:0)))
     c.checkReminders(now:12)
@@ -191,14 +191,14 @@ func dueBatteryTest() throws {
           "manual and confirmed reminders coalesced")
     c.checkReminders(now:73)
     check(c.reminderInspectLine() == nil && replies.isEmpty,"no duplicate reminder")
-    c.activeReminder = due
+    c.reminders = [due]
     c.checkReminders(now:74)
     check(session.fetching && replies.count == 1, "due reminder awaits server")
     c.toggleOffline()
     check(!session.fetching && c.activeReminder == nil && c.reminderInspectLine() == due.kind.banner,
           "offline cancels pending sync and delivers local estimate")
     replies.removeFirst()(.success(ZZZNote(current:10,max:240)))
-    c.activeReminder = due
+    c.reminders = [due]
     c.checkReminders(now:75)
     check(replies.isEmpty && session.snapshot?.current == 240 && !session.confirmedFull, "offline reminder never queries")
     session.setOffline(false)
@@ -591,7 +591,7 @@ func verifyCompanionOnly() {
     c.release(clicks:1, at:anchor)
     check(c.held == nil && c.seat == nil, "drop without attaching")
     c.toggleHideShow()
-    c.activeReminder = LocalReminder(kind:.rest, fireAt:Date(timeIntervalSinceNow:-1))
+    c.reminders = [LocalReminder(kind:.rest, fireAt:Date(timeIntervalSinceNow:-1))]
     c.refreshActivity()
     check(!c.panel.isVisible && c.activeReminder != nil, "manual hide still holds reminder")
     c.toggleSnooze()

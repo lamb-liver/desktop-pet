@@ -69,9 +69,6 @@ enum PolishTests {
         rules = Polish.resolveRules(vis, pass, life)
         check(!rules.autonomous, "clearing quiet keeps battery pause")
 
-        check(Polish.reminderDecision(alreadyActive: true, userConfirmedReplace: false) == .confirmReplace, "active reminder asks")
-        let replacement = Polish.reminderReplacePrompt(kind: "water", clock: "21:40", newKind: "rest", newClock: "22:05")
-        check(["喝口水", "21:40", "休息一下", "22:05"].allSatisfy { replacement.contains($0) }, "both reminders and deadlines")
         check(Polish.missedReminderPolicy(kind: "water", overdueSeconds: 40 * 60, blocked: false, alreadyDelivered: false) == .skipStale,
               "stale water skipped")
         check(Polish.missedReminderPolicy(kind: "rest", overdueSeconds: 120, blocked: true, alreadyDelivered: false) == .hold,

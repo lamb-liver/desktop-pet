@@ -91,7 +91,7 @@ void showMenu(HWND hwnd) {
                     182, L"菲歐妮・空想症候群");
     if (currentId != "dereqina" && !hasId(currentId) &&
         !(currentId == "phoenix-fantasy" && packFolderReady(bundled)))
-        AppendMenuW(packs, MF_STRING | MF_CHECKED | MF_GRAYED, 0, W("目前使用 · " + currentId).c_str());
+        AppendMenuW(packs, MF_STRING | MF_CHECKED | MF_GRAYED, 0, W("目前使用 · " + gApp->pet.pack.characterName).c_str());
     for (auto& pack : installed) {
         if (!pack.problem.empty()) {
             AppendMenuW(packs, MF_STRING | MF_GRAYED, 0, W(pack.problem).c_str());
@@ -99,7 +99,7 @@ void showMenu(HWND hwnd) {
         }
         if (packCmd > 180) break;
         gApp->menuPacks.push_back(pack);
-        AppendMenuW(packs, MF_STRING | (currentId == pack.id ? MF_CHECKED : 0), packCmd++, W(pack.title()).c_str());
+        AppendMenuW(packs, MF_STRING | (currentId == pack.id ? MF_CHECKED : 0), packCmd++, W(pack.name).c_str());
     }
     AppendMenuW(packs, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(packs, MF_STRING, 38, L"載入角色包或影格包資料夾…");
@@ -162,11 +162,7 @@ void showMenu(HWND hwnd) {
     case 33: {
         const char* kind = cmd == 32 ? "rest" : "water";
         double minutes = cmd == 32 ? 25 : 45;
-        if (!pet.reminderKind.empty()) {
-            auto prompt = Polish::reminderReplacePrompt(pet.reminderKind, pet.reminderStatus());
-            if (MessageBoxW(hwnd, W(prompt).c_str(), L"已有提醒", MB_OKCANCEL | MB_ICONQUESTION) != IDOK) break;
-            pet.remind(kind, minutes, true);
-        } else pet.remind(kind, minutes, true);
+        pet.remind(kind, minutes);
         break;
     }
     case 37: promptManualEnergy(hwnd); break;

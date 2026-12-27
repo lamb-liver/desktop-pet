@@ -97,10 +97,12 @@ final class Companion3D: NSObject, NSApplicationDelegate {
 
     let hotkeys = HotkeyRegistration()
 
-    var activeReminder: LocalReminder? {
-        didSet { if activeReminder != oldValue { refreshingReminder = nil } }
+    var reminders: [LocalReminder] = [] {
+        didSet { if activeReminder != refreshingReminder { refreshingReminder = nil } }
     }
-
+    var activeReminder: LocalReminder? { LocalReminder.next(reminders) }
+    var nextReminderPresentation = 0.0
+    var reminderWake: Date?
     var refreshingReminder: LocalReminder?
 
     var reminderBanner: (text: String, until: Double)?
@@ -720,7 +722,7 @@ final class Companion3D: NSObject, NSApplicationDelegate {
         case .stopWalk: return "正在收步"
         case .action: return actionName(activeClipID)
         case .idle where view.sample?.clip.spec.id == "gaze" || view.sample?.clip.spec.id == "breath": return "看著游標"
-        case .idle where social.stage == 2: return "午休中"
+        case .idle where social.stage == 2: return "休息中"
         default: return status.title
         }
     }

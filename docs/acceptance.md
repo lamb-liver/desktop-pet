@@ -8,6 +8,10 @@
 
 ## 安裝、解除、升級、回退
 
+- [ ] 對照最新正式版逐步走讀首頁。發行含 0.10.6 互動更新的版本時，將 `face`（點臉）補進自訂台詞事件清單，再核對工具列、窗沿截圖、三平台選單和指南連結。
+- [ ] 用選取與拖放分別匯入同版角色 ZIP。重複 ID 試取消、確認與失敗，檢查舊包備份、角色選單及自訂台詞。
+- [ ] 同時設定電量 239、每 45 分喝水和每 60 分休息。測試暫停、睡眠三小時、喚醒、跨日、同時到期、回退取消後再升級。
+
 - [ ] **R05　開關與重開要正常。** 只有一個角色，結束後不留浮層。
 - [ ] **升級與回退。** 每次更新升版號並寫回退方法。見 [release.md](release.md)。
 - [ ] **解除安裝。** 依 README 能清掉行程、登入項目、偏好與憑證。
@@ -56,3 +60,9 @@
 
 - [ ] 啟動、換尺寸、坐下、收起、結束不應當機。
 - [ ] 影格包損壞時，不應清掉還想留的設定或憑證。
+
+## v0.10.5 驗收資料
+
+雙角色手部 C 版與放手後 200 ms 的姿勢銜接測試見下列紀錄。
+
+[v0.10.5 發行驗收](https://github.com/lamb-liver/desktop-pet/blob/v0.10.5/docs/releases/v0.10.5-acceptance.md) · [Linux 操作驗收](https://github.com/lamb-liver/desktop-pet/blob/v0.10.5/docs/0.10/results/C/v0.10.5-player.md) · [雙角色手部 C 版](https://github.com/lamb-liver/desktop-pet/blob/v0.10.5/docs/0.10/results/C/hand-C/README.md) · [v0.10.4 整合驗證](https://github.com/lamb-liver/desktop-pet/blob/v0.10.5/docs/0.10/results/C/v0.10.4-rev3-p2.md) · [Windows 效能量測與測試條件](windows-performance.md)

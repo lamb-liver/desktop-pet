@@ -1,6 +1,6 @@
-# 桌寵 0.10.7 · macOS
+# 桌寵 0.11.0 · macOS
 
-Apple Silicon，macOS 13 以上。版本號 `0.10.7`，Bundle ID `local.dereqina.pet3d.companion`。建置目標為 `arm64-apple-macos13.0`。Intel Mac 不在此版支援範圍。
+Apple Silicon，macOS 13 以上。版本號 `0.11.0`，Bundle ID `local.dereqina.pet3d.companion`。建置目標為 `arm64-apple-macos13.0`。Intel Mac 不在此版支援範圍。
 
 本機產物以 `codesign --sign -` 做臨時簽章，未經公證。若系統無法驗證開發者，先確認來源，參閱[根目錄的開啟說明](../README.md#macos)及 [Apple 安全指引](https://support.apple.com/zh-tw/102445)。
 
@@ -30,7 +30,7 @@ open ./桌寵.app
 
 `macos/build.sh` 會把 `macos/pack`、`macos/Extras` 與 `macos/NOTICE.txt` 複製進 App，輸出到專案根目錄的 `桌寵.app`。若根目錄已有其他版本或不同 Bundle ID 的同名 App，建置會停止，避免覆寫。
 
-需要 Swift、以及系統內建的 `codesign`。CI 使用 `macos/build_p0.sh`，會在建置後跑 Safety／Product／Polish／HoYoLAB／連動狀態測試並打包。
+需要 Swift、clang++、專案內的 `shared/` 和既有的 `windows/res/DereqinaPet.ico`。建置時用 `sips` 轉成 App 圖示，再用 `codesign` 簽署。CI 使用 `macos/build_p0.sh`，會在建置後跑 Safety／Product／Polish／HoYoLAB／連動狀態測試並打包。
 
 完整重測（需圖形環境、Python 3、隨附影格包）：
 
@@ -54,6 +54,8 @@ python3 verification/test.py "$PWD/pack" --replay
 控制器測試使用隔離偏好。`--real`、`--desktop` 需要已登入的桌面。這些測試以程式事件操作面板，不涵蓋完整 VoiceOver 或實體滑鼠操作。
 
 ## 操作
+
+在「設定 → 提醒」可新增、暫停、恢復或刪除單筆提醒。手動電量、喝水與休息能同時倒數。每 45 分鐘喝水或每 60 分鐘休息的循環提醒在喚醒時各補一次，再從喚醒時間計算下次提醒。
 
 打開後沒有 Dock 圖示。請用選單列、角色右鍵選單或「設定…」。設定分頁為一般、外觀、行為、桌面、提醒、支援。
 
@@ -86,6 +88,8 @@ python3 verification/test.py "$PWD/pack" --replay
 若仍被遊戲、全螢幕或 App 規則隱藏，恢復對話框會寫出原因。
 
 ## 影格包
+
+在「設定 → 支援」按「匯入角色包 ZIP…」，或把同版 ZIP 拖進設定視窗。驗證成功會直接切換。同 ID 更新需確認，舊包會保留在角色包目錄下的隱藏備份。也可沿用資料夾安裝。
 
 在「設定 → 支援」選「選擇影格包…」，指定含 `manifest.json` 的資料夾。背景檢查完成後，按「使用此影格包」才會換包。取消或讀取失敗會保留目前角色。
 

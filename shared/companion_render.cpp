@@ -91,7 +91,7 @@ std::string Companion::activityName() const {
     case PetState::Action: return "互動";
     case PetState::Idle:
         if (shown && (shown->spec.id == "gaze" || shown->spec.id == "breath")) return "看著游標";
-        if (social.stage == 2) return "午休中";
+        if (social.stage == 2) return "休息中";
         return statusTitle();
     }
     return statusTitle();

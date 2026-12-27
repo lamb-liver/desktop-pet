@@ -138,7 +138,7 @@ void rebuildMenu(LinuxApp* app) {
         addItem(remindMenu, "取消待驗證的 HoYoLAB 連動", G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->pet.cancelHoYoLABLink(); }), app);
     if (!app->pet.reminderStatus().empty()) addDisabled(remindMenu, app->pet.reminderStatus());
     if (!app->pet.reminderKind.empty() || app->pet.reminderDue)
-        addItem(remindMenu, "取消目前提醒", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+        addItem(remindMenu, "取消最近一筆提醒", G_CALLBACK(+[](GtkWidget*, gpointer d) {
             auto* app = static_cast<LinuxApp*>(d);
             app->pet.cancelReminder();
             refreshSettingsStatus(app);
@@ -183,12 +183,7 @@ void rebuildMenu(LinuxApp* app) {
     for (auto& pack : available) {
         if (!pack.problem.empty()) { addDisabled(packsMenu, pack.problem); continue; }
         app->menuPacks.push_back(pack);
-        bool duplicateName = pack.name == app->pet.builtinListing().name ||
-            std::count_if(available.begin(), available.end(), [&](const PackListing& p) {
-                return p.problem.empty() && p.name == pack.name;
-            }) > 1;
-        std::string title = (currentId == pack.id ? "✓ " : "") + pack.name +
-            (duplicateName ? " [" + pack.id + "]" : "");
+        std::string title = (currentId == pack.id ? "✓ " : "") + pack.name;
         GtkWidget* item = gtk_menu_item_new_with_label(title.c_str());
         gtk_widget_set_tooltip_text(item, pack.title().c_str());
         g_object_set_data(G_OBJECT(item), "pack-index", GINT_TO_POINTER(int(app->menuPacks.size()) - 1));
@@ -334,20 +329,7 @@ void choosePackPath(LinuxApp* app) {
 }
 
 void requestReminder(LinuxApp* app, const std::string& kind, double minutes) {
-    if (!app->pet.reminderKind.empty()) {
-        std::string clock = app->pet.reminderStatus();
-        GtkWidget* dlg = gtk_message_dialog_new(nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
-            "%s", Polish::reminderReplacePrompt(app->pet.reminderKind, clock).c_str());
-        gtk_dialog_add_button(GTK_DIALOG(dlg), "取代", GTK_RESPONSE_ACCEPT);
-        gtk_dialog_add_button(GTK_DIALOG(dlg), "取消", GTK_RESPONSE_CANCEL);
-        int resp = gtk_dialog_run(GTK_DIALOG(dlg));
-        gtk_widget_destroy(dlg);
-        if (resp != GTK_RESPONSE_ACCEPT) return;
-        app->pet.remind(kind, minutes, true);
-        refreshSettingsStatus(app);
-        return;
-    }
-    app->pet.remind(kind, minutes, true);
+    app->pet.remind(kind, minutes);
     refreshSettingsStatus(app);
 }
 
@@ -376,17 +358,6 @@ void promptManualEnergy(LinuxApp* app) {
         if (check.ok) {
             std::string value = gtk_entry_get_text(GTK_ENTRY(entry));
             gtk_widget_destroy(dlg);
-            if (!app->pet.reminderKind.empty()) {
-                GtkWidget* replace = gtk_message_dialog_new(app->settingsWindow ? GTK_WINDOW(app->settingsWindow) : nullptr,
-                    GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE, "%s",
-                    Polish::reminderReplacePrompt(app->pet.reminderKind, app->pet.reminderStatus()).c_str());
-                gtk_dialog_add_button(GTK_DIALOG(replace), "取消", GTK_RESPONSE_CANCEL);
-                gtk_dialog_add_button(GTK_DIALOG(replace), "取代", GTK_RESPONSE_ACCEPT);
-                gtk_dialog_set_default_response(GTK_DIALOG(replace), GTK_RESPONSE_CANCEL);
-                int response = gtk_dialog_run(GTK_DIALOG(replace));
-                gtk_widget_destroy(replace);
-                if (response != GTK_RESPONSE_ACCEPT) return;
-            }
             app->pet.applyManualEnergy(value);
             refreshSettingsStatus(app);
             return;

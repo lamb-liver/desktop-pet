@@ -203,13 +203,13 @@ struct Dialogue {
     LineMemory memory;
     double lastShown = -std::numeric_limits<double>::infinity();
 
-    std::string candidate(const std::string& event, int hour, double now, unsigned pick) const {
+    std::string candidate(const std::string& event, int hour, double now, unsigned pick, bool exact = false) const {
         if (now - lastShown < kLineCooldown) return {};
         static const char* periods[] = {"night", "morning", "day", "evening"};
         const char* period = periods[static_cast<int>(dayPart(hour))];
         const char* source = !custom.empty() ? custom.c_str() : (!packDefault.empty() ? packDefault.c_str() : (useBuiltin ? builtIn : ""));
         std::istringstream input(source);
-        const auto groups = lineGroups(event);
+        const auto groups = exact ? std::vector<std::string>{event} : lineGroups(event);
         std::vector<std::vector<std::string>> buckets(groups.size());
         for (std::string row; std::getline(input, row); ) {
             auto a = row.find('|');

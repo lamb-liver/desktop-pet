@@ -42,6 +42,27 @@ func verifyPackChanges() {
     waitForPack(nil)
     check(last == nil && p.pack.specCount == 29 && prefs.object(forKey:"packPath") == nil &&
           prefs.object(forKey:"previousPackPath") == nil, "restore supersedes delayed validation")
+    let zip = URL(fileURLWithPath:FileManager.default.currentDirectoryPath).appendingPathComponent("valid.zip")
+    p.importPack(zip)
+    waitForPack(nil)
+    let installed = p.pack!
+    check(installed.characterId == "phoenix-fantasy", "first ZIP import")
+    let keep = installed.rootURL.appendingPathComponent("custom.txt")
+    try! Data("keep".utf8).write(to:keep)
+    p.importPack(zip)
+    waitForPack("取消")
+    check(p.pack === installed && FileManager.default.fileExists(atPath:keep.path), "cancel keeps directory")
+    p.importPack(zip)
+    waitForPack("更新")
+    check(p.pack !== installed && p.pack.characterId == installed.characterId &&
+          !FileManager.default.fileExists(atPath:keep.path), "confirmed same-ID update")
+    let files = try! FileManager.default.contentsOfDirectory(at:CharacterPackCatalog.packsRoot,
+        includingPropertiesForKeys:nil)
+    check(files.contains { $0.lastPathComponent.hasPrefix(".backup-") &&
+        FileManager.default.fileExists(atPath:$0.appendingPathComponent("custom.txt").path) },
+        "same-ID update keeps custom files in backup")
+    p.restoreBuiltInPack()
+    waitForPack(nil)
     prefs.removeObject(forKey:"preferBuiltInPack")
     print("PASS failed, cancelled, repeated and superseded pack changes, release and built-in restore")
 }
@@ -158,8 +179,8 @@ func verifyAccountControls() {
     func controls() -> [NSButton] { views(page).compactMap { $0 as? NSButton } }
     func checkFit() {
         tabs.layoutSubtreeIfNeeded()
-        let stack = page.subviews.compactMap { $0 as? NSStackView }.first!
-        check(page.bounds.contains(stack.frame), "account and sync controls fit")
+        let stack = views(page).compactMap { $0 as? NSStackView }.first!
+        check(stack.superview!.bounds.contains(stack.frame), "account and sync controls fit")
     }
     func choose(_ title: String) {
         let answer = Timer(timeInterval:0.08,repeats:true) { timer in
@@ -231,8 +252,8 @@ for item in tabs.tabViewItems {
     tabs.selectTabViewItem(item)
     tabs.layoutSubtreeIfNeeded()
     let page = item.view!
-    let stack = page.subviews.compactMap { $0 as? NSStackView }.first!
-    check(!stack.arrangedSubviews.isEmpty && page.bounds.contains(stack.frame), "settings contents fit: " + item.label)
+    let stack = views(page).compactMap { $0 as? NSStackView }.first!
+    check(!stack.arrangedSubviews.isEmpty && stack.superview!.bounds.contains(stack.frame), "settings contents fit: " + item.label)
 }
 func verifyMotionNotice() {
     let changes = NotificationCenter()
@@ -342,8 +363,8 @@ func verifyLiveBehavior() {
     for reason in ["低耗電模式","使用電池","安靜陪伴","計時穿透","App 規則穿透","減少動態效果"] {
         check(combined.contains(reason), "visible pause reason: " + reason)
     }
-    let stack = page.subviews.compactMap { $0 as? NSStackView }.first!
-    check(page.bounds.contains(stack.frame) && stack.arrangedSubviews.allSatisfy {
+    let stack = views(page).compactMap { $0 as? NSStackView }.first!
+    check(stack.superview!.bounds.contains(stack.frame) && stack.arrangedSubviews.allSatisfy {
         $0.isHidden || stack.bounds.contains($0.alignmentRect(forFrame:$0.frame))
     }, "combined reasons fit behavior page")
     p.toggleReduceMotion()
@@ -451,32 +472,33 @@ verifyMenuAndPlacement()
 p.settingsWindow = nil
 print("PASS settings, three companion modes, menu state and reminder shortcuts")
 
-// Exercise the actual replacement alert, retaining the original on cancellation.
-p.remindRest25()
-let originalReminder = p.activeReminder
-for replace in [false,true] {
-    let start = Date()
-    let timer = Timer(timeInterval:0.1,repeats:true) { _ in
-        check(Date().timeIntervalSince(start) < 5, "replacement alert appeared")
-        guard let root = NSApp.modalWindow?.contentView else { return }
-        let all = views(root)
-        let labels = all.compactMap { ($0 as? NSTextField)?.stringValue }
-        check(labels.contains { $0.contains("喝口水") && $0.contains("休息一下") &&
-            $0.contains(originalReminder!.targetClock) }, "replacement shows both reminders and original time")
-        let target = replace ? "取代" : "取消"
-        all.compactMap { $0 as? NSButton }.first { $0.title == target }?.performClick(nil)
-    }
-    RunLoop.main.add(timer, forMode: .modalPanel)
-    p.remindWater45()
-    timer.invalidate()
-    if replace {
-        check(p.activeReminder?.kind == .water && LocalReminder.load(prefs)?.kind == .water, "confirmed replacement saved")
-    } else {
-        check(p.activeReminder == originalReminder && LocalReminder.load(prefs)?.kind == .rest, "cancel retains first deadline")
-    }
+let legacy = LocalReminder(kind:.rest,fireAt:Date(timeIntervalSinceNow:1500))
+prefs.removeObject(forKey:LocalReminder.listKey)
+legacy.save(prefs)
+p.reminders = LocalReminder.restore(prefs)
+check(p.reminders.count == 1 && p.reminders[0].kind == legacy.kind &&
+      LocalReminder.restore(prefs).first?.id == p.reminders.first?.id, "single legacy migration")
+p.remindWater45()
+p.repeatWater()
+let rest = p.activeReminder!
+check(p.reminders.count == 3 && LocalReminder.load(prefs)?.kind == .rest, "independent reminders")
+settings.reloadReminders()
+let reminderPage = tabs.tabViewItem(at:4).view!
+let pauseButton = views(reminderPage).compactMap { $0 as? NSButton }.first {
+    $0.title == "暫停" && $0.identifier?.rawValue == rest.id.uuidString
 }
+check(pauseButton != nil, "each row identifies its reminder")
+pauseButton?.performClick(nil)
+check(LocalReminder.restore(prefs).count == 3 && LocalReminder.load(prefs)?.kind == .water, "pause and mirror")
+p.editReminder(rest.id, delete:false)
 p.cancelReminder()
-print("PASS reminder replacement, confirmation and cancellation in AppKit")
+check(!LocalReminder.restore(prefs).contains { $0.id == rest.id }, "delete survives restart")
+LocalReminder.clear(prefs)
+p.reminders = LocalReminder.restore(prefs)
+check(p.reminders.count == 1, "downgrade cancellation affects only the mirrored entry")
+p.cancelReminder()
+check(LocalReminder.restore(prefs).isEmpty && LocalReminder.load(prefs) == nil, "no resurrection")
+print("PASS independent reminders, pause, resume and downgrade")
 
 let manual = ManualEnergyInput()
 for value in ["", "-1", "x", "240", "241", "239", "0"] {
@@ -554,8 +576,8 @@ func verifyPrivacySwitch() {
     check(!rules.isEmpty && button("純桌面陪伴模式").state == .off, "desktop privacy defaults off")
     button("純桌面陪伴模式").performClick(nil)
     tabs.layoutSubtreeIfNeeded()
-    let stack = page.view!.subviews.compactMap { $0 as? NSStackView }.first!
-    check(page.view!.bounds.contains(stack.frame) && button("純桌面陪伴模式").state == .on, "privacy controls fit")
+    let stack = views(page.view!).compactMap { $0 as? NSStackView }.first!
+    check(stack.superview!.bounds.contains(stack.frame) && button("純桌面陪伴模式").state == .on, "privacy controls fit")
     check(p.companionOnly && !button("全螢幕自動避讓").isEnabled && !button("自己找窗沿",tab:2).isEnabled &&
           !views(page.view!).contains { $0 is NSPopUpButton }, "privacy suspends rules and related controls")
     button("純桌面陪伴模式").performClick(nil)

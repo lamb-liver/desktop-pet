@@ -267,7 +267,7 @@ func runDesktopChecks() {
     check(p.state == .walk, "actual walk phase")
     p.move(to:display,fraction:0.5)
     p.setMode(.stay)
-    p.activeReminder = LocalReminder(kind:.rest,fireAt:Date(timeIntervalSinceNow:-1))
+    p.reminders = [LocalReminder(kind:.rest,fireAt:Date(timeIntervalSinceNow:-1))]
     p.checkReminders(now:PetRuntime.uptime())
     check(p.activeReminder == nil && p.reminderInspectLine() != nil, "reminder delivered")
     for _ in 0..<30 { tick(); typeOne() }
