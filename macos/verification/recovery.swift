@@ -477,6 +477,14 @@ func verifySleepingRules() {
               "rest only on an unprotected display")
         p.showHint("test", glyph: .info, seconds: 1)
         check(p.hintPanel?.isVisible == false && !p.closePanel.isVisible, "rest suppresses ordinary overlays")
+        let previousIntro = p.introSeen
+        p.introSeen = false
+        p.blockedIntroShown = false
+        p.maybeShowIntroHint()
+        check(p.blockedIntroShown && !p.introSeen && p.hintView?.text.contains("設定 → 桌面") == true &&
+              p.hintPanel?.ignoresMouseEvents == true, "first launch refuge gives a reason and preserves actual intro")
+        p.hideHoverChrome()
+        p.introSeen = previousIntro
         let due = LocalReminder(kind:.zzzBattery, fireAt:Date(timeIntervalSinceNow:-1))
         p.reminders = [due]
         p.nextReminderPresentation = 0

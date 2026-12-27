@@ -469,10 +469,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         ])
         reminders.addArrangedSubview(NSButton(title:"手動電量…", target:pet, action:#selector(Companion3D.promptZZZBatteryReminder)))
         stack.addArrangedSubview(reminders)
-        stack.addArrangedSubview(NSStackView(views: [
-            NSButton(title:"每 45 分鐘喝水", target:pet, action:#selector(Companion3D.repeatWater)),
-            NSButton(title:"每 60 分鐘休息", target:pet, action:#selector(Companion3D.repeatRest))
-        ]))
+        let repeatWater = NSButton(title:"每 45 分鐘喝水", target:pet, action:#selector(Companion3D.repeatWater))
+        let repeatRest = NSButton(title:"每 60 分鐘休息", target:pet, action:#selector(Companion3D.repeatRest))
+        for (button, kind, interval) in [(repeatWater,LocalReminder.Kind.water,2700.0), (repeatRest,.rest,3600.0)] {
+            if pet.reminders.contains(where: { $0.kind == kind && $0.interval == interval }) {
+                button.isEnabled = false
+                button.title += "（已建立）"
+                button.toolTip = "請從下方提醒清單暫停、恢復或刪除"
+            }
+        }
+        stack.addArrangedSubview(NSStackView(views:[repeatWater, repeatRest]))
         let running = pet.reminders.filter { $0.remaining == nil }.count
         stack.addArrangedSubview(NSTextField(labelWithString:"提醒：進行中 \(running) 筆 · 暫停 \(pet.reminders.count - running) 筆"))
         if !pet.canPresentReminder, let active = pet.activeReminder, active.fireAt <= Date() {

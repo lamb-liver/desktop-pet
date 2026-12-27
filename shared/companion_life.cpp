@@ -202,7 +202,7 @@ bool Companion::remind(const std::string& kind, double minutes, bool repeat) {
     if (repeat && std::any_of(reminders.begin(), reminders.end(), [&](const Reminder& r) {
         return r.kind == kind && r.interval == seconds;
     })) {
-        if (host) host->showHint("已有相同循環提醒，請在提醒清單管理", "info", 4, false, 1);
+        if (host && interactive() && !refuge) host->showHint("已有相同循環提醒，請在提醒清單管理", "info", 4, false, 1);
         return false;
     }
     reminders.push_back({nextReminderId++, kind, host->unixNow() + seconds, repeat ? seconds : 0});

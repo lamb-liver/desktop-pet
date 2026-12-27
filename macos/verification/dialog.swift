@@ -576,6 +576,9 @@ let rest = p.activeReminder!
 check(p.reminders.count == 3 && LocalReminder.load(prefs)?.kind == .rest, "independent reminders")
 settings.reloadReminders()
 let reminderPage = tabs.tabViewItem(at:4).view!
+check(views(reminderPage).compactMap { $0 as? NSButton }.contains {
+    $0.title.contains("每 45 分鐘喝水") && $0.title.contains("已建立") && !$0.isEnabled
+}, "duplicate recurring button clearly disabled")
 let pauseButton = views(reminderPage).compactMap { $0 as? NSButton }.first {
     $0.title == "暫停" && $0.identifier?.rawValue == rest.id.uuidString
 }
