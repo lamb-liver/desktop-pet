@@ -1,6 +1,6 @@
 ﻿桌寵 Windows 版｜第一次見面
 
-1. 完整解壓縮，雙擊 DesktopPet.exe，保留旁邊的資料夾。
+1. 全部解壓縮後，確認 DesktopPet.exe 和 pack、Extras、fonts 在同一層，再雙擊 DesktopPet.exe。
 2. 輕點頭或帽子看愛心，雙擊伸懶腰。
 3. 拖到其他視窗上緣，看到導引線再放手。
 4. 右鍵點角色可換人、設定陪伴方式或暫時收起。

@@ -8,32 +8,6 @@ C++17、GTK 3、Cairo、Xlib（EWMH）。版本字串 `0.11.1`。與 macOS 共�
 
 產物未簽章。
 
-## 建置
-
-Debian／Ubuntu：
-
-```sh
-sudo apt install g++ pkg-config libgtk-3-dev libx11-dev zlib1g-dev libcurl4-openssl-dev libsecret-1-dev
-cd linux
-./build.sh
-```
-
-`./build.sh` 會產出 `./desktop-pet`，並執行 `tests/host_tests` 與：
-
-```sh
-./desktop-pet --self-test --pack ../macos/pack --extras ../macos/Extras
-```
-
-執行期需要 GTK 3、libX11、zlib、libcurl、libsecret。
-
-X11 冒煙測試（需先建置，並安裝 `xvfb`、`xfwm4`、`x11-utils`、`python3-pil`）：
-
-```sh
-gcc -O2 -o tests/xprobe tests/xprobe.c -lX11
-gcc -O2 -o tests/fakewin tests/fakewin.c -lX11
-bash tests/smoke_x11.sh
-```
-
 ## 執行與安裝
 
 一般玩家不需要編譯：到 [v0.11.1 正式發行頁](https://github.com/lamb-liver/desktop-pet/releases/tag/v0.11.1) 下載 `desktop-pet-linux-0.11.1.tar.gz` 和 `SHA256SUMS.txt`。在下載目錄執行：
@@ -88,6 +62,32 @@ ldd ./desktop-pet | grep 'not found'
 **使用者家目錄含空白時：** v0.11.1 起安裝腳本會正確為捷徑的執行路徑加引號；舊版 v0.11.0 的捷徑可重新執行新版安裝腳本修復。可先直接執行 `"$HOME/.local/opt/dereqina-pet/desktop-pet"`。若想修復捷徑，請把該 Desktop Entry（使用自動啟動者亦同）的 `Exec=` 改為雙引號包住實際完整絕對路徑，例如 `Exec="/home/Example User/.local/opt/dereqina-pet/desktop-pet"`，不要用字面上的 `~` 或 `$HOME`。
 
 偏好寫入 `~/.config/dereqina-pet/settings.json`。若設定了 `XDG_CONFIG_HOME`，則改為 `$XDG_CONFIG_HOME/dereqina-pet/settings.json`。
+
+## 建置
+
+Debian／Ubuntu：
+
+```sh
+sudo apt install g++ pkg-config libgtk-3-dev libx11-dev zlib1g-dev libcurl4-openssl-dev libsecret-1-dev
+cd linux
+./build.sh
+```
+
+`./build.sh` 會產出 `./desktop-pet`，並執行 `tests/host_tests` 與：
+
+```sh
+./desktop-pet --self-test --pack ../macos/pack --extras ../macos/Extras
+```
+
+執行期需要 GTK 3、libX11、zlib、libcurl、libsecret。
+
+X11 冒煙測試（需先建置，並安裝 `xvfb`、`xfwm4`、`x11-utils`、`python3-pil`）：
+
+```sh
+gcc -O2 -o tests/xprobe tests/xprobe.c -lX11
+gcc -O2 -o tests/fakewin tests/fakewin.c -lX11
+bash tests/smoke_x11.sh
+```
 
 ## 操作
 

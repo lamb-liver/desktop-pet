@@ -4,6 +4,8 @@ Apple Silicon，macOS 13 以上。版本號 `0.11.1`，Bundle ID `local.dereqina
 
 本機產物以 `codesign --sign -` 做臨時簽章，未經公證。若系統無法驗證開發者，先確認來源，參閱[根目錄的開啟說明](../README.md#macos)及 [Apple 安全指引](https://support.apple.com/zh-tw/102445)。
 
+[開啟已下載的 App](#第一次開啟) · [找不到角色](#恢復控制) · [從原始碼建置](#建置與啟動)
+
 ## 第一次開啟
 
 App 顯示名稱為「桌寵」。從 v0.10.2 起，請開啟 `桌寵.app`，內部執行檔為 `DesktopPet`。桌寵沒有 Dock 圖示。點螢幕頂端選單列的角色圖示，或在角色身上按右鍵，就能開啟選單。
