@@ -224,17 +224,6 @@ inline std::string reminderTitle(const std::string& kind) {
     return kind;
 }
 
-inline std::string reminderReplacePrompt(const std::string& kind, const std::string& clock) {
-    return "目前已有「" + reminderTitle(kind) + "」提醒，目標時間 " + clock + "。要改成新的提醒，還是取消？";
-}
-
-enum class ReminderDecision { Schedule, ConfirmReplace, Reject };
-
-inline ReminderDecision reminderDecision(bool alreadyActive, bool userConfirmedReplace) {
-    if (!alreadyActive) return ReminderDecision::Schedule;
-    return userConfirmedReplace ? ReminderDecision::Schedule : ReminderDecision::ConfirmReplace;
-}
-
 enum class MissedReminder { DeliverOnce, SkipStale, Hold, RefreshEnergyFirst };
 
 inline MissedReminder missedReminderPolicy(const std::string& kind, double overdueSeconds, bool blocked, bool alreadyDelivered) {

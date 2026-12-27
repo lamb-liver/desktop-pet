@@ -130,8 +130,8 @@ void Companion::resetToDefaults() {
     stayOnSill = false;
     passHotkey = {};
     hideHotkey = {};
-    reminderKind.clear();
-    reminderFireAt = 0;
+    reminders.clear();
+    syncReminder();
     setWidth(144);
 }
 

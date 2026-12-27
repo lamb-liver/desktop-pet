@@ -97,8 +97,9 @@ bool Companion::speak(const std::string& event, const std::string& notice, bool 
     if (!quiet() && !passThrough() && !menuOpen) {
         // Dialogue must not consume the motion scheduler's random sequence.
         static thread_local std::mt19937 choices{std::random_device{}()};
-        auto line = dialogue.candidate(event, localHour(), now, choices());
-        if (!line.empty() && host->showDialogue(notice.empty() ? line : notice + " · " + line, !notice.empty(), false)) {
+        auto line = dialogue.candidate(event, localHour(), now, choices(), !notice.empty());
+        if (!line.empty() && !notice.empty() && event != "water" && event != "rest") line = notice;
+        if (!line.empty() && host->showDialogue(line, !notice.empty(), false)) {
             emoteGlyph.clear();
             dialogue.shown(line, now);
             return true;
@@ -123,74 +124,99 @@ std::string Companion::nextLifeAction() {
     return pick;
 }
 
-void Companion::checkReminders(double now) {
-    if (!reminderBanner.empty() && now >= reminderBannerUntil) reminderBanner.clear();
-    if (reminderKind.empty() || !host) return;
-    double overdue = host->unixNow() - reminderFireAt;
-    if (overdue < 0) return;
-    bool blocked = !interactive() || refuge.has_value() || (shielded && *shielded);
-    auto policy = Polish::missedReminderPolicy(reminderKind, overdue, blocked, reminderDelivered);
-    if (policy == Polish::MissedReminder::Hold) {
-        reminderDue = true;
-        reminderBanner = reminderKind == "rest" ? "休息提醒已到" : reminderKind == "water" ? "喝水提醒已到" : "電量提醒已到";
-        return;
-    }
-    if (policy == Polish::MissedReminder::SkipStale) {
-        reminderKind.clear();
-        reminderFireAt = 0;
-        reminderDue = false;
-        reminderDelivered = false;
-        savePrefs();
-        return;
-    }
-    if (policy == Polish::MissedReminder::RefreshEnergyFirst) {
-        if (hoyolabLinked) refreshHoYoLAB(true);
-        auto freshness = energyFreshness();
-        if (!energy || !Polish::mayAnnounceFull(*energy, host->unixNow(), freshness, energyAnnouncedFull)) {
-            reminderDue = true;
-            reminderBanner = "電量提醒待確認 · " + energyFreshnessLine();
-            return;
-        }
-    }
-    std::string kind = reminderKind;
-    reminderDelivered = true;
-    reminderDue = true;
-    reminderKind.clear();
-    reminderFireAt = 0;
-    savePrefs();
-    reminderBanner = kind == "rest" ? "該起來休息一下囉" : kind == "water" ? "記得補充水分" : "絕區零電量已回滿（240/240）";
-    reminderBannerUntil = now + 60;
-    if (state == PetState::Idle && !seat && canClick())
-        enterState(PetState::Action, kind == "zzzBattery" ? "greeting" : "look", now);
-    speak(kind, reminderBanner, kind == "zzzBattery");
-    emoteGlyph.clear();
-    reminderDue = false;
+std::string Companion::Reminder::summary() const {
+    auto title = kind == "zzzBattery" ? std::string("電量（手動估算）") : Polish::reminderTitle(kind);
+    if (interval > 0) title += " · 每 " + std::to_string(int(interval / 60)) + " 分";
+    if (remaining >= 0) return title + " · 已暫停";
+    auto date = std::time_t(fire);
+    char clock[32]{};
+    if (auto tm = std::localtime(&date)) std::strftime(clock, sizeof clock, "%m/%d %H:%M", tm);
+    return title + " · " + clock;
 }
 
-bool Companion::remind(const std::string& kind, double minutes, bool confirmedReplace) {
-    if (!reminderKind.empty() && !confirmedReplace) {
-        pendingReminderKind = kind;
-        pendingReminderMinutes = minutes;
-        return false;
+int Companion::nearestReminder() const {
+    int best = -1;
+    for (int i = 0; i < int(reminders.size()); ++i)
+        if (reminders[i].remaining < 0 && (best < 0 || reminders[i].fire < reminders[best].fire)) best = i;
+    return best;
+}
+
+void Companion::syncReminder() {
+    int i = nearestReminder();
+    reminderKind = i < 0 ? "" : reminders[i].kind;
+    reminderFireAt = i < 0 ? 0 : reminders[i].fire;
+    reminderDue = reminderDelivered = false;
+    if (i < 0 || refreshingReminder != reminders[i].id) refreshingReminder = 0;
+}
+
+void Companion::checkReminders(double now) {
+    if (!reminderBanner.empty() && now >= reminderBannerUntil) reminderBanner.clear();
+    int i = nearestReminder();
+    if (i < 0 || !host || reminderFireAt > host->unixNow()) { reminderWake = 0; return; }
+    if (now < reminderGate) return;
+    auto r = reminders[i];
+    double wall = host->unixNow();
+    bool blocked = !interactive() || refuge.has_value() || (shielded && *shielded);
+    auto policy = Polish::missedReminderPolicy(r.kind, r.interval ? 0 : wall - r.fire, blocked, false);
+    reminderDue = true;
+    if (policy == Polish::MissedReminder::Hold) return;
+    if (!reminderWake) reminderWake = wall;
+    bool battery = r.kind == "zzzBattery";
+    if (battery && hoyolabLinked && !energyOffline) {
+        if (refreshingReminder != r.id) { refreshingReminder = r.id; refreshHoYoLAB(true); }
+        if (fetching) return;
     }
-    reminderKind = kind;
-    reminderFireAt = host->unixNow() + std::max(1.0, minutes * 60);
-    reminderDue = false;
-    reminderDelivered = false;
-    pendingReminderKind.clear();
+    if (r.interval > 0) {
+        double next = reminderWake + r.interval;
+        reminders[i].fire = next > wall && r.fire <= reminderWake ? next : wall + r.interval;
+    } else reminders.erase(reminders.begin() + i);
+    syncReminder();
+    savePrefs();
+    if (policy == Polish::MissedReminder::SkipStale) return;
+    if (!reminderKind.empty() && reminderFireAt < wall + 6) reminderGate = now + 6;
+    if (reminderKind.empty() || reminderFireAt > wall) reminderWake = 0;
+    reminderDelivered = true;
+    reminderBanner = r.kind == "rest" ? "該起來休息一下囉" : r.kind == "water" ? "記得補充水分" : "估計電量回滿了，上去看一下吧！";
+    reminderBannerUntil = now + 60;
+    if (battery && hoyolabLinked && energy && energyFreshness() == Polish::EnergyFreshness::Synced) {
+        auto live = energy->live(wall);
+        reminderBanner = "目前電量 " + std::to_string(live.current) + "/" + std::to_string(live.max) + "，上去看一下吧！";
+    }
+    if (battery && hoyolabLinked && !energyOffline && energy &&
+        Polish::mayAnnounceFull(*energy, wall, energyFreshness(), false)) {
+        reminderBanner = "絕區零電量已回滿";
+        if (energyAnnouncedFull) return;
+        energyAnnouncedFull = true;
+    }
+    if (state == PetState::Idle && !seat && canClick())
+        enterState(PetState::Action, battery ? "greeting" : "look", now);
+    speak(r.kind, reminderBanner, battery && energyAnnouncedFull);
+    emoteGlyph.clear();
+}
+
+bool Companion::remind(const std::string& kind, double minutes, bool repeat) {
+    double seconds = std::max(1.0, minutes * 60);
+    reminders.push_back({nextReminderId++, kind, host->unixNow() + seconds, repeat ? seconds : 0});
+    syncReminder();
     savePrefs();
     respond(kind == "rest" ? "coffee" : kind == "water" ? "drop" : "battery");
     return true;
 }
 
-void Companion::cancelReminder() {
-    reminderKind.clear();
-    reminderFireAt = 0;
-    reminderBanner.clear();
-    reminderDue = false;
-    reminderDelivered = false;
-    pendingReminderKind.clear();
+void Companion::editReminder(int id, bool remove) {
+    auto r = std::find_if(reminders.begin(), reminders.end(), [id](const Reminder& v){ return v.id == id; });
+    if (r == reminders.end()) return;
+    if (remove) reminders.erase(r);
+    else if (r->remaining >= 0) { r->fire = host->unixNow() + r->remaining; r->remaining = -1; }
+    else r->remaining = std::max(0., r->fire - host->unixNow());
+    syncReminder();
     savePrefs();
+}
+
+void Companion::cancelReminder() {
+    int i = nearestReminder();
+    if (i >= 0) editReminder(reminders[i].id, true);
+    reminderBanner.clear();
 }
 
 std::string Companion::reminderStatus() const {
@@ -207,5 +233,5 @@ Polish::ManualEnergyCheck Companion::previewManualEnergy(const std::string& text
 bool Companion::applyManualEnergy(const std::string& text) {
     auto check = Polish::validateManualEnergy(text, false);
     if (!check.ok) return false;
-    return remind("zzzBattery", check.minutesToFull, true);
+    return remind("zzzBattery", check.minutesToFull);
 }

@@ -10,7 +10,14 @@ struct PackListing {
     var problem = ""
     var title: String {
         if !problem.isEmpty { return problem }
-        return name + (version.isEmpty ? "" : " (" + version + ")") + " [" + id + "]"
+        return name
+    }
+    var detail: String {
+        let marker = url.appendingPathComponent(".release")
+        let data = try? marker.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
+        let release = builtin ? Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String : data?.isRegularFile == true && data?.isSymbolicLink == false && (data?.fileSize ?? 100) < 32
+            ? try? String(contentsOf:marker, encoding:.utf8) : nil
+        return "發行版 \(release ?? "未知") · 包內版本 \(version.isEmpty ? "未知" : version) · ID \(id)"
     }
 }
 

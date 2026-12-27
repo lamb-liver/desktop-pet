@@ -163,17 +163,6 @@ enum Polish {
         }
     }
 
-    static func reminderReplacePrompt(kind: String, clock: String, newKind: String, newClock: String) -> String {
-        "目前的「\(reminderTitle(kind))」預定於 \(clock) 提醒。要改為 \(newClock) 的「\(reminderTitle(newKind))」嗎？"
-    }
-
-    enum ReminderDecision { case schedule, confirmReplace, reject }
-
-    static func reminderDecision(alreadyActive: Bool, userConfirmedReplace: Bool) -> ReminderDecision {
-        if !alreadyActive { return .schedule }
-        return userConfirmedReplace ? .schedule : .confirmReplace
-    }
-
     enum MissedReminder { case deliverOnce, skipStale, hold, refreshEnergyFirst }
 
     static func missedReminderPolicy(kind: String, overdueSeconds: Double, blocked: Bool, alreadyDelivered: Bool) -> MissedReminder {

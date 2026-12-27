@@ -38,7 +38,10 @@ p.view.draw(p.view.bounds)
 image.unlockFocus()
 print(initTime*1000,first*1000,(CACurrentMediaTime()-drag)*1000)
 """)
-    subprocess.run(['swiftc','-O','-target','arm64-apple-macos13.0',*sources,str(main),'-o',str(exe)],check=True)
+    shared = root.parent/'shared'
+    obj = Path(d)/'pack_import.o'
+    subprocess.run(['clang++','-target','arm64-apple-macos13.0','-std=c++17','-O2','-DPET_USE_ZLIB','-c',str(shared/'pack_import.cpp'),'-o',str(obj)],check=True)
+    subprocess.run(['swiftc','-import-objc-header',str(shared/'pack_import.h'),str(obj),'-lc++','-lz','-O','-target','arm64-apple-macos13.0',*sources,str(main),'-o',str(exe)],check=True)
     print('輪次,素材初始化ms,含待機首繪ms,拖曳片段首次取用與繪圖ms')
     for i in range(20):
         row = subprocess.check_output([str(exe)],cwd=root,text=True,timeout=30).splitlines()[-1]

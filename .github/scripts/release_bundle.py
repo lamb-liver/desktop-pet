@@ -121,10 +121,14 @@ def check_zip(path, kind, v):
             require(names, [app + "MacOS/DesktopPet", app + "Info.plist",
                             app + "Resources/pack/manifest.json", app + "Resources/Extras/manifest.json",
                             app + "Resources/Extras/release-pose.json", app + "Resources/fonts/OFL.txt",
-                            app + "Resources/NOTICE.txt", app + "_CodeSignature/CodeResources"], path.name)
+                            app + "Resources/NOTICE.txt", app + "Resources/AppIcon.icns", app + "_CodeSignature/CodeResources"], path.name)
             info = plistlib.loads(z.read(entries[app + "Info.plist"]))
             if info["CFBundleShortVersionString"] != v or info["CFBundleVersion"] != v:
                 raise ValueError("macOS packaged version mismatch")
+            if info.get("CFBundleName") != "桌寵" or info.get("CFBundleDisplayName") != "桌寵":
+                raise ValueError("macOS application must be named 桌寵.app")
+            if info.get("CFBundleIconFile") != "AppIcon.icns" or not z.read(entries[app + "Resources/AppIcon.icns"]).startswith(b"icns"):
+                raise ValueError("missing macOS app icon")
             notice = z.read(entries[app + "Resources/NOTICE.txt"])
         elif kind == "pack":
             prefix = PACK + "/"

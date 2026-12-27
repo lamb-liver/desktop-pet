@@ -1,4 +1,6 @@
 #include "win_app.hpp"
+#include <commdlg.h>
+#include <shellapi.h>
 #include "../res/controls.h"
 
 Product::StatusInput winStatus() {
@@ -43,6 +45,7 @@ LRESULT CALLBACK promptProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 bool promptText(HWND owner, const wchar_t* title, const wchar_t* hint) {
     WNDCLASSW wc{};
+    wc.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1));
     wc.lpfnWndProc = promptProc;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.lpszClassName = L"DereqinaPrompt";
@@ -114,6 +117,7 @@ void chooseExternalPack(HWND hwnd) {
 
 static INT_PTR CALLBACK choiceProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_INITDIALOG) {
+        SendMessageW(dlg, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1))));
         SetDlgItemTextW(dlg, IDC_STATUS, reinterpret_cast<LPCWSTR>(lp));
         return TRUE;
     }
@@ -159,10 +163,64 @@ void showRecovery(WinApp* app) {
     open = false;
 }
 
+static void importZipFile(const std::wstring& path) {
+    gApp->pet.importZip(U(path), [](const std::string& name) {
+        auto text = W("更新「" + name + "」？原資料夾會保留在 packs 下的隱藏備份。");
+        return MessageBoxW(gApp->settings, text.c_str(), L"更新角色包", MB_YESNO | MB_DEFBUTTON2) == IDYES;
+    });
+}
+
+static int selectedReminder(HWND dlg) {
+    HWND list = GetDlgItem(dlg, IDC_PET_TASKS);
+    auto row = SendMessageW(list, LB_GETCURSEL, 0, 0);
+    return row == LB_ERR ? -1 : int(SendMessageW(list, LB_GETITEMDATA, row, 0));
+}
+
+static void refreshPetSettings(HWND dlg) {
+    auto& pet = gApp->pet;
+    auto detail = pet.packProgress.empty() ? (pet.packError.empty() ? pet.packDetails() : pet.packError) : pet.packProgress;
+    SetDlgItemTextW(dlg, IDC_PET_PACKINFO, W(detail).c_str());
+    HWND list = GetDlgItem(dlg, IDC_PET_TASKS);
+    int selected = selectedReminder(dlg);
+    bool unchanged = SendMessageW(list, LB_GETCOUNT, 0, 0) == LRESULT(pet.reminders.size());
+    bool selectedExists = false;
+    for (size_t i = 0; i < pet.reminders.size(); ++i) {
+        const auto& r = pet.reminders[i];
+        if (selected == r.id) {
+            selectedExists = true;
+            SetDlgItemTextW(dlg, IDC_PET_PAUSE, r.remaining < 0 ? L"暫停" : L"恢復");
+        }
+        if (!unchanged) continue;
+        auto count = SendMessageW(list, LB_GETTEXTLEN, i, 0);
+        if (count == LB_ERR) { unchanged = false; continue; }
+        std::vector<wchar_t> text(size_t(count) + 1);
+        SendMessageW(list, LB_GETTEXT, i, reinterpret_cast<LPARAM>(text.data()));
+        unchanged = SendMessageW(list, LB_GETITEMDATA, i, 0) == r.id && W(r.summary()) == text.data();
+    }
+    EnableWindow(GetDlgItem(dlg, IDC_PET_PAUSE), selectedExists);
+    EnableWindow(GetDlgItem(dlg, IDC_PET_DELETEITEM), selectedExists);
+    if (unchanged) return;
+    auto top = SendMessageW(list, LB_GETTOPINDEX, 0, 0);
+    SendMessageW(list, WM_SETREDRAW, FALSE, 0);
+    SendMessageW(list, LB_RESETCONTENT, 0, 0);
+    for (auto& r : pet.reminders) {
+        auto row = SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(W(r.summary()).c_str()));
+        SendMessageW(list, LB_SETITEMDATA, row, r.id);
+        if (selected == r.id) SendMessageW(list, LB_SETCURSEL, row, 0);
+    }
+    SendMessageW(list, LB_SETTOPINDEX, top, 0);
+    SendMessageW(list, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(list, nullptr, TRUE);
+}
+
 static INT_PTR CALLBACK settingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM) {
     auto& pet = gApp->pet;
     if (msg == WM_INITDIALOG) {
+        SendMessageW(dlg, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1))));
         gApp->settings = dlg;
+        DragAcceptFiles(dlg, TRUE);
+        SetTimer(dlg, 1, 1000, nullptr);
+        refreshPetSettings(dlg);
         gApp->winsAt = -1;
         CheckDlgButton(dlg, IDC_APPROACH, pet.approachCursor ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(dlg, IDC_FULLSCREEN, pet.avoidFullscreen ? BST_CHECKED : BST_UNCHECKED);
@@ -173,11 +231,47 @@ static INT_PTR CALLBACK settingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM) {
         SetDlgItemTextW(dlg, IDC_STATUS, status.c_str());
         return TRUE;
     }
+    if (msg == WM_TIMER) { refreshPetSettings(dlg); return TRUE; }
+    if (msg == WM_DROPFILES) {
+        auto drop = reinterpret_cast<HDROP>(wp);
+        if (DragQueryFileW(drop, 0xffffffff, nullptr, 0) == 1) {
+            std::vector<wchar_t> path(DragQueryFileW(drop, 0, nullptr, 0) + 1);
+            DragQueryFileW(drop, 0, path.data(), UINT(path.size()));
+            importZipFile(path.data());
+        } else MessageBoxW(dlg, L"請一次拖入一個角色包 ZIP。", L"匯入角色包", MB_OK);
+        DragFinish(drop);
+        return TRUE;
+    }
     if (msg == WM_DESTROY && gApp->settings == dlg) {
         gApp->settings = nullptr;
         gApp->winsAt = -1;
     }
     if (msg != WM_COMMAND) return FALSE;
+    if (LOWORD(wp) >= IDC_PET_IMPORT && LOWORD(wp) <= IDC_PET_DELETEITEM) {
+        switch (LOWORD(wp)) {
+        case IDC_PET_IMPORT: {
+            std::vector<wchar_t> file(32768);
+            OPENFILENAMEW picker{};
+            picker.lStructSize = sizeof picker;
+            picker.hwndOwner = dlg;
+            picker.lpstrFilter = L"角色包 ZIP\0*.zip\0";
+            picker.lpstrFile = file.data();
+            picker.nMaxFile = DWORD(file.size());
+            picker.Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
+            if (GetOpenFileNameW(&picker)) importZipFile(file.data());
+            break;
+        }
+        case IDC_PET_REST: pet.remind("rest",25); break;
+        case IDC_PET_WATER: pet.remind("water",45); break;
+        case IDC_PET_EVERYREST: pet.remind("rest",60,true); break;
+        case IDC_PET_EVERYWATER: pet.remind("water",45,true); break;
+        case IDC_PET_MANUAL: promptManualEnergy(dlg); break;
+        case IDC_PET_PAUSE:
+        case IDC_PET_DELETEITEM: pet.editReminder(selectedReminder(dlg), LOWORD(wp) == IDC_PET_DELETEITEM); break;
+        }
+        refreshPetSettings(dlg);
+        return TRUE;
+    }
     if (LOWORD(wp) == IDOK) {
         bool avoid = IsDlgButtonChecked(dlg, IDC_FULLSCREEN) == BST_CHECKED;
         if (avoid != pet.avoidFullscreen) {

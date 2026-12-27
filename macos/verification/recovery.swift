@@ -41,13 +41,23 @@ func verifyPointerControls() {
     p.panel.orderFrontRegardless()
     p.syncMenu()
     let bar = p.hoverBar!, hp = p.hoverPanel!
-    let center = CGPoint(x: p.panel.frame.midX, y: p.panel.frame.midY)
+    func hoverPoint() -> CGPoint {
+        let box = p.panel.frame
+        for y in stride(from:box.midY, through:box.minY, by:-2) {
+            for x in stride(from:box.minX, through:box.maxX, by:2) {
+                let pt = CGPoint(x:x,y:y)
+                if p.acceptsPointer(at:pt) { return pt }
+            }
+        }
+        fatalError("missing lower-body target")
+    }
+    let center = hoverPoint()
     mockCursor = center
     var time = PetRuntime.uptime()
     func reveal() {
         time += 1
         p.updateHoverChrome(cursor: center, now: time)
-        p.updateHoverChrome(cursor: center, now: time + 0.4)
+        p.updateHoverChrome(cursor: center, now: time + Product.hoverDelay + 0.05)
         check(hp.isVisible && !hp.ignoresMouseEvents, "toolbar responds after dwell")
     }
     func event(_ type: NSEvent.EventType, _ y: CGFloat, _ dx: CGFloat = 0) -> NSEvent {
@@ -94,7 +104,7 @@ func verifyPointerControls() {
     opensMenu("accessibility") { check(p.view.accessibilityPerformShowMenu(),"show pet menu") }
     reveal()
     let controls = bar.accessibilityChildren() as! [NSAccessibilityElement]
-    check(controls.map { $0.accessibilityLabel() ?? "" } == ["選單","滑鼠穿透","立即收起","結束桌寵"],"four accessible commands")
+    check(controls.map { $0.accessibilityLabel() ?? "" } == ["選單","滑鼠穿透","立即收起"],"three accessible commands")
     check(controls.allSatisfy { $0.accessibilityRole() == .button && $0.isAccessibilityEnabled() }, "toolbar enabled")
     opensMenu("toolbar") { check(controls[0].accessibilityPerformPress(), "press first button") }
     check(!controls[1].accessibilityPerformPress(), "hidden button cannot run")
@@ -172,18 +182,18 @@ func verifyPointerControls() {
         let box = CGRect(x:area.midX-340, y:top-220, width:680, height:220)
         PetRuntime.windows = { _ in [(CGWindowID(120),box)] }
         check(p.tryPerch(at: CGPoint(x:box.midX,y:top)), "near-top seat")
-        let head = CGPoint(x:p.panel.frame.midX, y:p.panel.frame.maxY-24)
+        let start = hoverPoint()
         time += 5
-        p.updateHoverChrome(cursor:head, now:time)
-        p.updateHoverChrome(cursor:head, now:time+0.4)
+        p.updateHoverChrome(cursor:start, now:time)
+        p.updateHoverChrome(cursor:start, now:time+0.9)
         check(hp.isVisible && area.contains(hp.frame) &&
               !hp.frame.intersects(Safety.titlebarStrip(box)), "side toolbar clear of titlebar")
         let end = CGPoint(x: hp.frame.maxX - 10, y: hp.frame.maxY - 2)
-        time += 0.4
+        time += 0.9
         for step in 1...40 {
             let t = CGFloat(step) / 40
             time += 0.05
-            let point = CGPoint(x: head.x + (end.x - head.x) * t, y: head.y + (end.y - head.y) * t)
+            let point = CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)
             p.updateHoverChrome(cursor: point, now: time)
             check(!hp.ignoresMouseEvents, "slow diagonal to side toolbar")
         }
@@ -275,7 +285,7 @@ print("PASS reopen dialog, manual and timed hide, pass-through and overlapping r
 func verifyHeldReminder() {
     let due = LocalReminder(kind: .rest, fireAt: Date(timeIntervalSinceNow: -12))
     p.emotesEnabled = false
-    p.activeReminder = due
+    p.reminders = [due]
     due.save(prefs)
     p.toggleHideShow()
     let saved = LocalReminder.load(prefs)
@@ -283,7 +293,7 @@ func verifyHeldReminder() {
           abs(saved?.fireAt.timeIntervalSince(due.fireAt) ?? 1) < 0.001,
           "hide at deadline keeps reminder across restart")
     check(p.activityTimer == nil, "no repeated deadline while hidden")
-    p.activeReminder = saved
+    p.reminders = [saved].compactMap { $0 }
     p.toggleHideShow()
     expectVisible()
     check(p.activeReminder == nil && LocalReminder.load(prefs) == nil && p.reminderInspectLine() == due.kind.banner,
@@ -295,10 +305,32 @@ func verifyHeldReminder() {
           "delivered notice is readable in the reminder menu")
     p.checkReminders(now:PetRuntime.uptime()+61)
     check(p.reminderInspectLine() == nil,"banner expires once")
-    p.activeReminder = LocalReminder(kind:.water, fireAt:Date(timeIntervalSinceNow:-1900))
+    p.reminders = [LocalReminder(kind:.water, fireAt:Date(timeIntervalSinceNow:-1900))]
     p.checkReminders(now:PetRuntime.uptime()+62)
     check(p.activeReminder == nil && p.reminderInspectLine() == nil,"stale water is skipped without residual banner")
     p.emotesEnabled = true
+    let wake = Date()
+    let dueWater = LocalReminder(kind:.water, fireAt:wake.addingTimeInterval(-10800), interval:2700)
+    let dueRest = LocalReminder(kind:.rest, fireAt:wake.addingTimeInterval(-10800), interval:3600)
+    let t = PetRuntime.uptime() + 70
+    p.reminders = [dueWater,dueRest]
+    p.remindersChanged()
+    p.reminders = LocalReminder.restore(prefs)
+    p.checkReminders(now:t, at:wake)
+    check(p.reminderBanner?.text == dueWater.kind.banner && p.activeReminder?.id == dueRest.id,
+          "three hours asleep, first repeat delivered once")
+    p.checkReminders(now:t+1, at:wake.addingTimeInterval(1))
+    check(p.activeReminder?.id == dueRest.id, "simultaneous reminders wait for the first bubble")
+    p.checkReminders(now:t+6, at:wake.addingTimeInterval(6))
+    check(p.reminderBanner?.text == dueRest.kind.banner &&
+          p.reminders.map { $0.fireAt.timeIntervalSince(wake) } == [2700,3600], "repeat anchored at wake")
+    p.reminders = LocalReminder.restore(prefs)
+    p.checkReminders(now:t+10, at:wake.addingTimeInterval(10))
+    check(p.activeReminder?.id == dueWater.id, "restart does not replay")
+    p.reminders = []
+    p.reminderBanner = nil
+    p.nextReminderPresentation = 0
+    p.remindersChanged()
     print("PASS reminder held through hide, delivered after reveal, stale water skipped")
 }
 verifyHeldReminder()
@@ -365,7 +397,7 @@ func verifyRoutingDuringWake() {
     notify(NSWorkspace.screensDidSleepNotification)
     check(withdrawn() && p.activityTimer == nil, "sleep withdraws all panels and timers")
     let due = LocalReminder(kind: .rest, fireAt: Date(timeIntervalSinceNow: -1))
-    p.activeReminder = due
+    p.reminders = [due]
     due.save(prefs)
     drain(0.15)
     check(withdrawn() && p.activeReminder == due && p.activityTimer == nil, "pre-sleep scan discarded")
@@ -379,7 +411,7 @@ func verifyRoutingDuringWake() {
     p.checkReminders(now: PetRuntime.uptime()+61)
     p.showCloseButton = false
     p.toggleHideShow()
-    p.activeReminder = due
+    p.reminders = [due]
     due.save(prefs)
     p.toggleSnooze()
     // An unavailable current snapshot must take precedence over the stale clear one.

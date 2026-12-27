@@ -3,6 +3,7 @@
 #include "dialogue_file.hpp"
 #include "motion.hpp"
 #include "pack_catalog.hpp"
+#include "pack_zip.h"
 #include "rules.hpp"
 #include "version.hpp"
 #include <algorithm>
@@ -113,6 +114,86 @@ void Companion::requestPack(PackListing target, bool catalog) {
         rejectPack("無法啟動角色包檢查");
 }
 
+std::string Companion::packDetails() const {
+    namespace fs = std::filesystem;
+    auto marker = fs::u8path(packDir) / ".release";
+    std::error_code ec;
+    std::string release;
+    if (packDir == builtinPackDir) release = DEREQINA_VERSION;
+    else if (fs::is_regular_file(fs::symlink_status(marker, ec)) && fs::file_size(marker, ec) < 32)
+        std::ifstream(marker) >> release;
+    return pack.characterName + " · 發行版 " + (release.empty() ? "未知" : release) +
+        " · 包內版本 " + (pack.characterVersion.empty() ? "未知" : pack.characterVersion) + " · ID " + currentPackId;
+}
+
+void Companion::importZip(const std::string& archive, std::function<bool(const std::string&)> confirm) {
+    namespace fs = std::filesystem;
+    manualPackPending = false;
+    packLoader.invalidate();
+    auto stage = std::make_shared<PackStage>();
+    stage->archive = archive;
+    stage->confirm = std::move(confirm);
+    auto root = fs::u8path(packsRoot());
+    std::error_code ec;
+    if (root.empty()) { rejectPack("找不到角色包目錄"); return; }
+    fs::create_directories(root, ec);
+    auto dir = root / (".import-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    if (ec || !fs::create_directory(dir, ec)) { rejectPack("無法建立暫存目錄"); return; }
+    stage->directory = dir;
+    PackListing target;
+    target.path = dir.u8string();
+    packProgress = "正在驗證角色包 ZIP…";
+    packError.clear();
+    if (!packLoader.submit({target, builtinExtrasDir, false, stage}, builtinPackDir))
+        rejectPack("無法啟動角色包檢查");
+}
+
+void Companion::installZip(const PackStage& stage, PetPack& candidate) {
+    namespace fs = std::filesystem;
+    packProgress.clear();
+    if (!candidate.error.empty()) { rejectPack(candidate.error); return; }
+    auto item = PackLoader::describe(stage.directory.u8string());
+    if (!item.problem.empty() || item.id.empty() || candidate.characterId != item.id ||
+        !petZipPath(item.id.c_str()) || !candidate.dialogueWarning.empty()) {
+        rejectPack("角色 ID 或台詞無效"); return;
+    }
+    auto root = stage.directory.parent_path(), target = root / item.id;
+    auto backup = root / (".backup-" + stage.directory.filename().string().substr(8));
+    bool replace = false;
+    std::error_code ec;
+    for (const auto& old : listCharacterPacks()) {
+        if (packIdKey(old.id) != packIdKey(item.id)) continue;
+        target = fs::u8path(old.path);
+        if (!old.problem.empty() || old.id != item.id || !fs::is_directory(fs::symlink_status(target,ec))) {
+            rejectPack("同 ID 目錄重複或為連結"); return;
+        }
+        if (!stage.confirm || !stage.confirm(old.name + " [" + item.id + "]")) return;
+        if (PackLoader::describe(old.path).id != item.id || fs::exists(backup,ec)) {
+            rejectPack("角色包已變更"); return;
+        }
+        fs::rename(target,backup,ec);
+        if (ec) { rejectPack("無法備份，已保留原角色包"); return; }
+        replace = true;
+        break;
+    }
+    if (fs::exists(fs::symlink_status(target,ec))) {
+        rejectPack("角色目錄已存在"); return;
+    }
+    fs::rename(stage.directory,target,ec);
+    if (!ec) {
+        item.path = target.u8string();
+        candidate.rootURL = item.path;
+        if (candidate.extrasURL == (stage.directory/"Extras").u8string())
+            candidate.extrasURL = (target/"Extras").u8string();
+        if (commitPack({item,builtinExtrasDir,true},candidate)) return;
+        fs::rename(target,stage.directory,ec);
+    } else rejectPack("無法安裝角色包");
+    if (replace) {
+        fs::rename(backup,target,ec);
+        if (ec) rejectPack("無法還原，原資料在 " + backup.u8string());
+    }
+}
+
 void Companion::pollPack() {
     auto result = packLoader.poll(builtinPackDir);
     if (!result) return;
@@ -120,7 +201,8 @@ void Companion::pollPack() {
         rejectPack("角色包檢查失敗");
         return;
     }
-    commitPack(result->request, *result->candidate);
+    if (result->request.stage) installZip(*result->request.stage, *result->candidate);
+    else commitPack(result->request, *result->candidate);
 }
 
 // Both startup and live switching install a fully validated candidate here.

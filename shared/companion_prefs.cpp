@@ -3,6 +3,8 @@
 #include "pack_catalog.hpp"
 #include "safety.hpp"
 #include <algorithm>
+#include <sstream>
+#include <iomanip>
 
 void Companion::loadPrefs(const std::string& file) {
     prefs.load(file);
@@ -63,10 +65,26 @@ void Companion::loadPrefs(const std::string& file) {
     seenDragTip = prefs.flag("pet.seenDragTip", false);
     seenIntro = prefs.flag("pet.seenIntroHint", false);
     lastMorning = prefs.str("pet.lastMorningGreetDay");
-    reminderKind = prefs.str("pet.reminder.kind");
-    reminderFireAt = prefs.num("pet.reminder.fireAt", 0);
-    reminderDue = prefs.flag("pet.reminder.due", false);
-    reminderDelivered = prefs.flag("pet.reminder.delivered", false);
+    reminders.clear();
+    std::istringstream input(prefs.str("pet.reminders.v1"));
+    Reminder item{};
+    nextReminderId = 1;
+    while (input >> item.id >> item.kind >> item.fire >> item.interval >> item.remaining) {
+        if (item.id < 1 || item.id >= 1000000000 || item.fire <= 0 || item.interval < 0 ||
+            (item.kind != "rest" && item.kind != "water" && item.kind != "zzzBattery")) continue;
+        reminders.push_back(item);
+        nextReminderId = std::max(nextReminderId, item.id + 1);
+    }
+    // Compare the legacy mirror before rewriting it, including after a downgrade.
+    const auto legacy = prefs.str("pet.reminder.kind");
+    double when = prefs.num("pet.reminder.fireAt", 0);
+    int old = nearestReminder();
+    if (old < 0 || legacy != reminders[old].kind || std::abs(when - reminders[old].fire) > .001) {
+        if (old >= 0) reminders.erase(reminders.begin() + old);
+        if ((legacy == "rest" || legacy == "water" || legacy == "zzzBattery") && when > 0)
+            reminders.push_back({nextReminderId++, legacy, when});
+    }
+    syncReminder();
     if (!applySavedCharacterPack()) packFallbackNotice = true;
     hoyolabBundledCredentials = prefs.flag("pet.hoyolab.bundledCredentials", false);
     hoyolabRole = prefs.str("pet.hoyolab.role");
@@ -119,6 +137,11 @@ void Companion::savePrefs() {
     prefs.setFlag("pet.seenDragTip", seenDragTip);
     prefs.setFlag("pet.seenIntroHint", seenIntro);
     if (!lastMorning.empty()) prefs.setStr("pet.lastMorningGreetDay", lastMorning);
+    std::ostringstream list;
+    list << std::setprecision(17);
+    for (const auto& r : reminders)
+        list << r.id << ' ' << r.kind << ' ' << r.fire << ' ' << r.interval << ' ' << r.remaining << '\n';
+    prefs.setStr("pet.reminders.v1", list.str());
     if (!reminderKind.empty()) {
         prefs.setStr("pet.reminder.kind", reminderKind);
         prefs.setNum("pet.reminder.fireAt", reminderFireAt);

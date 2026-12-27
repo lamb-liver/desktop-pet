@@ -2,13 +2,25 @@
 #include "pack_catalog.hpp"
 #include <chrono>
 #include <future>
+#include <functional>
 #include <memory>
 #include <optional>
+
+struct PackStage {
+    std::string archive;
+    std::filesystem::path directory;
+    std::function<bool(const std::string&)> confirm;
+    ~PackStage() {
+        std::error_code ec;
+        if (!directory.empty()) std::filesystem::remove_all(directory, ec);
+    }
+};
 
 struct PackRequest {
     PackListing target;
     std::string extras;
     bool catalog = false;
+    std::shared_ptr<PackStage> stage = {};
 };
 
 struct PackResult {

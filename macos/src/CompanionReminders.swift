@@ -3,26 +3,30 @@ import Foundation
 
 // Local reminder schedule, delivery, and inspect line.
 extension Companion3D {
-    private func confirmReplaceReminder(with proposed: LocalReminder) -> Bool {
-        guard let active = activeReminder else { return true }
-        let alert = NSAlert()
-        alert.messageText = "已有提醒"
-        alert.informativeText = Polish.reminderReplacePrompt(kind: active.kind.rawValue, clock: active.targetClock,
-            newKind: proposed.kind.rawValue, newClock: proposed.targetClock)
-        alert.addButton(withTitle: "取代")
-        alert.addButton(withTitle: "取消")
-        return alert.runModal() == .alertFirstButtonReturn
-    }
-
-    private func scheduleReminder(_ r: LocalReminder) {
-        guard confirmReplaceReminder(with: r) else { return }
-        activeReminder = r
-        reminderBanner = nil
-        r.save(PetRuntime.defaults)
+    func remindersChanged() {
+        LocalReminder.persist(reminders, PetRuntime.defaults)
         if snoozeUntil != nil { scheduleActivity() }
-        respond(r.kind.glyph, r.kind.color)
         syncMenu()
         settingsWindow?.reloadReminders()
+    }
+
+    func scheduleReminder(_ r: LocalReminder) {
+        reminders.append(r)
+        remindersChanged()
+        respond(r.kind.glyph, r.kind.color)
+    }
+
+    @objc func repeatWater() { scheduleReminder(LocalReminder(kind: .water, fireAt: Date(timeIntervalSinceNow: 2700), interval: 2700)) }
+    @objc func repeatRest() { scheduleReminder(LocalReminder(kind: .rest, fireAt: Date(timeIntervalSinceNow: 3600), interval: 3600)) }
+
+    func editReminder(_ id: UUID, delete: Bool, at date: Date = Date()) {
+        guard let i = reminders.firstIndex(where: { $0.id == id }) else { return }
+        if delete { reminders.remove(at: i) }
+        else if let seconds = reminders[i].remaining {
+            reminders[i].fireAt = date.addingTimeInterval(seconds)
+            reminders[i].remaining = nil
+        } else { reminders[i].remaining = max(0, reminders[i].fireAt.timeIntervalSince(date)) }
+        remindersChanged()
     }
 
     @objc func remindRest25() { scheduleReminder(LocalReminder(kind: .rest, fireAt: Date(timeIntervalSinceNow: 25 * 60))) }
@@ -34,12 +38,8 @@ extension Companion3D {
     }
 
     @objc func cancelReminder() {
-        activeReminder = nil
+        if let activeReminder { editReminder(activeReminder.id, delete: true) }
         reminderBanner = nil
-        LocalReminder.clear(PetRuntime.defaults)
-        if snoozeUntil != nil { scheduleActivity() }
-        syncMenu()
-        settingsWindow?.reloadReminders()
     }
 
     private func deliverReminder(_ reminder: LocalReminder, now: Double, text: String) {
@@ -64,9 +64,11 @@ extension Companion3D {
             reminderBanner = nil
             settingsWindow?.reloadReminders()
         }
-        guard let active = activeReminder, date >= active.fireAt else { return }
+        guard let active = activeReminder, date >= active.fireAt else { reminderWake = nil; return }
+        guard now >= nextReminderPresentation, canPresentReminder else { return }
+        if reminderWake == nil { reminderWake = date }
         let policy = Polish.missedReminderPolicy(kind: active.kind.rawValue,
-            overdueSeconds: date.timeIntervalSince(active.fireAt), blocked: !canPresentReminder, alreadyDelivered: false)
+            overdueSeconds: active.interval > 0 ? 0 : date.timeIntervalSince(active.fireAt), blocked: !canPresentReminder, alreadyDelivered: false)
         guard policy != .hold else { return }
 
         var text = active.kind.banner
@@ -79,12 +81,20 @@ extension Companion3D {
             if energy.confirmedFull {
                 text = "絕區零電量已回滿"
             } else if energy.error == nil, energy.pause == nil, let snapshot = energy.snapshot {
-                text = "手動估算到期 · 同步電量 \(snapshot.current)/\(snapshot.max)"
+                text = "目前電量 \(snapshot.current)/\(snapshot.max)"
             }
         }
-        activeReminder = nil
-        LocalReminder.clear(PetRuntime.defaults)
-        defer { settingsWindow?.reloadReminders() }
+        guard let index = reminders.firstIndex(where: { $0.id == active.id }) else { return }
+        if active.interval > 0 {
+            let anchor = reminderWake ?? date
+            let next = anchor.addingTimeInterval(active.interval)
+            reminders[index].fireAt = next > date && active.fireAt <= anchor ? next : date.addingTimeInterval(active.interval)
+        } else { reminders.remove(at: index) }
+        if let following = activeReminder, following.fireAt.timeIntervalSince(date) < 6, policy != .skipStale {
+            nextReminderPresentation = now + 6
+        }
+        if activeReminder.map({ $0.fireAt > date }) ?? true { reminderWake = nil }
+        defer { remindersChanged() }
         guard policy != .skipStale else { return }
         if active.kind == .zzzBattery && energy.linked && energy.confirmedFull && checkHoYoLABFull() {
             // The automatic notification already played the greeting.

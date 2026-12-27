@@ -366,7 +366,7 @@ func checkDialogue() throws {
     check(p.hintView?.usesDialogueFont == false, "reminder resets font")
     clock += 6
     p.speak("full", notice:"電量已回滿", full:true)
-    check(p.hintView!.text.hasPrefix("電量已回滿 · ") && p.hintView!.batteryFraction == nil && p.hintView?.showsGlyph == false, "combined full notice stays text only")
+    check(p.hintView!.text == "電量已回滿" && p.hintView!.batteryFraction == nil && p.hintView?.showsGlyph == false, "single full notice stays text only")
     check(p.hintView?.usesDialogueFont == false, "combined notice keeps system font")
     p.hideHoverChrome()
     check(!p.hintPanel!.isVisible, "no orphan bubble")
@@ -448,12 +448,26 @@ func checkTimeAndReturn() throws {
 
     ready()
     PetRuntime.now = { stamp(2026, 12, 25, 8, 10) }
-    p.activeReminder = LocalReminder(kind: .rest, fireAt: PetRuntime.now().addingTimeInterval(-1))
+    p.reminders = [LocalReminder(kind: .rest, fireAt: PetRuntime.now().addingTimeInterval(-1))]
     clock += 1
     p.checkReminders(now: clock, at: PetRuntime.now())
     check(!p.maybeMorningGreet(now: clock), "morning waits for reminder")
     check(PetRuntime.defaults.string(forKey: "pet.lastMorningGreetDay") == nil, "blocked morning does not persist")
-    check((p.hintView?.text ?? "").contains("該起來休息一下囉"), "reminder keeps the banner")
-    print("PASS morning once, return greeting and reminder priority")
+    let lines = ["先停一下，活動肩膀。","眼睛也該休息了。","起來走幾步再繼續。","這段先放下。"]
+    check(lines.contains(p.hintView?.text ?? "") && p.reminderBanner?.text == LocalReminder.Kind.rest.banner,
+          "one event-specific bubble, separate reminder status")
+    let originalZone = NSTimeZone.default
+    let savedStage = p.social.stage
+    defer { NSTimeZone.default = originalZone; p.social.stage = savedStage }
+    p.enterState(.idle, clip:"idle", now:clock)
+    p.social.stage = 2
+    for offset in [8, -8, 0] {
+        NSTimeZone.default = TimeZone(secondsFromGMT:offset*3600)!
+        for hour in [0, 8, 12, 23] {
+            PetRuntime.now = { stamp(2026, 12, 25, hour, 0) }
+            check(p.activityName == "休息中", "rest label independent of time and zone")
+        }
+    }
+    print("PASS morning once, return greeting, reminder priority and time-neutral rest")
 }
 try checkTimeAndReturn()

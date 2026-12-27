@@ -20,7 +20,7 @@ extension Companion3D {
             lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
         }
         onBatteryPower = isRunningOnBatteryPower()
-        activeReminder = LocalReminder.load(PetRuntime.defaults)
+        reminders = LocalReminder.restore(PetRuntime.defaults)
 
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             let candidate = loadStartupPack()

@@ -232,6 +232,7 @@ extension Companion3D {
                         PetRuntime.defaults.set(id, forKey: "pet.activePackId")
                     }
                     self.installPack(candidate, persist: !restoring)
+                    self.settingsWindow?.reload()
                     if !self.packDialogueWarning.isEmpty {
                         self.showHint(self.packDialogueWarning, glyph: .warning, seconds: 5)
                     } else {
@@ -302,5 +303,75 @@ extension Companion3D {
         }
         guard listing.problem.isEmpty else { rejectSelection(listing.problem); return }
         checkPack(listing.url, selection: listing)
+    }
+}
+
+extension Companion3D {
+    func importPack(_ archive: URL) {
+        packJob?.cancel()
+        let ticket = UUID()
+        packCheck = ticket
+        packMessage = "正在驗證 " + archive.lastPathComponent
+        settingsWindow?.reload()
+        let root = CharacterPackCatalog.packsRoot
+        let stage = root.appendingPathComponent(".import-" + ticket.uuidString)
+        let job = DispatchWorkItem { [weak self] in
+            let files = FileManager.default
+            let result = Result { () throws -> PetPack in
+                try files.createDirectory(at:root, withIntermediateDirectories:true)
+                try files.createDirectory(at:stage, withIntermediateDirectories:false, attributes:[.posixPermissions:0o700])
+                if let error = petExtractPack(archive.path, stage.path) { throw PackIssue(String(cString:error)) }
+                let candidate = try PetPack(rootURL:stage)
+                guard candidate.dialogueWarning.isEmpty else { throw PackIssue(candidate.dialogueWarning) }
+                return candidate
+            }
+            DispatchQueue.main.async { [weak self] in
+                defer { try? files.removeItem(at:stage) }
+                guard let self, self.packCheck == ticket else { return }
+                self.packJob = nil
+                self.packMessage = ""
+                defer {
+                    if self.packCheck == ticket { self.packCheck = nil }
+                    self.settingsWindow?.reload()
+                }
+                do {
+                    let candidate = try result.get()
+                    guard let item = CharacterPackCatalog.listing(stage), item.problem.isEmpty,
+                          item.id == candidate.characterId else { throw PackIssue("角色 ID 無效或保留") }
+                    let old = CharacterPackCatalog.scan().first { $0.id.lowercased() == item.id.lowercased() }
+                    let target = old?.url ?? root.appendingPathComponent(item.id)
+                    if let old {
+                        guard old.problem.isEmpty, old.id == item.id,
+                              try target.resourceValues(forKeys:[.isSymbolicLinkKey]).isSymbolicLink == false
+                        else { throw PackIssue("同 ID 目錄重複或為連結") }
+                        let alert = NSAlert()
+                        alert.messageText = "更新「" + old.name + "」？"
+                        alert.informativeText = item.detail + "\n原資料夾會保留在 packs 下的隱藏備份。"
+                        alert.addButton(withTitle:"取消")
+                        alert.addButton(withTitle:"更新")
+                        guard alert.runModal() == .alertSecondButtonReturn, self.packCheck == ticket else { return }
+                        guard CharacterPackCatalog.listing(target)?.id == item.id else { throw PackIssue("角色包已變更") }
+                        // Swap in one filesystem operation. Keep the original tree, including local edits.
+                        let backup = root.appendingPathComponent(".backup-" + ticket.uuidString)
+                        try files.moveItem(at:stage, to:backup)
+                        guard renamex_np(backup.path, target.path, UInt32(RENAME_SWAP)) == 0 else {
+                            try? files.removeItem(at:backup)
+                            throw PackIssue("無法更新，已保留原角色包")
+                        }
+                    } else {
+                        try files.moveItem(at:stage, to:target)
+                    }
+                    candidate.rootURL = target
+                    PetRuntime.defaults.set(item.id, forKey:"pet.activePackId")
+                    self.installPack(candidate)
+                    self.packMessage = "已匯入 " + item.name
+                    self.showHint(self.packMessage, glyph:.check, seconds:2)
+                } catch {
+                    self.rejectSelection(self.packProblem(error))
+                }
+            }
+        }
+        packJob = job
+        packQueue.async(execute:job)
     }
 }

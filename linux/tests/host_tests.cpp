@@ -535,8 +535,6 @@ int main(int argc, char** argv) {
     rules = Polish::resolveRules(vis, passLayer, lifeLayer);
     if (rules.autonomous) return fail("clear quiet keeps battery");
 
-    if (Polish::reminderDecision(true, false) != Polish::ReminderDecision::ConfirmReplace) return fail("reminder confirm");
-    if (Polish::reminderReplacePrompt("water", "21:40").find("喝口水") == std::string::npos) return fail("replace prompt");
     if (Polish::missedReminderPolicy("water", 40 * 60, false, false) != Polish::MissedReminder::SkipStale) return fail("stale water");
     if (Polish::missedReminderPolicy("rest", 120, true, false) != Polish::MissedReminder::Hold) return fail("held reminder");
     if (Polish::missedReminderPolicy("rest", 120, false, true) != Polish::MissedReminder::SkipStale) return fail("dedupe reminder");
@@ -1542,11 +1540,11 @@ int main(int argc, char** argv) {
         busy.start(busyHost.now);
         busy.nextLifeAt = 1e18;
         busy.nextVisitAt = 1e18;
-        busy.reminderKind = "rest";
-        busy.reminderFireAt = busyHost.unix - 1;
+        busy.reminders = {{1,"rest",busyHost.unix - 1}};
+        busy.syncReminder();
         busyHost.now += 0.05;
         busy.tick();
-        if (busyHost.lines.empty() || busyHost.lines.back().find("該起來休息一下囉") == std::string::npos)
+        if (busyHost.lines.empty() || busyHost.lines.back().find(" · ") != std::string::npos)
             return fail("due reminder speaks first");
         if (morningLine(busyHost.lines.back())) return fail("morning waits for reminder");
         if (!restLine(busyHost.lines.back()) && busyHost.lines.back().find("該起來休息一下囉") == std::string::npos)
@@ -1558,8 +1556,49 @@ int main(int argc, char** argv) {
         if (!scheduled.loadPack(pack, extras)) return fail("schedule reminder pack");
         scheduled.host = &scheduledHost;
         scheduled.start(scheduledHost.now);
-        if (!scheduled.remind("water", 45, true) || scheduled.emoteGlyph != "drop")
+        if (!scheduled.remind("water", 45) || scheduled.emoteGlyph != "drop")
             return fail("silent reminder keeps drop glyph");
+
+        auto reminderPath = (scratch / "queue.json").u8string();
+        scheduled.prefs.path = reminderPath;
+        scheduled.cancelReminder();
+        scheduled.remind("water",45,true);
+        scheduled.remind("rest",60,true);
+        if (!scheduled.applyManualEnergy("239") || scheduled.reminders.size() != 3 ||
+            scheduled.reminderKind != "zzzBattery") return fail("parallel manual reminder");
+        int battery = scheduled.reminders.back().id;
+        scheduled.editReminder(battery,false);
+        if (scheduled.reminderKind != "water") return fail("paused mirror");
+        scheduledHost.unix += 10800;
+        scheduledHost.now += 10800;
+        scheduled.tick();
+        if (scheduled.reminderKind != "rest" || scheduled.reminders[0].fire != scheduledHost.unix+2700)
+            return fail("wake delivers one missed interval");
+        scheduled.tick();
+        if (scheduled.reminderKind != "rest") return fail("no notification overwrite");
+        scheduledHost.now += 6.1;
+        scheduledHost.unix += 6;
+        scheduled.tick();
+        if (scheduled.reminders[1].fire != scheduledHost.unix+3594)
+            return fail("second repeat anchored at wake");
+        scheduled.editReminder(battery,false);
+        if (scheduled.reminderKind != "zzzBattery" || scheduled.reminderFireAt != scheduledHost.unix+360)
+            return fail("resumed remaining time");
+        scheduled.cancelReminder();
+        Settings downgraded;
+        downgraded.load(reminderPath);
+        if (downgraded.str("pet.reminder.kind") != "water") return fail("mirror after cancel");
+        downgraded.remove("pet.reminder.kind");
+        downgraded.remove("pet.reminder.fireAt");
+        downgraded.save();
+        Companion upgraded;
+        upgraded.host = &scheduledHost;
+        upgraded.loadPrefs(reminderPath);
+        if (upgraded.reminders.size()!=1 || upgraded.reminderKind!="rest") return fail("downgrade cancellation");
+        upgraded.cancelReminder();
+        upgraded.loadPrefs(reminderPath);
+        if (!upgraded.reminders.empty() || upgraded.prefs.root.get("pet.reminder.kind"))
+            return fail("deleted reminders stay deleted");
 
         Rules::Dialogue recent;
         std::vector<std::string> seen;
@@ -1825,6 +1864,25 @@ int main(int argc, char** argv) {
             }
             return pet2.packProgress.empty();
         };
+        if (argc > 3) {
+            int confirmations = 0;
+            auto run = [&](bool accept) {
+                pet2.importZip(argv[3],[&](const std::string&) { ++confirmations; return accept; });
+                return finishSelection() && pet2.packError.empty() && pet2.currentPackId == "phoenix-fantasy";
+            };
+            if (!run(false) || confirmations) return fail(("ZIP import " + pet2.packError).c_str());
+            auto marker = packs/"phoenix-fantasy"/"custom.txt";
+            std::ofstream(marker) << "keep";
+            if (!run(false) || confirmations != 1 || !std::filesystem::exists(marker))
+                return fail("ZIP update cancelled");
+            if (!run(true) || confirmations != 2 || std::filesystem::exists(marker))
+                return fail("ZIP update confirmed");
+            bool found = false;
+            for (auto& entry : std::filesystem::directory_iterator(packs))
+                found |= std::filesystem::exists(entry.path()/"custom.txt");
+            if (!found || !pet2.restoreBuiltinPack()) return fail("ZIP backup and restore");
+            std::filesystem::remove_all(packs/"phoenix-fantasy");
+        }
         // A valid external pack reached via ".." must still be rejected, even
         // when an incorrect menu listing claims it is the bundled character.
         auto externalParent = (packs / "broken" / ".." / "squarecat").u8string();

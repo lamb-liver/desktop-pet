@@ -1,4 +1,5 @@
 #include "pack_loader.hpp"
+#include "pack_import.h"
 #include <filesystem>
 #include <utility>
 
@@ -21,6 +22,12 @@ std::unique_ptr<PetPack> PackLoader::validate(const PackRequest& request,
     if (!allowed) {
         next->error = "路徑不合法或資料夾無法讀取";
         return next;
+    }
+    if (request.stage) {
+        if (auto reason = petExtractPack(request.stage->archive.c_str(), path.c_str())) {
+            next->error = reason;
+            return next;
+        }
     }
     auto local = fs::u8path(path) / "Extras";
     std::error_code ec;

@@ -294,6 +294,27 @@ func characterPackChecks() throws {
     p.switchCharacterPack("squarecat")
     finishSelection()
     check(p.pack === previous && p.currentPackId == "squarecat" && p.packMessage.contains("000.png"), "failed selection keeps active pack")
-    print("PASS character pack framework")
+    let tests = URL(fileURLWithPath:FileManager.default.currentDirectoryPath)
+    let imported = root.appendingPathComponent("imported")
+    CharacterPackCatalog.packsRootOverride = imported
+    for test in ["escape","link","case","wrong","corrupt","limit"] {
+        let scratch = root.appendingPathComponent("check-" + test)
+        try FileManager.default.createDirectory(at:scratch, withIntermediateDirectories:false)
+        check(petExtractPack(tests.appendingPathComponent(test + ".zip").path, scratch.path) != nil,
+              "ZIP refuses " + test)
+    }
+    check(!FileManager.default.fileExists(atPath:root.appendingPathComponent("escape.txt").path), "no traversal")
+    p.importPack(tests.appendingPathComponent("valid.zip"))
+    finishSelection()
+    check(p.currentPackId == "phoenix-fantasy" && p.pack.rootURL.lastPathComponent == p.currentPackId,
+          "live switch after import: " + p.packMessage)
+    let importedPack = p.pack!
+    let listing = CharacterPackCatalog.scan()
+    check(listing.count == 1 && listing[0].title == importedPack.characterName &&
+          listing[0].detail.contains(String(cString:petAppVersion())), "menu names and explicit release")
+    p.importPack(tests.appendingPathComponent("corrupt.zip"))
+    finishSelection()
+    check(p.pack === importedPack && CharacterPackCatalog.scan().count == 1, "failed import preserves installed pack")
+    print("PASS character pack framework, ZIP checks, live import and rollback")
 }
 try characterPackChecks()

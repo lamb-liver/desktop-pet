@@ -157,8 +157,19 @@ struct Companion {
     double reminderBannerUntil = 0;
     bool reminderDue = false;
     bool reminderDelivered = false;
-    std::string pendingReminderKind;
-    double pendingReminderMinutes = 0;
+    struct Reminder {
+        int id;
+        std::string kind;
+        double fire, interval = 0, remaining = -1;
+        std::string summary() const;
+    };
+    std::vector<Reminder> reminders;
+    int nextReminderId = 1, refreshingReminder = 0;
+    double reminderGate = 0, reminderWake = 0;
+    int nearestReminder() const;
+    void syncReminder();
+    void editReminder(int id, bool remove);
+
     bool hoyolabLinked = false;
     std::string hoyolabRole, hoyolabServer = "prod_gf_jp", hoyolabError;
     std::optional<EnergySnapshot> energy;
@@ -180,6 +191,9 @@ struct Companion {
     void requestPack(PackListing target, bool catalog = true);
     void requestExternalPack(const std::string& path);
     void pollPack();
+    void importZip(const std::string& archive, std::function<bool(const std::string&)> confirm);
+    void installZip(const PackStage& stage, PetPack& candidate);
+    std::string packDetails() const;
     bool commitPack(const PackRequest& request, PetPack& candidate, bool startup = false);
     bool rejectPack(const std::string& problem);
     bool manualPackPending = false;
@@ -244,7 +258,7 @@ struct Companion {
     bool sizeBusy() const;
     void flushDeferredWidth();
     void trigger(const std::string& clip);
-    bool remind(const std::string& kind, double minutes, bool confirmedReplace = false);
+    bool remind(const std::string& kind, double minutes, bool repeat = false);
     void cancelReminder();
     std::string reminderStatus() const;
     Polish::ManualEnergyCheck previewManualEnergy(const std::string& text, bool cancelled) const;

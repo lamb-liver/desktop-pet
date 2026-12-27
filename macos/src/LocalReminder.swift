@@ -1,7 +1,7 @@
 import AppKit
 
-struct LocalReminder: Equatable {
-    enum Kind: String {
+struct LocalReminder: Equatable, Codable {
+    enum Kind: String, Codable {
         case rest, water, zzzBattery
         var title: String { Polish.reminderTitle(rawValue) }
         var glyph: String {
@@ -22,23 +22,59 @@ struct LocalReminder: Equatable {
             switch self {
             case .rest: return "該起來休息一下囉"
             case .water: return "記得補充水分"
-            case .zzzBattery: return "手動估算已到回滿時間，請確認遊戲電量"
+            case .zzzBattery: return "估計電量回滿了，上去看一下吧！"
             }
         }
     }
     let kind: Kind
-    let fireAt: Date
+    var fireAt: Date
+    var id = UUID()
+    var interval: TimeInterval = 0
+    var remaining: TimeInterval?
+    var title: String { kind == .zzzBattery ? "電量（手動估算）" : kind.title }
+    var summary: String {
+        let rule = interval > 0 ? " · 每 \(Int(interval / 60)) 分" : ""
+        return title + rule + (remaining == nil ? " · " + targetClock : " · 已暫停")
+    }
+    static let listKey = "pet.reminders.v1"
+    static func next(_ list: [Self]) -> Self? {
+        list.filter { $0.remaining == nil }.min { $0.fireAt < $1.fireAt }
+    }
+    static func restore(_ defaults: UserDefaults) -> [Self] {
+        let legacy = load(defaults)
+        guard let data = defaults.data(forKey: listKey),
+              var list = try? JSONDecoder().decode([Self].self, from: data) else {
+            let first = legacy.map { [$0] } ?? []
+            persist(first, defaults)
+            return first
+        }
+        // A downgraded app may have consumed, cancelled or replaced the mirrored entry.
+        let old = next(list)
+        if old?.kind != legacy?.kind || abs((old?.fireAt.timeIntervalSince1970 ?? 0) -
+                                            (legacy?.fireAt.timeIntervalSince1970 ?? 0)) > 0.001 {
+            list.removeAll { $0.id == old?.id }
+            if let legacy { list.append(legacy) }
+            persist(list, defaults)
+        }
+        return list
+    }
+    static func persist(_ list: [Self], _ defaults: UserDefaults) {
+        guard let data = try? JSONEncoder().encode(list) else { return }
+        defaults.set(data, forKey: listKey)
+        if let first = next(list) { first.save(defaults) } else { clear(defaults) }
+    }
+
     var targetClock: String {
         DateFormatter.localizedString(from: fireAt,
             dateStyle: Calendar.current.isDateInToday(fireAt) ? .none : .short, timeStyle: .short)
     }
 
     func statusLine(at now: Date = Date()) -> String {
-        guard now < fireAt else { return kind.title + "提醒已到" }
+        guard now < fireAt else { return title + "提醒已到" }
         let minutes = max(1, Int(ceil(fireAt.timeIntervalSince(now) / 60)))
         let h = minutes / 60, m = minutes % 60
         let remaining = h > 0 ? "剩 \(h) 時 \(m) 分" : "剩 \(m) 分"
-        return kind.title + " · " + targetClock + " · " + remaining
+        return title + " · " + targetClock + " · " + remaining
     }
 
     static let kindKey = "pet.reminder.kind"
@@ -50,10 +86,6 @@ struct LocalReminder: Equatable {
         let ts = defaults.double(forKey: fireKey)
         guard ts > 0 else { return nil }
         let date = Date(timeIntervalSince1970: ts)
-        if date.timeIntervalSinceNow < -7200 {
-            clear(defaults)
-            return nil
-        }
         return LocalReminder(kind: kind, fireAt: date)
     }
     func save(_ defaults: UserDefaults) {

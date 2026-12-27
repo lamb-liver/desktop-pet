@@ -77,6 +77,7 @@ extension Companion3D: NSMenuDelegate {
             for listing in CharacterPackCatalog.scan() {
                 if !listing.problem.isEmpty { note(sub, listing.problem); continue }
                 let item = add(sub, listing.title, "", #selector(selectCharacterPack(_:)), checked: current == listing.id)
+                item.toolTip = listing.detail
                 item.representedObject = listing
             }
             sub.addItem(.separator())
@@ -263,7 +264,7 @@ extension Companion3D: NSMenuDelegate {
         let rem = group(m, "提醒", "bell")
         if let line = reminderInspectLine() {
             note(rem, line)
-            if activeReminder != nil { add(rem, "取消提醒", "xmark.circle", #selector(cancelReminder)) }
+            if activeReminder != nil { add(rem, "取消最近一筆提醒", "xmark.circle", #selector(cancelReminder)) }
             rem.addItem(.separator())
         }
         add(rem, "25 分鐘後提醒休息", "cup.and.saucer", #selector(remindRest25))

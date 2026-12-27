@@ -1,4 +1,33 @@
 #include "linux_app.hpp"
+#include <cstdlib>
+
+static void importZipFile(LinuxApp* app, const char* path) {
+    app->pet.importZip(path, [app](const std::string& name) {
+        auto* dialog = gtk_message_dialog_new(app->settingsWindow ? GTK_WINDOW(app->settingsWindow) : nullptr,
+            GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
+            "更新「%s」？原資料夾會保留在 packs 下的隱藏備份。", name.c_str());
+        gtk_dialog_add_button(GTK_DIALOG(dialog), "取消", GTK_RESPONSE_CANCEL);
+        gtk_dialog_add_button(GTK_DIALOG(dialog), "更新", GTK_RESPONSE_ACCEPT);
+        bool ok = gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT;
+        gtk_widget_destroy(dialog);
+        return ok;
+    });
+    app->watchPack();
+    refreshSettingsStatus(app);
+}
+
+static int selectedReminder(LinuxApp* app) {
+    const char* id = gtk_combo_box_get_active_id(GTK_COMBO_BOX(app->reminderList));
+    return id ? std::atoi(id) : -1;
+}
+
+static void updateReminderButtons(LinuxApp* app) {
+    int id = selectedReminder(app);
+    gtk_widget_set_sensitive(app->pauseReminder, id > 0);
+    gtk_widget_set_sensitive(app->settingsReminderCancel, id > 0);
+    for (const auto& r : app->pet.reminders) if (r.id == id)
+        gtk_button_set_label(GTK_BUTTON(app->pauseReminder), r.remaining < 0 ? "暫停" : "恢復");
+}
 
 void buildMenu(LinuxApp* app) { rebuildMenu(app); }
 
@@ -6,10 +35,20 @@ void refreshSettingsStatus(LinuxApp* app) {
     if (!app->settingsWindow) return;
     const auto reminder = app->pet.reminderStatus();
     gtk_label_set_text(GTK_LABEL(app->settingsReminderStatus),
-        reminder.empty() ? "目前沒有提醒" : reminder.c_str());
-    gtk_widget_set_sensitive(app->settingsReminderCancel,
-        !app->pet.reminderKind.empty() || app->pet.reminderDue);
-    std::string pack = "目前角色：" + app->pet.pack.characterName;
+        reminder.empty() ? (app->pet.reminders.empty() ? "目前沒有提醒" : "所有提醒均已暫停") : reminder.c_str());
+    std::string rows;
+    for (auto& r : app->pet.reminders) rows += std::to_string(r.id) + r.summary() + "\n";
+    if (rows != app->reminderRows) {
+        app->reminderRows = rows;
+        auto id = std::to_string(selectedReminder(app));
+        auto box = GTK_COMBO_BOX_TEXT(app->reminderList);
+        gtk_combo_box_text_remove_all(box);
+        for (auto& r : app->pet.reminders)
+            gtk_combo_box_text_append(box, std::to_string(r.id).c_str(), r.summary().c_str());
+        gtk_combo_box_set_active_id(GTK_COMBO_BOX(box), id.c_str());
+    }
+    updateReminderButtons(app);
+    std::string pack = app->pet.packDetails();
     if (!app->pet.packProgress.empty()) pack += "\n" + app->pet.packProgress;
     if (!app->pet.packError.empty()) pack += "\n未切換角色：" + app->pet.packError;
     gtk_label_set_text(GTK_LABEL(app->settingsPackStatus), pack.c_str());
@@ -40,6 +79,19 @@ void showSettings(LinuxApp* app) {
     }
     GtkWidget* win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     app->settingsWindow = win;
+    app->reminderRows.clear();
+    gtk_drag_dest_set(win, GTK_DEST_DEFAULT_ALL, nullptr, 0, GDK_ACTION_COPY);
+    gtk_drag_dest_add_uri_targets(win);
+    g_signal_connect(win, "drag-data-received", G_CALLBACK(+[](GtkWidget*, GdkDragContext*, gint, gint,
+            GtkSelectionData* selection, guint, guint, gpointer d) {
+        auto* a = static_cast<LinuxApp*>(d);
+        auto uris = gtk_selection_data_get_uris(selection);
+        auto path = uris && uris[0] && !uris[1] ? g_filename_from_uri(uris[0], nullptr, nullptr) : nullptr;
+        if (path) importZipFile(a, path);
+        else a->pet.rejectPack("請一次拖入一個本機 ZIP");
+        g_free(path);
+        g_strfreev(uris);
+    }), app);
     g_signal_connect(win, "destroy", G_CALLBACK(+[](GtkWidget*, gpointer d) {
         auto* app = static_cast<LinuxApp*>(d);
         app->settingsWindow = app->settingsReminderStatus = app->settingsReminderCancel =
@@ -144,6 +196,20 @@ void showSettings(LinuxApp* app) {
     }));
     GtkWidget* character = page("角色與台詞");
     app->settingsPackStatus = label(character, "");
+    action(character, "匯入角色包 ZIP…（也可以拖入設定視窗）", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+        auto* a = static_cast<LinuxApp*>(d);
+        auto* chooser = gtk_file_chooser_dialog_new("匯入角色包", GTK_WINDOW(a->settingsWindow),
+            GTK_FILE_CHOOSER_ACTION_OPEN, "取消", GTK_RESPONSE_CANCEL, "匯入", GTK_RESPONSE_ACCEPT, nullptr);
+        auto* filter = gtk_file_filter_new();
+        gtk_file_filter_add_pattern(filter, "*.[zZ][iI][pP]");
+        gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(chooser), filter);
+        if (gtk_dialog_run(GTK_DIALOG(chooser)) == GTK_RESPONSE_ACCEPT) {
+            auto path = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(chooser));
+            if (path) importZipFile(a,path);
+            g_free(path);
+        }
+        gtk_widget_destroy(chooser);
+    }));
     label(character, "可直接選擇已解壓、含 manifest.json 的角色包。程式會先驗證，失敗時保留原角色；請保留所選資料夾。");
     action(character, "選擇角色包資料夾…", G_CALLBACK(+[](GtkWidget*, gpointer d) { choosePackFolder(static_cast<LinuxApp*>(d)); }));
     action(character, "貼上角色包資料夾路徑…", G_CALLBACK(+[](GtkWidget*, gpointer d) { choosePackPath(static_cast<LinuxApp*>(d)); }));
@@ -205,10 +271,30 @@ void showSettings(LinuxApp* app) {
     }));
     GtkWidget* remind = page("提醒");
     app->settingsReminderStatus = label(remind, "");
-    app->settingsReminderCancel = action(remind, "取消目前提醒", G_CALLBACK(+[](GtkWidget*, gpointer d) {
-        auto* app = static_cast<LinuxApp*>(d);
-        app->pet.cancelReminder();
-        refreshSettingsStatus(app);
+    app->reminderList = gtk_combo_box_text_new();
+    gtk_box_pack_start(GTK_BOX(remind), app->reminderList, FALSE, FALSE, 0);
+    app->pauseReminder = action(remind, "暫停", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+        auto* a = static_cast<LinuxApp*>(d);
+        a->pet.editReminder(selectedReminder(a), false);
+        refreshSettingsStatus(a);
+    }));
+    app->settingsReminderCancel = action(remind, "刪除所選提醒", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+        auto* a = static_cast<LinuxApp*>(d);
+        a->pet.editReminder(selectedReminder(a), true);
+        refreshSettingsStatus(a);
+    }));
+    g_signal_connect(app->reminderList, "changed", G_CALLBACK(+[](GtkComboBox*, gpointer d) {
+        updateReminderButtons(static_cast<LinuxApp*>(d));
+    }), app);
+    action(remind, "每 45 分鐘喝水", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+        auto* a = static_cast<LinuxApp*>(d);
+        a->pet.remind("water", 45, true);
+        refreshSettingsStatus(a);
+    }));
+    action(remind, "每 60 分鐘休息", G_CALLBACK(+[](GtkWidget*, gpointer d) {
+        auto* a = static_cast<LinuxApp*>(d);
+        a->pet.remind("rest", 60, true);
+        refreshSettingsStatus(a);
     }));
     GtkWidget* rest = gtk_button_new_with_label("25 分鐘後提醒休息");
     g_signal_connect(rest, "clicked", G_CALLBACK(+[](GtkWidget*, gpointer d) { requestReminder(static_cast<LinuxApp*>(d), "rest", 25); }), app);
