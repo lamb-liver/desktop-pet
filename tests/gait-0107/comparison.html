@@ -1,0 +1,75 @@
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>桌寵 0.10.7 ｜雙角色步態比較</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f5ef;color:#142e33;font:15px/1.65 "Microsoft JhengHei",sans-serif}
+main{max-width:1180px;margin:auto;padding:36px 4%}h1{font-size:clamp(27px,4vw,42px);margin:8px 0;letter-spacing:.04em}
+small,label,p,footer{color:#466066}small{letter-spacing:.12em;font-weight:bold}h2{font-size:20px;margin:28px 0 8px}
+nav{display:flex;gap:12px;flex-wrap:wrap;padding:16px 0;border-block:1px solid #c2d1cd}
+label{font-size:13px;flex:1;min-width:110px}
+select{display:block;background:#fff;color:#123534;border:1px solid #bbc9c7;padding:8px 6px;font:inherit;font-size:15px;width:100%;border-radius:5px}
+section{overflow:auto;background:white;border-radius:8px;border:1px solid #dce4de}
+table{border-collapse:collapse;min-width:860px;width:100%;font-variant-numeric:tabular-nums}
+th,td{text-align:right;padding:10px 12px;border-bottom:1px solid #edf1ec;white-space:nowrap}
+th{font-size:13px;background:#e4ece8;color:#365b57}th:first-child,td:first-child{text-align:left}
+td:first-child{font-weight:bold}tr:hover{background:#f6faf7}tr:last-child td{border:0}
+i{display:block;height:4px;border-radius:3px;background:#118776;margin-top:4px}
+td:nth-child(3) i{background:#cf7934}aside{margin-top:16px;border-left:4px solid #118776;padding:10px 18px;background:#e8f1ed}
+footer{font-size:13px;border-top:1px solid #c2d1cd;margin-top:24px;padding-top:16px}p{margin:6px 0 16px}b{color:#0b716a}
+</style>
+<main><small>DESKTOP PET　 /　 0.10.7　 /　 C · D · H</small>
+<h1>腳底滑了多少？頭部跳了多遠？</h1>
+<p>雙角色步態實驗　｜　240 張原始影格　·　1,152 組回放　·　48 條控制器路線</p>
+<nav id="filters"></nav>
+<aside id="verdict"></aside>
+<div id="tables"></div>
+<p>各欄獨立取所選條件下的最大值。綠條為鞋底複核列漂移，橙條為頭部輪廓單次水平跳動，同欄兩角色共用刻度。位移單位為 pt，停格單位為 ms。</p>
+<h2>提前 3 ms 選格 · 時鐘壓力測試</h2>
+<p>只跟隨更新模式。每列涵蓋兩角色、雙向、144／216 pt、三種刷新率及五組固定種子或漏拍位置。數字依序為 <b>改善／持平／變差</b> 的配對數。只比較行走階段的 A 未對齊與 A 對齊。</p>
+<section id="stress"></section>
+<h2>Windows 共用控制器 · 獨立基準</h2>
+<p>只跟隨上方尺寸篩選。以下為雙向、去回程行走最大值。實際 C++ 控制器、合成時間和整數視窗位置，未啟動桌面視窗。</p>
+<section id="native"></section>
+<h2>哪一格收到折返指令最慢？</h2>
+<p>獨立掃描 18 種起始影格，正常 30 Hz、雙向、兩尺寸。幀號從 0 起算。煞車等待為指令到開始減速，反向起步包含煞車及停穩等待。續行距離從收到指令當下算起。</p>
+<section id="turns"></section>
+<footer>計算範圍　｜　回放採理想時間或固定擾動（提前 2 ms 至延遲 12 ms）。每段最大停格包含設計中的折返等待。鞋底複核列與補償用的主列相鄰，兩列都來自同一張圖。頭部以頂端五分之一輪廓的水平質心估算。<br>
+Mac 現行為排程模型。Windows 鎖定曲線使用各包的步速，不能當作與 Mac 等速的對照。省電 8 Hz 是壓力測試。數據無法替代螢幕錄影或實機流暢度驗收。</footer>
+</main>
+<script>
+const [data,routes,stress,turns]=/*DATA*/null;
+const controls=[
+ ['尺寸',['108','144','180','216'],'216'],['方向',['雙向','L','R'],'雙向'],
+ ['刷新率',['全部','60','120','144'],'全部'],['更新',['正常 30 Hz','省電 8 Hz'],'正常 30 Hz'],
+ ['時鐘',['理想','有擾動'],'有擾動'],['階段',['起步','行走','收步','折返'],'行走']];
+const el=id=>document.getElementById(id);
+el('filters').innerHTML=controls.map(([label,options,v],i)=>'<label>'+label+'<select id="s'+i+'">'+options.map(x=>'<option '+(v===x?'selected':'')+'>'+x+'</option>').join('')+'</select></label>').join('');
+const names={'dereqina':'德蕾琪娜','phoenix-fantasy':'菲歐妮'};
+const modes={mac_current:'Mac 現行模型',A_unaligned:'A　未對齊',A_aligned:'A　對齊 3 ms',B:'B　換格位移',C:'C　接地補償',win_locked:'Windows 鎖定曲線'};
+const table=(head,body)=>'<table><thead><tr>'+head.map(s=>'<th>'+s+'</th>').join('')+'</tr></thead><tbody>'+body+'</tbody></table>';
+const tr=arr=>'<tr>'+arr.map(s=>'<td>'+s+'</td>').join('')+'</tr>';
+const max=(a,k)=>Math.max(...a.map(r=>Number(r[k])));
+el('turns').innerHTML=table(['角色','尺寸','最慢幀號','最長煞車等待 ms','反向起步 ms','最大續行 pt','終點誤差 pt'],Object.entries(names).map(([pack,name])=>['144','216'].map(w=>{
+ const q=turns.filter(r=>r.pack===pack&&r.width===w);
+ const last=max(q,'reverse_ms'),first=Math.min(...q.map(r=>Number(r.reverse_ms)));
+ const frames=[...new Set(q.filter(r=>Number(r.reverse_ms)===last).map(r=>r.request_frame))];
+ return tr([name,w,frames.join('、'),max(q,'brake_ms').toFixed(0),first.toFixed(0)+'–'+last.toFixed(0),max(q,'overshoot_pt').toFixed(2),max(q,'goal_error_pt').toFixed(3)]);
+}).join('')).join(''));
+function render(){
+ const [w,d,h,p,c,s]=controls.map((a,i)=>el('s'+i).value);
+ const phase=['start','walk','stop','turn'][controls[5][1].indexOf(s)];
+ const chosen=data.filter(r=>r[1]===w&&(d==='雙向'||r[2]===d)&&(h==='全部'||r[3]===h)&&r[4]===(p.startsWith('正常')?'normal':'low')&&r[5]===(c==='理想'?'ideal':'jitter')&&r[7]===phase);
+ const metric=(pack,m,k)=>max(chosen.filter(r=>r[0]===pack&&r[6]===m),k);
+ const value=(pack,m,k)=>metric(pack,m,k).toFixed(2);
+ el('verdict').innerHTML='<b>菲歐妮 · '+s+'</b>　從未對齊改為對齊 3 ms，最長停格從 '+value('phoenix-fantasy','A_unaligned',10)+' 變成 '+value('phoenix-fantasy','A_aligned',10)+' ms。再改用 B，鞋底漂移從 '+value('phoenix-fantasy','A_aligned',8)+' 變成 '+value('phoenix-fantasy','B',8)+' pt，頭部跳動從 '+value('phoenix-fantasy','A_aligned',9)+' 變成 '+value('phoenix-fantasy','B',9)+' pt。';
+ el('tables').innerHTML=Object.entries(names).map(([pack,name])=>'<h2>'+name+'</h2><section>'+table(['離線回放','鞋底複核','頭部跳動','最長停格','視窗跳動','階段路程','鞋底主列','底緣起伏'],Object.entries(modes).map(([m,label])=>tr([label,...[8,9,10,11,12,13,14].map(k=>value(pack,m,k)+(k<10?'<i style="width:'+100*metric(pack,m,k)/(max(chosen,k)||1)+'%"></i>':''))])).join(''))+'</section>').join('');
+ const labels={early:'提早 0–2.9 ms',narrow:'偏差 ±2.9 ms',mixed:'偏差 ±6 ms',late:'延後 0–12 ms',missed:'連漏兩次更新'};
+ el('stress').innerHTML=table(['更新偏差','最長停格','鞋底漂移','頭部跳動'],stress.filter(a=>a[0]===chosen[0][4]).map(([,clock,counts])=>tr([labels[clock],...counts.map(vals=>vals.join(' ／ '))])).join(''));
+ el('native').innerHTML=table(['角色','情境','鞋底複核','頭部跳動','最長停格','折返等待 ms','單次 tick 最大 ms'],Object.entries(names).map(([pack,name])=>[['0','30','正常 30 Hz'],['1','30','電池 30 Hz'],['1','8','電池 8 Hz']].map(([power,hz,label])=>{
+ const q=routes.filter(r=>r.pack===pack&&r.width===w&&r.battery===power&&r.hz===hz);
+ return tr([name,label,...['walk_check_pt','walk_head_jump_pt','walk_max_hold_ms','reversal_ms'].map(k=>max(q,k).toFixed(2)),(max(q,'max_tick_us')/1000).toFixed(2)])
+ }).join('')).join(''));
+}
+el('filters').onchange=render;
+render();
+</script></html>
