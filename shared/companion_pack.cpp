@@ -149,6 +149,7 @@ void Companion::activatePack(PetPack& next, std::string path, std::string id, st
     currentPackId = std::move(id);
     packError.clear();
     packFallbackNotice = false;
+    preservePackChoice = false;
     position.w = panelW();
     position.h = panelH();
     applyPackDialogue();
@@ -219,7 +220,12 @@ bool Companion::applySavedCharacterPack() {
         packError = "找不到唯一的角色包";
     }
     auto problem = packError;
-    if (packDir != builtinPackDir) restoreBuiltinPack();
+    if (packDir != builtinPackDir) {
+        PackRequest builtin{builtinListing(), builtinExtrasDir, false};
+        auto candidate = PackLoader::validate(builtin, builtinPackDir);
+        commitPack(builtin, *candidate, true);
+    }
+    preservePackChoice = true;
     packError = problem;
     packFallbackNotice = true;
     return false;

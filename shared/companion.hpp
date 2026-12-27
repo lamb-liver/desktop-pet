@@ -180,6 +180,7 @@ struct Companion {
     bool rejectPack(const std::string& problem);
     bool manualPackPending = false;
     bool packFallbackNotice = false;
+    bool preservePackChoice = false;
     std::string builtinPackDir, builtinExtrasDir;
     std::string currentPackId = "dereqina";
     double lastCursorSpeed = 0;
@@ -199,7 +200,7 @@ struct Companion {
     bool lastDrawnFlip = false;
     std::optional<Rect> sillGuide;
     std::string lastMorning;
-    bool seenIntro = false;
+    bool seenIntro = false, seenDragTip = false;
     double introAt = 0;
     bool menuOpen = false;
     // Tests pin the local clock. Production leaves this empty and reads the host.

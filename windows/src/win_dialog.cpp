@@ -1,4 +1,5 @@
 #include "win_app.hpp"
+#include "../res/controls.h"
 
 Product::StatusInput winStatus() {
     Product::StatusInput in;
@@ -86,18 +87,107 @@ void promptManualEnergy(HWND hwnd) {
     }
 }
 
-void chooseExternalPack(HWND hwnd) {
+std::string pickPackFolder(HWND hwnd) {
     BROWSEINFOW bi{};
     bi.hwndOwner = hwnd;
-    bi.lpszTitle = L"選擇影格包資料夾";
-    bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+    bi.lpszTitle = L"選擇解壓後含 manifest.json 的角色或影格包資料夾";
+    bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_EDITBOX | BIF_NONEWFOLDERBUTTON;
+    bi.lpfn = [](HWND dialog, UINT message, LPARAM, LPARAM) -> int {
+        if (message == BFFM_INITIALIZED) {
+            const auto home = exeDir();
+            SendMessageW(dialog, BFFM_SETSELECTIONW, TRUE, reinterpret_cast<LPARAM>(home.c_str()));
+        }
+        return 0;
+    };
     PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi);
-    if (!pidl) return;
+    if (!pidl) return {};
     wchar_t path[MAX_PATH] = L"";
     SHGetPathFromIDListW(pidl, path);
     CoTaskMemFree(pidl);
-    std::string folder = U(path);
+    return U(path);
+}
+
+void chooseExternalPack(HWND hwnd) {
+    auto folder = pickPackFolder(hwnd);
     if (!folder.empty()) gApp->pet.requestExternalPack(folder);
+}
+
+static INT_PTR CALLBACK choiceProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_INITDIALOG) {
+        SetDlgItemTextW(dlg, IDC_STATUS, reinterpret_cast<LPCWSTR>(lp));
+        return TRUE;
+    }
+    if (msg != WM_COMMAND) return FALSE;
+    switch (LOWORD(wp)) {
+    case IDC_SETTINGS: case IDC_QUITPET:
+    case IDCANCEL: case IDC_SHOWPET: case IDC_INTERACT: case IDC_RESELECT:
+        EndDialog(dlg, LOWORD(wp));
+        return TRUE;
+    }
+    return FALSE;
+}
+
+void resolveStartupPack(Companion& pet) {
+    while (DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_PACK), nullptr,
+                           choiceProc, reinterpret_cast<LPARAM>(W(pet.packError).c_str())) == IDC_RESELECT) {
+        auto folder = pickPackFolder(nullptr);
+        if (folder.empty()) continue;
+        if (folder == pet.builtinPackDir) {
+            pet.preservePackChoice = false;
+            pet.packError.clear();
+        } else if (!pet.tryExternalPack(folder, pet.builtinExtrasDir)) continue;
+        pet.savePrefs();
+        break;
+    }
+    pet.packFallbackNotice = false;
+}
+
+void showRecovery(WinApp* app) {
+    static bool open = false;
+    if (open) return;
+    open = true;
+    std::wstring text = W(app->pet.recoverySummary());
+    if (!app->hotkeyError.empty()) text += L"\n" + W(app->hotkeyError);
+    auto cmd = DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_RECOVER),
+                               nullptr, choiceProc, reinterpret_cast<LPARAM>(text.c_str()));
+    if (cmd == IDC_SETTINGS) showSettings(nullptr);
+    else if (cmd == IDC_QUITPET) PostQuitMessage(0);
+    else if (cmd == IDC_SHOWPET && !app->pet.recoverShowCharacter())
+        MessageBoxW(nullptr, W(app->pet.recoverySummary()).c_str(), L"仍在避讓", MB_OK | MB_ICONINFORMATION);
+    else if (cmd == IDC_INTERACT && !app->pet.recoverInteraction())
+        MessageBoxW(nullptr, W(app->pet.recoverySummary()).c_str(), L"仍在穿透", MB_OK | MB_ICONINFORMATION);
+    open = false;
+}
+
+static INT_PTR CALLBACK settingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM) {
+    auto& pet = gApp->pet;
+    if (msg == WM_INITDIALOG) {
+        CheckDlgButton(dlg, IDC_APPROACH, pet.approachCursor ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(dlg, IDC_FULLSCREEN, pet.avoidFullscreen ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(dlg, IDC_SILL, pet.seekSill ? BST_CHECKED : BST_UNCHECKED);
+        std::wstring status = pet.pinned ? L"永遠置頂已開啟" : L"永遠置頂已關閉";
+        status += pet.hoyolabLinked ? L"\nHoYoLAB 已連動 · " + W(pet.maskedRole()) + L" · " + W(zzzServerTitle(pet.hoyolabServer))
+                                   : L"\nHoYoLAB 尚未連動";
+        SetDlgItemTextW(dlg, IDC_STATUS, status.c_str());
+        return TRUE;
+    }
+    if (msg != WM_COMMAND) return FALSE;
+    if (LOWORD(wp) == IDOK) {
+        bool avoid = IsDlgButtonChecked(dlg, IDC_FULLSCREEN) == BST_CHECKED;
+        if (avoid != pet.avoidFullscreen) {
+            pet.avoidFullscreen = avoid;
+            pet.savePrefs();
+            pet.refreshActivity(true);
+        }
+        if ((IsDlgButtonChecked(dlg, IDC_APPROACH) == BST_CHECKED) != pet.approachCursor) pet.toggleApproachCursor();
+        if ((IsDlgButtonChecked(dlg, IDC_SILL) == BST_CHECKED) != pet.seekSill) pet.toggleSeekSill();
+    } else if (LOWORD(wp) != IDCANCEL) return FALSE;
+    EndDialog(dlg, LOWORD(wp));
+    return TRUE;
+}
+
+void showSettings(HWND hwnd) {
+    DialogBoxW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_SETTINGS), hwnd, settingsProc);
 }
 
 struct HoYoLABWinForm {

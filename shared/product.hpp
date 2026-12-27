@@ -254,7 +254,7 @@ inline bool canConsumeIntro(const IntroGate& g) {
 inline std::string introHintText(bool menuBar) {
     return menuBar
         ? "選單在螢幕頂端狀態列 · 拖曳可放上窗沿 · 可從選單立即收起"
-        : "右鍵角色開選單 · 拖曳可放上窗沿 · 再次啟動可恢復控制";
+        : "摸摸頭 · 拖到窗沿坐下 · 右鍵換角色 · 重開恢復控制";
 }
 
 enum class LoginKind { Enabled, Disabled, RequiresApproval, Failed };

@@ -141,7 +141,7 @@ void Companion::tick() {
     }
     if (!emoteGlyph.empty()) {
         emoteAge += playback;
-        if (emoteAge >= emoteDuration) emoteGlyph.clear();
+        if (emoteAge >= emoteDuration) { emoteGlyph.clear(); lastDrawnIndex = -1; }
     }
     if (singleTapUntil > 0 && now >= singleTapUntil) confirmTap();
     if (hoyolabLinked) {

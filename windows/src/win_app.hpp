@@ -180,6 +180,8 @@ void promptHoYoLAB(HWND hwnd);
 void unlinkHoYoLABFromUI(HWND hwnd);
 void promptManualEnergy(HWND hwnd);
 void chooseExternalPack(HWND hwnd);
+void resolveStartupPack(Companion& pet);
+void showSettings(HWND hwnd);
 void showMenu(HWND hwnd);
 void addTrayIcon(WinApp* app);
 int runKeyPresent();

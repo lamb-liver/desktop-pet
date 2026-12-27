@@ -133,8 +133,8 @@ general|night|夜深了，早點休息吧。
 程式內建德蕾琪娜。菲歐妮・空想症候群有獨立角色包（程式不需同時顯示兩人）。
 
 1. 在[同版本發行頁](https://github.com/lamb-liver/desktop-pet/releases)取得 `phoenix-fantasy-0.10.5.zip`（v0.10.5 發行資產；候選版可從同一次 [CI](https://github.com/lamb-liver/desktop-pet/actions/workflows/ci.yml) 下載）。若版本未提供獨立 ZIP，可從該版 GitHub 標籤下載整個來源 ZIP，取出 `packs/phoenix-fantasy`；不要讓舊程式混用新素材。
-2. 完整解壓。右鍵點桌寵，選「角色包 → 打開角色包資料夾」，將整個 `phoenix-fantasy` 資料夾放進去，內含 `manifest.json`、`character.json`、`dialogue.json`、`frames`、`masks` 和 `Extras`。已裝同 ID 舊包時，先正常結束再備份、移出舊包，整包替換；不可把不同版本素材混合。
-3. 重開桌寵，選「角色包 → 菲歐妮・空想症候群」，等待背景驗證。Linux v0.10.5 也可在「設定 → 角色與台詞」直接選擇已解壓的角色包資料夾或貼上路徑（程式記住路徑，請保留資料夾）。隨時可以切回德蕾琪娜；不要覆蓋內建的 `pack` 與 `Extras`。
+2. 完整解壓。Windows 可直接選「角色 → 載入角色包或影格包資料夾…」，選取含 `manifest.json` 的資料夾並保留原路徑。若要常駐清單，右鍵點桌寵，選「角色包 → 打開角色包資料夾」（Windows 在「角色」選單），將整個 `phoenix-fantasy` 資料夾放進去，內含 `manifest.json`、`character.json`、`dialogue.json`、`frames`、`masks` 和 `Extras`。已裝同 ID 舊包時，先正常結束再備份、移出舊包，整包替換；不可把不同版本素材混合。
+3. 重開桌寵，選「角色包 → 菲歐妮・空想症候群」（Windows 在「角色」選單），等待背景驗證。Linux v0.10.5 也可在「設定 → 角色與台詞」直接選擇已解壓的角色包資料夾或貼上路徑（程式記住路徑，請保留資料夾）。隨時可以切回德蕾琪娜；不要覆蓋內建的 `pack` 與 `Extras`。
 
 <details>
 <summary>用 Git 只下載菲歐妮角色包</summary>

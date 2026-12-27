@@ -904,7 +904,12 @@ int main(int argc, char** argv) {
         if (!hat.loadPack(pack, extras)) return fail("beret pack");
         hat.host = &hatHost;
         hat.start(hatHost.now);
+        Canvas beforeTap, onTap;
+        hat.render(beforeTap);
         clickAt(hat, 0.50, 0.90, 1);
+        hat.render(onTap);
+        if (beforeTap.px == onTap.px) return fail("hat feedback invisible before first tick");
+        if (hat.emoteGlyph != "heart") return fail("instant beret feedback");
         hatHost.now += 0.20;
         hat.tick();
         if (!hatHost.lines.empty()) return fail("beret tap waits for double click");
@@ -1061,6 +1066,7 @@ int main(int argc, char** argv) {
         StubHost seatHost;
         if (!seat.loadPack(pack, extras)) return fail("perch speech pack");
         seat.host = &seatHost;
+        seat.platform = Safety::Platform::Windows;
         seat.start(seatHost.now);
         ActivityWindow sill;
         sill.pid = 3;
@@ -1077,6 +1083,7 @@ int main(int argc, char** argv) {
         Pt seatPointer{targetX - seat.panelW() * seat.pack.manifest.sitXFrac + grabOffset.x,
                        targetY + grabOffset.y};
         seat.drag(seatPointer);
+        if (!seat.seenDragTip) return fail("first drag hint");
         seatHost.now += 0.05;
         seat.tick();
         if (!seat.preview || !seat.sillGuide || !seat.panelFrame().guide) return fail("guide shown during drag");
@@ -1087,6 +1094,11 @@ int main(int argc, char** argv) {
             seat.tick();
         }
         if (seat.state != PetState::Perched) return fail("drag to sill sits");
+        seat.mode = CompanionMode::Quiet;
+        Pt headPoint{seat.position.midX(), seat.position.y + seat.panelH() * 0.60};
+        seat.grab(headPoint);
+        seat.release(1, headPoint);
+        if (seat.emoteGlyph != "heart") return fail("quiet seated head feedback");
         for (auto& line : seatHost.lines)
             if (dropLine(line)) return fail("sill sit does not speak drop");
         bool sawPerch = false;
@@ -1874,6 +1886,11 @@ int main(int argc, char** argv) {
             !pet2.pack.hasClip("twirl"))
             return fail("fallback restores 29 clips");
         if (!pet2.pack.hitZones.hasBeret()) return fail("fallback keeps builtin beret");
+        pet2.savePrefs();
+        if (!pet2.preservePackChoice || pet2.activePackId() != "squarecat" || pet2.prefs.str("pet.packPath").empty())
+            return fail("temporary fallback must retain saved choice");
+        if (!pet2.restoreBuiltinPack() || pet2.preservePackChoice || pet2.activePackId() != "dereqina" || !pet2.prefs.str("pet.packPath").empty())
+            return fail("explicit builtin replaces unavailable choice");
 
         auto prefsFile = root / "ns.json";
         {

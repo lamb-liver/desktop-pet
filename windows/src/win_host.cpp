@@ -222,7 +222,10 @@ void WinHost::place(Rect frame) {
     int x = int(std::lround(frame.x));
     int y = desktopYDown(virtY, virtH, frame.maxY());
     const int w=int(std::lround(frame.w)),h=int(std::lround(frame.h));
-    if(SetWindowPos(app->panel, app->pet.pinned ? HWND_TOPMOST : HWND_NOTOPMOST, x, y, w, h, SWP_NOACTIVATE)) {
+    // Moving a pinned pet must not lift it above its own settings dialog.
+    bool onTop = (GetWindowLongW(app->panel, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+    UINT flags = SWP_NOACTIVATE | (onTop == app->pet.pinned ? SWP_NOZORDER : 0);
+    if(SetWindowPos(app->panel, app->pet.pinned ? HWND_TOPMOST : HWND_NOTOPMOST, x, y, w, h, flags)) {
         auto& surface=app->panelSurf;
         surface.x=x;surface.y=y;
         if(surface.w!=w || surface.h!=h) surface.placed=false;
@@ -376,6 +379,14 @@ void WinHost::showHint(const std::string& text, const std::string& glyph, double
         if (!box) { app->talking = false; return; }
         x = int(box->x);
         y = desktopYDown(GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN), box->maxY());
+    }
+    if (!app->talking) {
+        MONITORINFO monitor{sizeof(MONITORINFO)};
+        if (GetMonitorInfoW(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST), &monitor)) {
+            const auto& work = monitor.rcWork;
+            x = std::clamp<int>(x, work.left, std::max<LONG>(work.left, work.right - c.w));
+            y = std::clamp<int>(r.top - 68, work.top, std::max<LONG>(work.top, work.bottom - c.h));
+        }
     }
     app->hintText = text;
     app->hintUntil = mono() + hintDurationSec(seconds);

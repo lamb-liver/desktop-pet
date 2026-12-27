@@ -64,8 +64,6 @@ void showMenu(HWND hwnd) {
     if (gApp->pet.hoyolabLinkPending) AppendMenuW(remind, MF_STRING, 82, L"取消待驗證的 HoYoLAB 連動");
     if (!gApp->pet.reminderStatus().empty()) AppendMenuW(remind, MF_STRING | MF_GRAYED, 0, W(gApp->pet.reminderStatus()).c_str());
     if (gApp->pet.hoyolabLinked) AppendMenuW(remind, MF_STRING | MF_GRAYED, 0, W(gApp->pet.hoyolabStatus(true)).c_str());
-    AppendMenuW(remind, MF_STRING, 38, L"選擇影格包…");
-    AppendMenuW(remind, MF_STRING, 39, L"回到內建素材");
     AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(remind), L"提醒與電量");
     HMENU lines = CreatePopupMenu();
     AppendMenuW(lines, MF_STRING, 73, L"開啟台詞檔…");
@@ -75,12 +73,25 @@ void showMenu(HWND hwnd) {
     AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(lines), L"對話台詞");
     HMENU packs = CreatePopupMenu();
     auto currentId = gApp->pet.currentPackId.empty() ? std::string("dereqina") : gApp->pet.currentPackId;
-    AppendMenuW(packs, MF_STRING | (currentId == "dereqina" ? MF_CHECKED : 0), 100, L"德蕾琪娜");
+    AppendMenuW(packs, MF_STRING | (currentId == "dereqina" ? MF_CHECKED : 0), 100, L"德蕾琪娜（內建）");
     gApp->menuPacks = {gApp->pet.builtinListing()};
     for (const auto& note : {gApp->pet.packProgress, gApp->pet.packError, gApp->pet.dialogueError})
         if (!note.empty()) AppendMenuW(packs, MF_STRING | MF_GRAYED, 0, W(note).c_str());
     int packCmd = 101;
-    for (auto& pack : gApp->pet.listCharacterPacks()) {
+    auto installed = gApp->pet.listCharacterPacks();
+    auto hasId = [&](const std::string& id) {
+        return std::any_of(installed.begin(), installed.end(), [&](const PackListing& p) {
+            return packIdKey(p.id) == packIdKey(id);
+        });
+    };
+    auto bundled = std::filesystem::path(exeDir()) / "phoenix-fantasy";
+    if (!hasId("phoenix-fantasy") && packFolderReady(bundled))
+        AppendMenuW(packs, MF_STRING | (currentId == "phoenix-fantasy" ? MF_CHECKED : 0),
+                    182, L"菲歐妮・空想症候群");
+    if (currentId != "dereqina" && !hasId(currentId) &&
+        !(currentId == "phoenix-fantasy" && packFolderReady(bundled)))
+        AppendMenuW(packs, MF_STRING | MF_CHECKED | MF_GRAYED, 0, W("目前使用 · " + currentId).c_str());
+    for (auto& pack : installed) {
         if (!pack.problem.empty()) {
             AppendMenuW(packs, MF_STRING | MF_GRAYED, 0, W(pack.problem).c_str());
             continue;
@@ -90,9 +101,12 @@ void showMenu(HWND hwnd) {
         AppendMenuW(packs, MF_STRING | (currentId == pack.id ? MF_CHECKED : 0), packCmd++, W(pack.title()).c_str());
     }
     AppendMenuW(packs, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(packs, MF_STRING, 38, L"載入角色包或影格包資料夾…");
     AppendMenuW(packs, MF_STRING, 181, L"打開角色包資料夾");
-    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(packs), L"角色包");
+    AppendMenuW(packs, MF_STRING, 183, L"如何新增角色？");
+    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(packs), L"角色");
     HMENU settings = CreatePopupMenu();
+    AppendMenuW(settings, MF_STRING, 70, L"陪伴設定…");
     AppendMenuW(settings, MF_STRING | (gApp->pet.approachCursor ? MF_CHECKED : 0), 83, L"靠近游標");
     AppendMenuW(settings, MF_STRING | (gApp->pet.seekSill ? MF_CHECKED : 0), 84, L"自己找窗沿");
     AppendMenuW(settings, MF_STRING | (gApp->pet.pinned ? MF_CHECKED : 0), 85, L"永遠置頂");
@@ -159,11 +173,18 @@ void showMenu(HWND hwnd) {
     case 81: unlinkHoYoLABFromUI(hwnd); break;
     case 82: pet.cancelHoYoLABLink(); break;
     case 38: chooseExternalPack(hwnd); break;
-    case 39: pet.requestPack(pet.builtinListing()); break;
+    case 182: pet.requestExternalPack(U(exeDir() + L"\\phoenix-fantasy")); break;
+    case 183:
+        MessageBoxW(hwnd, L"角色包可包含專屬動作、觸摸區和台詞。影格包主要提供動作。即使只有影格包，也可以從同一入口載入。\n\n"
+                          L"先解壓 ZIP，再選擇含 manifest.json 的資料夾。程式會記住路徑，請保留原資料夾。\n\n"
+                          L"想要常駐在清單裡？把整個角色資料夾放入「打開角色包資料夾」的位置，再開一次選單。",
+                    L"新增角色", MB_OK | MB_ICONINFORMATION);
+        break;
     case 34: pet.toggleFreeRoam(); break;
     case 35: pet.returnToFloor(); break;
     case 36:
         MessageBoxW(hwnd,
+            L"• 點頭或帽子會出現愛心，雙擊伸懶腰。右鍵選「角色」可以換人。\n"
             L"• 開啟選單：在她身上按右鍵、把滑鼠停在她身上再按頭頂的「⋯」，或點系統匣圖示。\n"
             L"• 拖曳：按住她拖到窗沿，出現導引線時放手就會坐下。\n"
             L"• 立即收起與結束是分開的操作。\n"
@@ -197,10 +218,11 @@ void showMenu(HWND hwnd) {
         ShellExecuteW(hwnd, L"open", W(dir).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         break;
     }
+    case 70: showSettings(nullptr); break;
     case 83: pet.toggleApproachCursor(); break;
     case 84: pet.toggleSeekSill(); break;
     case 85: pet.togglePinned(); break;
-    case 71: pet.seenIntro = false; pet.introAt = 0; pet.maybeShowIntro(pet.host->uptime()); break;
+    case 71: pet.seenDragTip = false; pet.seenIntro = false; pet.introAt = 0; pet.maybeShowIntro(pet.host->uptime()); break;
     case 72:
         if (MessageBoxW(hwnd, W(Product::resetConfirmationText()).c_str(), L"重設為預設值？", MB_OKCANCEL | MB_ICONQUESTION) == IDOK)
             pet.resetToDefaults();
