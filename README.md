@@ -28,13 +28,13 @@ macOS 實錄 · 10 秒 · 使用 AppKit 測試視窗模擬拖曳 · [下載 MP4 
 <a id="install"></a>
 ## 下載與安裝
 
-**一般玩家：[下載最新正式發行版](https://github.com/lamb-liver/desktop-pet/releases/latest)。** 在發行頁的 Assets 選對應平台壓縮檔；不要把 Code → Download ZIP 當成安裝程式。
+請到 **[桌寵 v0.10.5 發行頁](https://github.com/lamb-liver/desktop-pet/releases/tag/v0.10.5)**，在 Assets 下載對應平台的壓縮檔。Code → Download ZIP 下載的是專案原始碼，需自行建置。
 
-| 系統需求 | 發行頁的檔名（`VERSION` 為版本號） | 解壓後啟動 |
+| 系統需求 | v0.10.5 發行檔 | 解壓後啟動 |
 | --- | --- | --- |
-| macOS 13+ · Apple Silicon（[指南](macos/README.md)） | `DesktopPet-macOS-arm64-VERSION.zip` | 將 `桌寵.app` 移至「應用程式」後開啟 |
-| Windows 10 1703+ 或 11 · x64（[指南](windows/README.md)） | `DesktopPet-windows-VERSION.zip` | 完整解壓，保留 `pack`、`Extras`、`fonts` 與 `DesktopPet.exe` 在同一層，再執行程式 |
-| Linux · x86_64 · X11（[指南](linux/README.md)） | `desktop-pet-linux-VERSION.tar.gz` | 在完整解壓的目錄執行 `./desktop-pet`；要加入應用程式選單可執行 `./install.sh` |
+| macOS 13+ · Apple Silicon（[指南](https://github.com/lamb-liver/desktop-pet/blob/v0.10.5/macos/README.md)） | `DesktopPet-macOS-arm64-0.10.5.zip` | 將 `桌寵.app` 移至「應用程式」後開啟 |
+| Windows 10 1703+ 或 11 · x64（[指南](https://github.com/lamb-liver/desktop-pet/blob/v0.10.5/windows/README.md)） | `DesktopPet-windows-0.10.5.zip` | 完整解壓，保留 `pack`、`Extras`、`fonts` 與 `DesktopPet.exe` 在同一層，再執行程式 |
+| Linux · x86_64 · X11（[指南](https://github.com/lamb-liver/desktop-pet/blob/v0.10.5/linux/README.md)） | `desktop-pet-linux-0.10.5.tar.gz` | 在完整解壓的目錄執行 `./desktop-pet`；要加入應用程式選單可執行 `./install.sh` |
 
 <a id="macos"></a>
 
@@ -52,17 +52,17 @@ macOS 實錄 · 10 秒 · 使用 AppKit 測試視窗模擬拖曳 · [下載 MP4 
 
 解壓前可用 macOS 的 `shasum -a 256 "檔名"`、Linux 的 `sha256sum "檔名"` 或 PowerShell 的 `Get-FileHash "檔名" -Algorithm SHA256`，對照[對應版本發行頁](https://github.com/lamb-liver/desktop-pet/releases) 的 SHA-256；v0.10.5 另附 `SHA256SUMS.txt`。若不符請停止。雜湊只能確認檔案一致，仍須確認下載來源。
 
-升級前先結束舊版，移除舊的 `德蕾琪娜3D.app` 或舊程式檔，保留偏好與使用者資料。
+升級前先結束舊版，在 macOS 用新版 `桌寵.app` 替換舊版，其他平台換用完整的新版程式資料夾，保留偏好與使用者資料。
 
 若要完整移除，請先解除連動，再依平台指南清除程式和本機資料。移除前可先備份自訂台詞與角色包。
 
-[macOS 移除步驟](macos/README.md#解除連動與完整移除) · [Windows 移除步驟](windows/README.md#解除連動與完整移除) · [Linux 移除步驟](linux/README.md#解除連動與完整移除)
+[macOS 移除步驟](https://github.com/lamb-liver/desktop-pet/blob/v0.10.5/macos/README.md#解除連動與完整移除) · [Windows 移除步驟](https://github.com/lamb-liver/desktop-pet/blob/v0.10.5/windows/README.md#解除連動與完整移除) · [Linux 移除步驟](https://github.com/lamb-liver/desktop-pet/blob/v0.10.5/linux/README.md#解除連動與完整移除)
 
 </details>
 
 <a id="updates"></a>
 
-**v0.10.5 更新**　整合雙角色步態、懸吊與十組風吹的手部 C 版、200 ms 放手銜接，以及 Linux 關窗穩定性和提醒操作。升級保留原有設定與台詞。[本版更新](.github/releases/v0.10.5.md) · [完整發行紀錄](https://github.com/lamb-liver/desktop-pet/releases)
+**v0.10.5 更新**　兩位角色走路和被提起時的動作更自然，放手後銜接更順暢。Linux 版也修正了關閉視窗和操作提醒時的問題。升級保留原有設定與台詞。[本版更新](.github/releases/v0.10.5.md) · [完整發行紀錄](https://github.com/lamb-liver/desktop-pet/releases)
 
 ## 第一次見面，試試這三個動作
 
@@ -70,16 +70,16 @@ macOS 實錄 · 10 秒 · 使用 AppKit 測試視窗模擬拖曳 · [下載 MP4 
 
 | 試試看 | 她會怎麼回應 | 氣泡台詞範例 |
 | --- | --- | --- |
-| 拖到視窗上緣，看到導引線再放手 | 她會坐穩。頭頂空間不夠時，會改坐在視窗內側 | 「你慢慢忙，我在這兒陪你。」 |
+| 拖到其他程式的視窗上緣，看到導引線再放手 | 她會坐穩。頭頂空間不夠時，會改坐在視窗內側 | 「你慢慢忙，我在這兒陪你。」 |
 | 輕點貝雷帽 | 稍等一下，她可能會聊起自己的帽子 | 「你是在看我的帽子嗎？」 |
 | 點一下左靴，再試試右靴 | 左右腳各有自己的反應，也有共用台詞 | 「要往左邊走嗎？」 |
 
 雙擊同一部位，她會伸個懶腰。她偶爾也會主動和你打招呼。
 
-[<img src="docs/images/hover.png" width="320" alt="懸停工具列與早安問候">](docs/images/hover.png) [<img src="docs/images/window-dialogue.png" width="320" alt="坐在桌寵設定視窗上說「你慢慢忙，我在這兒陪你。」">](docs/images/window-dialogue.png)
+[<img src="docs/images/hover.png" width="320" alt="懸停工具列與早安問候">](docs/images/hover.png)
 
 - **《絕區零》電量提醒**　輸入目前電量就能離線估算回滿時間，也可選用 [HoYoLAB 連動](#privacy)。休息和喝水提醒都不需要帳號。
-- **工作與遊戲**　v0.10.5 滑鼠靠近約 0.3 秒會顯示工具列。從 0.10.6 開發版起，改為停在下半身約 0.8 秒，工具列會出現在腳邊。開啟穿透後，可以直接點她身後的視窗。玩遊戲或進入全螢幕時，她也能自動避讓。
+- **工作與遊戲**　v0.10.5 滑鼠靠近約 0.3 秒會顯示工具列。開啟穿透後，可以直接點她身後的視窗。玩遊戲或進入全螢幕時，她也能自動避讓。
 - **個人化**　可以改寫[對話台詞](#dialogue)、[切換角色包](#pack)，或指定全域快捷鍵。快捷鍵預設留空，註冊成功後才會顯示在選單上。
 
 <details>
@@ -128,22 +128,9 @@ general|night|夜深了，早點休息吧。
 
 程式內建德蕾琪娜。菲歐妮・空想症候群有獨立角色包（程式不需同時顯示兩人）。
 
-1. 在[同版本發行頁](https://github.com/lamb-liver/desktop-pet/releases)取得 `phoenix-fantasy-0.10.5.zip`。若版本未提供獨立 ZIP，可從該版 GitHub 標籤下載整個來源 ZIP，取出 `packs/phoenix-fantasy`；不要讓舊程式混用新素材。
-2. 完整解壓。Windows 可直接選「角色 → 載入角色包或影格包資料夾…」，選取含 `manifest.json` 的資料夾並保留原路徑。若要常駐清單，右鍵點桌寵，選「角色包 → 打開角色包資料夾」（Windows 在「角色」選單），將整個 `phoenix-fantasy` 資料夾放進去，內含 `manifest.json`、`character.json`、`dialogue.json`、`frames`、`masks` 和 `Extras`。已裝同 ID 舊包時，先正常結束再備份、移出舊包，整包替換；不可把不同版本素材混合。
-3. 重開桌寵，選「角色包 → 菲歐妮・空想症候群」（Windows 在「角色」選單），等待背景驗證。Linux v0.10.5 也可在「設定 → 角色與台詞」直接選擇已解壓的角色包資料夾或貼上路徑（程式記住路徑，請保留資料夾）。隨時可以切回德蕾琪娜；不要覆蓋內建的 `pack` 與 `Extras`。
-
-<details>
-<summary>用 Git 只下載菲歐妮角色包</summary>
-
-```sh
-git clone --branch v0.10.5 --depth 1 --filter=blob:none --sparse https://github.com/lamb-liver/desktop-pet.git
-cd desktop-pet
-git sparse-checkout set packs/phoenix-fantasy
-```
-
-完成後從上方第 2 步繼續。其他角色包需自備。[各平台路徑與格式](docs/character-pack.md)
-
-</details>
+1. 在 [v0.10.5 發行頁](https://github.com/lamb-liver/desktop-pet/releases/tag/v0.10.5) 下載 `phoenix-fantasy-0.10.5.zip`，完整解壓。
+2. 打開桌寵選單的「角色包 → 打開角色包資料夾」，放入整個 `phoenix-fantasy` 資料夾。打開這一層就應該看得到 `manifest.json`。若已有舊包，先把舊資料夾移到別處備份，避免混用不同版本的影格。
+3. 重新打開「角色包」選單，選「菲歐妮・空想症候群」，等驗證完成即可。要換回來，選「德蕾琪娜」。
 
 外部角色包各自保存自訂台詞。沒有可用台詞時，該角色會保持安靜。
 
@@ -154,9 +141,9 @@ git sparse-checkout set packs/phoenix-fantasy
 
 驗證及同步透過 HTTPS 將角色 UID、伺服器及 Cookie 欄位 `ltuid_v2`、`ltoken_v2` 送至 `sg-act-public-api.hoyolab.com`。可選亞服、台港澳、美服及歐服。
 
-**macOS 更新後顯示同步暫停？** 在「設定 → 提醒」選「重試或重新驗證…」。桌寵會先靜默讀取，失敗才開啟同一角色的驗證表單。只在桌寵內填入兩個 Cookie，請勿輸入 Mac 密碼。此流程改善已納入 v0.10.3 及後續版本，v0.10.2 尚未包含。
+**macOS 更新後顯示同步暫停？** 在「設定 → 提醒」選「重試或重新驗證…」。桌寵會先靜默讀取，失敗才開啟同一角色的驗證表單。只在桌寵內填入兩個 Cookie，請勿輸入 Mac 密碼。從 v0.10.5 起可使用這個流程。
 
-連動與憑證保存方式見 [macOS 指南](macos/README.md#keychain) · [Windows 指南](windows/README.md#隱私與本機資料) · [Linux 指南](linux/README.md#隱私與本機資料)。
+連動與憑證保存方式見 [macOS 指南](https://github.com/lamb-liver/desktop-pet/blob/v0.10.5/macos/README.md#keychain) · [Windows 指南](https://github.com/lamb-liver/desktop-pet/blob/v0.10.5/windows/README.md#隱私與本機資料) · [Linux 指南](https://github.com/lamb-liver/desktop-pet/blob/v0.10.5/linux/README.md#隱私與本機資料)。
 
 <details>
 <summary>桌寵會讀取哪些資料？憑證存在哪裡？</summary>
@@ -200,12 +187,11 @@ macOS 版不要求螢幕錄製權限。桌寵沒有遙測或自動上傳截圖�
 
 | 想做什麼 | 從這裡開始 |
 | --- | --- |
-| 安裝、設定、解除連動或移除桌寵 | [macOS](macos/README.md) · [Windows](windows/README.md) · [Linux](linux/README.md) |
+| 安裝、設定、解除連動或移除桌寵 | [macOS](https://github.com/lamb-liver/desktop-pet/blob/v0.10.5/macos/README.md) · [Windows](https://github.com/lamb-liver/desktop-pet/blob/v0.10.5/windows/README.md) · [Linux](https://github.com/lamb-liver/desktop-pet/blob/v0.10.5/linux/README.md) |
 | 查看更新或下載舊版 | [發行紀錄](https://github.com/lamb-liver/desktop-pet/releases) · [版本變更與回退](docs/release.md) |
-| 自行建置與測試 | [macOS 建置](macos/README.md#建置與啟動) · [Windows 交叉編譯](windows/README.md#從原始碼重建) · [Linux 建置](linux/README.md#建置) · [CI](.github/workflows/ci.yml) |
+| 自行建置與測試 | [macOS 建置](https://github.com/lamb-liver/desktop-pet/blob/v0.10.5/macos/README.md#建置與啟動) · [Windows 交叉編譯](https://github.com/lamb-liver/desktop-pet/blob/v0.10.5/windows/README.md#從原始碼重建) · [Linux 建置](https://github.com/lamb-liver/desktop-pet/blob/v0.10.5/linux/README.md#建置) · [CI](.github/workflows/ci.yml) |
 | 了解程式與動作設計 | [專案架構](docs/architecture.md) · [渲染規格](docs/render-spec.md) · [角色筆記](docs/character-notes.md) · [角色包格式](docs/character-pack.md) |
 | 追蹤更新 | [更新規劃](docs/roadmap.md) · [版本紀錄](CHANGELOG.md) · [驗收清單](docs/acceptance.md) |
-| 查閱測試 | [v0.10.5 發行驗收](https://github.com/lamb-liver/desktop-pet/blob/v0.10.5/docs/releases/v0.10.5-acceptance.md) · [Linux 操作驗收](https://github.com/lamb-liver/desktop-pet/blob/v0.10.5/docs/0.10/results/C/v0.10.5-player.md) · [雙角色手部 C 版](https://github.com/lamb-liver/desktop-pet/blob/v0.10.5/docs/0.10/results/C/hand-C/README.md) · [v0.10.4 整合驗證](https://github.com/lamb-liver/desktop-pet/blob/v0.10.5/docs/0.10/results/C/v0.10.4-rev3-p2.md) · [Windows 效能量測與測試條件](docs/windows-performance.md) |
 
 <a id="rights"></a>
 ## 授權與素材權利
