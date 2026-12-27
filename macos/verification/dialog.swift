@@ -2,6 +2,61 @@
 func views(_ root: NSView) -> [NSView] {
     [root] + root.subviews.flatMap(views)
 }
+// Use private pasteboards and AppKit destination dispatch without touching Finder or the real clipboard.
+final class FixtureDrag: NSObject, NSDraggingInfo {
+    let draggingPasteboard = NSPasteboard.withUniqueName()
+    var draggingDestinationWindow: NSWindow? { nil }
+    var draggingSourceOperationMask: NSDragOperation { .copy }
+    var draggingLocation: NSPoint { .zero }
+    var draggedImageLocation: NSPoint { .zero }
+    var draggedImage: NSImage? { nil }
+    var draggingSource: Any? { nil }
+    var draggingSequenceNumber: Int { 1 }
+    var draggingFormation: NSDraggingFormation = .none
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 0
+    var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+    func resetSpringLoading() {}
+    func slideDraggedImage(to screenPoint:NSPoint) {}
+    override func namesOfPromisedFilesDropped(atDestination dropDestination:URL) -> [String]? { nil }
+    func enumerateDraggingItems(options enumOpts:NSDraggingItemEnumerationOptions,
+                                for view:NSView?, classes classArray:[AnyClass],
+                                searchOptions:[NSPasteboard.ReadingOptionKey:Any],
+                                using block:(NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
+    init(url:URL) {
+        super.init()
+        draggingPasteboard.clearContents()
+        draggingPasteboard.writeObjects([url as NSURL])
+    }
+    deinit { draggingPasteboard.releaseGlobally() }
+}
+func verifyDropTargets() {
+    let controller = SettingsWindowController(companion:p)
+    let window = controller.window!
+    let tabs = window.contentView as! NSTabView
+    let valid = FixtureDrag(url: URL(fileURLWithPath:FileManager.default.currentDirectoryPath).appendingPathComponent("valid.zip"))
+    let invalid = FixtureDrag(url: URL(fileURLWithPath:FileManager.default.currentDirectoryPath).appendingPathComponent("invalid.txt"))
+    let windowDrop = window as! NSDraggingDestination
+    check(windowDrop.draggingEntered?(valid) == .copy, "window accepts ZIP")
+    windowDrop.draggingExited?(valid)
+    check(tabs.layer?.borderWidth == 0, "clear highlight on exit")
+    for item in tabs.tabViewItems {
+        tabs.selectTabViewItem(item)
+        let root = item.view!
+        let scroll = views(root).compactMap { $0 as? NSScrollView }.first!
+        let document = scroll.documentView!
+        for target in [root, scroll, document] {
+            check(target.draggingEntered(valid) == .copy && tabs.layer?.borderWidth == 3, "whole tab and inner scroll accept ZIP")
+            target.draggingExited(valid)
+            check(target.draggingEntered(invalid) == .copy, "invalid file can show a readable rejection")
+            check(!target.performDragOperation(invalid) && p.packMessage.contains("請一次拖入一個角色包 ZIP"), "invalid drop rejects with actionable reason")
+            check(tabs.layer?.borderWidth == 0, "clear highlight after drop")
+        }
+    }
+    p.packMessage = ""
+    print("PASS window, tab and scroll ZIP destinations and invalid file feedback")
+}
+verifyDropTargets()
 func verifyPackChanges() {
     let good = p.pack.rootURL
     let missing = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -241,6 +296,13 @@ p.hotkeyNotice = "與系統衝突的快捷鍵未啟用，請到「設定 → 一
 let settings = SettingsWindowController(companion: p)
 p.settingsWindow = settings
 let tabs = settings.window!.contentView as! NSTabView
+check(settings.window! is NSDraggingDestination, "window-wide ZIP drag fallback")
+check(tabs.registeredDraggedTypes.contains(.fileURL), "tab strip accepts ZIP")
+for item in tabs.tabViewItems {
+    check(item.view!.registeredDraggedTypes.contains(.fileURL), "every tab accepts files")
+    let documents = views(item.view!).compactMap { $0 as? NSScrollView }.compactMap { $0.documentView }
+    check(documents.contains { $0.registeredDraggedTypes.contains(.fileURL) }, "scroll content accepts files")
+}
 check(tabs.tabViewItems.map { $0.label } == ["一般", "外觀", "行為", "桌面", "提醒", "支援"], "settings sections")
 let support = tabs.tabViewItem(at: 5).view!
 let versionLine = views(support).compactMap { $0 as? NSTextField }.first {
@@ -255,6 +317,29 @@ for item in tabs.tabViewItems {
     let stack = views(page).compactMap { $0 as? NSStackView }.first!
     check(!stack.arrangedSubviews.isEmpty && stack.superview!.bounds.contains(stack.frame), "settings contents fit: " + item.label)
 }
+func verifySettingsSheet() {
+    let parent = settings.window!
+    parent.orderFrontRegardless()
+    let alert = NSAlert()
+    alert.messageText = "Sheet probe"
+    alert.addButton(withTitle:"確認")
+    let limit = Date(timeIntervalSinceNow: 4)
+    var attached = false
+    let timer = Timer(timeInterval:0.05,repeats:true) { _ in
+        check(Date() < limit, "settings sheet timeout")
+        guard let sheet = parent.attachedSheet else { return }
+        attached = true
+        check(sheet.screen == parent.screen, "dialog follows settings screen")
+        alert.buttons.first!.performClick(nil)
+    }
+    RunLoop.main.add(timer, forMode:.modalPanel)
+    let result = alert.runModalOnSettings(parent)
+    timer.invalidate()
+    check(attached && result == .alertFirstButtonReturn, "settings sheet accepts confirmation")
+    parent.orderOut(nil)
+    print("PASS settings sheet follows parent display")
+}
+verifySettingsSheet()
 func verifyMotionNotice() {
     let changes = NotificationCenter()
     p.observeMotionChanges(in: changes)
@@ -480,6 +565,13 @@ check(p.reminders.count == 1 && p.reminders[0].kind == legacy.kind &&
       LocalReminder.restore(prefs).first?.id == p.reminders.first?.id, "single legacy migration")
 p.remindWater45()
 p.repeatWater()
+p.repeatWater()
+let recurring = p.reminders.first { $0.interval > 0 }!
+p.editReminder(recurring.id, delete:false)
+p.repeatWater()
+check(p.reminders.count == 3 && p.reminders.first(where: { $0.id == recurring.id })?.summary.contains("剩") == true,
+      "duplicate recurring reminder is rejected even when paused, remaining duration displayed")
+p.editReminder(recurring.id, delete:false)
 let rest = p.activeReminder!
 check(p.reminders.count == 3 && LocalReminder.load(prefs)?.kind == .rest, "independent reminders")
 settings.reloadReminders()

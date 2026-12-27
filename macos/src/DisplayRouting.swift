@@ -136,15 +136,18 @@ struct GameShield {
     }
 
     enum Destination: Equatable { case normal, hidden, rest(Int) }
+    enum ProtectionCause: Hashable { case game(pid_t), fullScreen(pid_t), gameStarting(pid_t) }
 
     static func destination(
         front: pid_t?, activeGame: Bool, windows: [ActivityWindow],
         displays: [CGRect], fits: [Bool], preferred: Int?, playing: Set<pid_t> = [],
-        avoidFullscreen: Bool = true, presentations: [CGWindowID: pid_t] = [:]
+        avoidFullscreen: Bool = true, presentations: [CGWindowID: pid_t] = [:],
+        report: ((Set<ProtectionCause>) -> Void)? = nil
     ) -> Destination {
         guard !displays.isEmpty, fits.count == displays.count else { return .hidden }
         var covers = [CGRect](), blocked = Set<Int>(), occupied = Set<Int>()
         var locatedFront = false
+        var causes = Set<ProtectionCause>()
         for w in windows where w.onScreen {
             let presenting = avoidFullscreen && (w.pid == front || presentations[w.id] == w.pid)
             for (i, display) in displays.enumerated() {
@@ -161,13 +164,21 @@ struct GameShield {
                     && coversNearlyFullScreen(intersection, display: display)
                 let fullCover = full || nearFull
                 if foregroundGame || (w.game && playing.contains(w.pid)) || (((avoidFullscreen && fullCover) || w.game) && exposed(intersection, behind: covers)) {
-                    if w.game || presenting { blocked.insert(i) }
+                    if w.game || presenting {
+                        blocked.insert(i)
+                        causes.insert(w.game ? .game(w.pid) : .fullScreen(w.pid))
+                    }
                     if fullCover { occupied.insert(i) }
                 }
             }
             if w.opaque { covers.append(w.bounds) }
         }
-        if activeGame && !locatedFront { return .hidden }
+        if activeGame && !locatedFront {
+            if let front { causes.insert(.gameStarting(front)) }
+            report?(causes)
+            return .hidden
+        }
+        report?(causes)
         if blocked.isEmpty { return .normal }
         let safe = displays.indices.filter { fits[$0] && !blocked.contains($0) && !occupied.contains($0) }
         if let preferred, safe.contains(preferred) { return .rest(preferred) }
@@ -190,7 +201,8 @@ struct PlaySession {
     mutating func destination(
         front: pid_t?, activeGame: Bool, windows: [ActivityWindow],
         displays: [CGRect], fits: [Bool], preferred: Int?, now: Double,
-        avoidFullscreen: Bool = true, quietPID: pid_t? = nil
+        avoidFullscreen: Bool = true, quietPID: pid_t? = nil,
+        report: ((Set<GameShield.ProtectionCause>) -> Void)? = nil
     ) -> GameShield.Destination {
         let activePID = activeGame ? front : nil
         if startingPID != activePID {
@@ -222,7 +234,7 @@ struct PlaySession {
         return GameShield.destination(
             front: front, activeGame: effectiveActive, windows: visible,
             displays: displays, fits: fits, preferred: preferred, playing: playing,
-            avoidFullscreen: avoidFullscreen, presentations: presentations
+            avoidFullscreen: avoidFullscreen, presentations: presentations, report:report
         )
     }
 }

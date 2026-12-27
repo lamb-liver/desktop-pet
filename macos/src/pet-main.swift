@@ -362,6 +362,7 @@ final class Companion3D: NSObject, NSApplicationDelegate {
     var screensAsleep = false
 
     var introReplayPending = false
+    var blockedIntroShown = false
 
     lazy var introSeen = PetRuntime.defaults.bool(forKey: "pet.seenIntroHint")
 
@@ -599,8 +600,14 @@ final class Companion3D: NSObject, NSApplicationDelegate {
         if let end = snoozeUntil {
             state.hideReason = end == .distantFuture ? "手動收起中" : "計時收起中"
         } else if foregroundRule == .hide { state.hideReason = "\(ruleName ?? "App") 規則要求隱藏" }
-        else if shielded == true { state.hideReason = "遊戲或全螢幕避讓中，結束後會自動恢復" }
-        else if refuge != nil { state.hideReason = "目前在其他螢幕休息，原螢幕仍在避讓" }
+        else if shielded == true {
+            let reason = foregroundRule == .rest ? "\(ruleName ?? "App") 的避開所在螢幕規則" : (desktopMonitor.protectionReason.isEmpty ? "遊戲或全螢幕自動避讓" : desktopMonitor.protectionReason + "自動避讓")
+            state.hideReason = "\(reason)生效，結束後會自動恢復。可到設定 → 桌面查看規則"
+        }
+        else if refuge != nil {
+            let reason = foregroundRule == .rest ? "\(ruleName ?? "App") 的避開所在螢幕規則" : (desktopMonitor.protectionReason.isEmpty ? "遊戲或全螢幕自動避讓" : desktopMonitor.protectionReason + "自動避讓")
+            state.hideReason = "\(reason)生效，已移到安全螢幕休息。暫停互動直到避讓解除。可到設定 → 桌面查看規則"
+        }
         var reasons = [String]()
         if lockClickThrough { reasons.append("手動持續穿透") }
         if temporaryUntil != nil { reasons.append("暫時穿透尚未結束") }
@@ -674,8 +681,11 @@ final class Companion3D: NSObject, NSApplicationDelegate {
         let alert = NSAlert()
         alert.messageText = "生效規則"
         alert.informativeText = Safety.recoverySummary(currentRecoveryState())
-        alert.addButton(withTitle: "知道了")
-        alert.runModal()
+        alert.addButton(withTitle: "前往桌面設定")
+        alert.addButton(withTitle: "關閉")
+        if alert.runModal() == .alertFirstButtonReturn {
+            showSettings(tab: "桌面", ruleID: foregroundRuleID)
+        }
     }
 
     var status: CompanionStatus {
@@ -807,7 +817,9 @@ final class Companion3D: NSObject, NSApplicationDelegate {
             if !button.title.isEmpty { button.title = "" }
             if button.imagePosition != .imageOnly { button.imagePosition = .imageOnly }
             let banner = reminderBanner.map { " · " + $0.text } ?? ""
-            let info = summary + " · " + activityName + banner
+            let waiting = activeReminder.flatMap { !canPresentReminder && $0.fireAt <= Date() ? " · 有到期提醒等待顯示" : nil } ?? ""
+            let reason = !status.interactive ? " · " + Safety.recoverySummary(currentRecoveryState()) + " · 設定 → 桌面" : ""
+            let info = summary + " · " + activityName + reason + banner + waiting
             if button.toolTip != info {
                 button.toolTip = info
                 button.setAccessibilityLabel("桌寵")

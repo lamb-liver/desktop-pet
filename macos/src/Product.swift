@@ -273,8 +273,11 @@ enum Product {
         !gate.seen && gate.characterVisible && !gate.hiddenByAvoidance && !gate.hiddenByRule && !gate.asleep
     }
 
-    static func introHintText(menuBar: Bool) -> String {
-        menuBar
+    static func introHintText(menuBar: Bool, companionOnly: Bool = false) -> String {
+        if companionOnly {
+            return "選單在螢幕頂端狀態列 · 點擊或輕撫角色 · 可從選單立即收起"
+        }
+        return menuBar
             ? "選單在螢幕頂端狀態列 · 拖曳可放上窗沿 · 可從選單立即收起"
             : "選單在系統匣 · 拖曳可放上窗沿 · 可從選單立即收起"
     }

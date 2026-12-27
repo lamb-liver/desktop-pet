@@ -20,6 +20,10 @@ func characterPackChecks() throws {
             check(ReleasePoseOffset.strength(0.20)==0, "release offset zero at 200ms")
         } else { check(false,"wind case 5 phase 12 has calibration") }
     }
+    let fio = try PetPack(rootURL:packRoot.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("packs/phoenix-fantasy"))
+    check(PetTouch.zone(x:148/288, y:1-84/346, seated:false, pack:fio).1 == "face", "Fio standing face dialogue")
+    check(PetTouch.zone(x:115/288, y:1-135/346, seated:true, pack:fio).1 == "face", "Fio seated face dialogue")
+    check(PetTouch.zone(x:145/288, y:1-53/346, seated:false, pack:fio).1 == "head", "Fio hair remains head")
     check(builtin.manifest.frameWidth == 288 && builtin.manifest.frameHeight == 312, "builtin size")
     check(builtin.characterId == "dereqina" && builtin.hitZones.hasBeret, "builtin character")
     check(builtin.specCount == 29 && builtin.hasClip("tilt") && builtin.hasClip("seattilt") && builtin.hasClip("twirl"),

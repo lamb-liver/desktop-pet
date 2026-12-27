@@ -17,7 +17,8 @@ struct PackListing {
         let data = try? marker.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
         let release = builtin ? Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String : data?.isRegularFile == true && data?.isSymbolicLink == false && (data?.fileSize ?? 100) < 32
             ? try? String(contentsOf:marker, encoding:.utf8) : nil
-        return "發行版 \(release ?? "未知") · 包內版本 \(version.isEmpty ? "未知" : version) · ID \(id)"
+        if builtin && version.isEmpty { return "隨桌寵 \(release ?? "程式") 內建" }
+        return "發行版 \(release ?? "未標示") · 包內版本 \(version.isEmpty ? "未標示" : version) · ID \(id)"
     }
 }
 

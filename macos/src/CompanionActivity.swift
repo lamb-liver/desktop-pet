@@ -51,7 +51,7 @@ extension Companion3D {
         picker.title = "選擇應用程式"
         picker.directoryURL = URL(fileURLWithPath:"/Applications")
         picker.allowedContentTypes = [.application]
-        guard picker.runModal() == .OK, let url = picker.url,
+        guard picker.runModalOnSettings(settingsWindow?.window) == .OK, let url = picker.url,
               let id = Bundle(url: url)?.bundleIdentifier?.lowercased() else { return }
         let alert = NSAlert()
         alert.messageText = "設定「\(url.deletingPathExtension().lastPathComponent)」"
@@ -62,7 +62,7 @@ extension Companion3D {
         alert.accessoryView = options
         alert.addButton(withTitle:"儲存")
         alert.addButton(withTitle:"取消")
-        if alert.runModal() == .alertFirstButtonReturn {
+        if alert.runModalOnSettings(settingsWindow?.window) == .alertFirstButtonReturn {
             setRule(id,AppRule.allCases[options.indexOfSelectedItem])
         }
     }

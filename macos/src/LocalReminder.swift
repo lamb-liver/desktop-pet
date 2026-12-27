@@ -34,7 +34,11 @@ struct LocalReminder: Equatable, Codable {
     var title: String { kind == .zzzBattery ? "電量（手動估算）" : kind.title }
     var summary: String {
         let rule = interval > 0 ? " · 每 \(Int(interval / 60)) 分" : ""
-        return title + rule + (remaining == nil ? " · " + targetClock : " · 已暫停")
+        if let remaining {
+            let minutes = max(0, Int(ceil(remaining / 60)))
+            return title + rule + " · 已暫停（剩 \(minutes / 60) 時 \(minutes % 60) 分）"
+        }
+        return title + rule + " · " + targetClock
     }
     static let listKey = "pet.reminders.v1"
     static func next(_ list: [Self]) -> Self? {
@@ -99,7 +103,7 @@ struct LocalReminder: Equatable, Codable {
 }
 
 final class ManualEnergyInput: NSView, NSTextFieldDelegate {
-    static func prompt() -> LocalReminder? {
+    static func prompt(parent: NSWindow? = nil) -> LocalReminder? {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.messageText = "絕區零電量回滿提醒"
@@ -109,7 +113,7 @@ final class ManualEnergyInput: NSView, NSTextFieldDelegate {
         alert.addButton(withTitle: "開始倒數")
         alert.addButton(withTitle: "取消")
         alert.window.initialFirstResponder = input.field
-        while alert.runModal() == .alertFirstButtonReturn {
+        while alert.runModalOnSettings(parent) == .alertFirstButtonReturn {
             if let reminder = input.reminder { return reminder }
             input.validate()
         }

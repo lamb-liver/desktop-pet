@@ -1564,11 +1564,14 @@ int main(int argc, char** argv) {
         scheduled.cancelReminder();
         scheduled.remind("water",45,true);
         scheduled.remind("rest",60,true);
+        if (scheduled.remind("water",45,true) || scheduled.reminders.size() != 2)
+            return fail("duplicate recurring reminder rejected");
         if (!scheduled.applyManualEnergy("239") || scheduled.reminders.size() != 3 ||
             scheduled.reminderKind != "zzzBattery") return fail("parallel manual reminder");
         int battery = scheduled.reminders.back().id;
         scheduled.editReminder(battery,false);
-        if (scheduled.reminderKind != "water") return fail("paused mirror");
+        if (scheduled.reminderKind != "water" || scheduled.reminders.back().summary().find("剩") == std::string::npos)
+            return fail("paused mirror and remaining duration");
         scheduledHost.unix += 10800;
         scheduledHost.now += 10800;
         scheduled.tick();

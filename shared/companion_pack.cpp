@@ -122,8 +122,10 @@ std::string Companion::packDetails() const {
     if (packDir == builtinPackDir) release = DEREQINA_VERSION;
     else if (fs::is_regular_file(fs::symlink_status(marker, ec)) && fs::file_size(marker, ec) < 32)
         std::ifstream(marker) >> release;
-    return pack.characterName + " · 發行版 " + (release.empty() ? "未知" : release) +
-        " · 包內版本 " + (pack.characterVersion.empty() ? "未知" : pack.characterVersion) + " · ID " + currentPackId;
+    if (packDir == builtinPackDir && pack.characterVersion.empty())
+        return pack.characterName + " · 隨桌寵 " + release + " 內建";
+    return pack.characterName + " · 發行版 " + (release.empty() ? "未標示" : release) +
+        " · 包內版本 " + (pack.characterVersion.empty() ? "未標示" : pack.characterVersion) + " · ID " + currentPackId;
 }
 
 void Companion::importZip(const std::string& archive, std::function<bool(const std::string&)> confirm) {

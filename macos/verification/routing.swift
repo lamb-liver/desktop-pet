@@ -11,6 +11,7 @@ func verifyPresentationRouting() {
         for (layer, inset) in [(0,0), (0,5), (5,0)] {
             let displays = [main, other]
             var session = PlaySession()
+            var protectionCauses = Set<GameShield.ProtectionCause>()
             var movie = ActivityWindow(pid:42, bounds:other.insetBy(dx:0,dy:CGFloat(inset)),
                                        opaque:true, game:false, id:91, layer:layer)
             let game = ActivityWindow(pid:43, bounds:main.insetBy(dx:80,dy:80), opaque:true, game:true, id:92)
@@ -20,12 +21,12 @@ func verifyPresentationRouting() {
                     session.includeWindow($0, front:front ?? quiet, frontIsSystem:false, displays:displays)
                 }
                 return session.destination(front:front, activeGame:front == game.pid, windows:included,
-                    displays:displays, fits:fits, preferred:1, now:5, avoidFullscreen:avoid, quietPID:quiet)
+                    displays:displays, fits:fits, preferred:1, now:5, avoidFullscreen:avoid, quietPID:quiet, report:{ protectionCauses = $0 })
             }
-            check(route(42,[movie]) == .rest(0), "presentation on adjacent screen")
+            check(route(42,[movie]) == .rest(0) && protectionCauses == [.fullScreen(42)], "presentation on adjacent screen and exact cause")
             check(route(50,[movie]) == .rest(0), "working on another screen keeps presentation protected")
             check(route(50,[movie],fits:[false,true]) == .hidden, "no suitable refuge")
-            check(route(43,[movie,game]) == .hidden, "game and presentation block both")
+            check(route(43,[movie,game]) == .hidden && protectionCauses == [.fullScreen(42), .game(43)], "game and presentation block both; report both actual owners")
             check(route(nil,[movie]) == .rest(0), "presentation survives game exit and focus gap")
             check(route(nil,[movie,game],quiet:42) == .hidden, "quiet full screen remains occupied")
             check(route(nil,[movie],quiet:42) == .normal, "explicit quiet rule wins for its own display")
