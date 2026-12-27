@@ -2,7 +2,7 @@
 
 單視窗一次只載入一個角色包。把資料夾放進角色包目錄後，從選單「角色包」切換即可。
 
-本頁說明 v0.10 系列的角色包切換流程，沿用 v1 格式。使用 v0.9.8 時請參考[該版說明](https://github.com/lamb-liver/desktop-pet/blob/v0.9.8/docs/character-pack.md)。
+先看[同版發行說明](https://github.com/lamb-liver/desktop-pet/releases)。程式與角色包應配套使用。若已有同 ID 舊包，退出程式後先將舊資料夾完整備份至掃描目錄外，避免混用不同版本的影格和遮罩。
 
 ## 放置路徑
 

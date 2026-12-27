@@ -1,6 +1,6 @@
 # D 線｜macOS 角色包目錄、載入與快取
 
-[同機量測明細](mac.csv) · [重跑工具](../../../../tests/pack-performance/run.py) · [工作單](../../D-performance.md)
+[同機量測明細](mac.csv) · [重跑工具](../../../../tests/pack-performance/run.py)
 
 使用獨立 Swift 程序呼叫 CharacterPackCatalog.scan、PetPack 初始化與快取方法，沒有開桌寵、登入、送出提醒或變更日常偏好。量測止於載入器完成，包含初始 idle，未包含選單繪製、背景佇列等待、切換確認、角色安裝或首次上屏。
 

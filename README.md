@@ -28,11 +28,7 @@ macOS 實錄 · 10 秒 · 使用 AppKit 測試視窗模擬拖曳 · [下載 MP4 
 <a id="install"></a>
 ## 下載與安裝
 
-**一般玩家：[下載最新正式發行版](https://github.com/lamb-liver/desktop-pet/releases/latest)。** 在發行頁的 Assets 選對應平台壓縮檔；不要把 Code → Download ZIP 當成安裝程式。若最新正式版仍為 v0.10.2，請依 [v0.10.2 操作文件](https://github.com/lamb-liver/desktop-pet/tree/v0.10.2)，舊版沒有後續修正。
-
-**本頁操作以 v0.10.5 為準。** v0.10.5 只有在發行頁正式出現時才算公開；此前是待驗收候選版。測試玩家可從 [CI](https://github.com/lamb-liver/desktop-pet/actions/workflows/ci.yml) 選指定成功 run 下載同版測試包（需登入 GitHub），解開外層 ZIP 後核對內部壓縮檔。[發行驗收清單](docs/releases/v0.10.5-acceptance.md) · [本版更新](docs/releases/v0.10.5.md)
-
-**Linux 舊版已知問題：** v0.10.2 與 v0.10.4 在 X11/Openbox 曾重現關閉一般視窗導致桌寵退出；v0.10.5 已加入失效 XID 保護與回歸測試。[Linux 實際驗收](docs/0.10/results/C/v0.10.5-player.md)
+**一般玩家：[下載最新正式發行版](https://github.com/lamb-liver/desktop-pet/releases/latest)。** 在發行頁的 Assets 選對應平台壓縮檔；不要把 Code → Download ZIP 當成安裝程式。
 
 | 系統需求 | 發行頁的檔名（`VERSION` 為版本號） | 解壓後啟動 |
 | --- | --- | --- |
@@ -132,7 +128,7 @@ general|night|夜深了，早點休息吧。
 
 程式內建德蕾琪娜。菲歐妮・空想症候群有獨立角色包（程式不需同時顯示兩人）。
 
-1. 在[同版本發行頁](https://github.com/lamb-liver/desktop-pet/releases)取得 `phoenix-fantasy-0.10.5.zip`（v0.10.5 發行資產；候選版可從同一次 [CI](https://github.com/lamb-liver/desktop-pet/actions/workflows/ci.yml) 下載）。若版本未提供獨立 ZIP，可從該版 GitHub 標籤下載整個來源 ZIP，取出 `packs/phoenix-fantasy`；不要讓舊程式混用新素材。
+1. 在[同版本發行頁](https://github.com/lamb-liver/desktop-pet/releases)取得 `phoenix-fantasy-0.10.5.zip`。若版本未提供獨立 ZIP，可從該版 GitHub 標籤下載整個來源 ZIP，取出 `packs/phoenix-fantasy`；不要讓舊程式混用新素材。
 2. 完整解壓。Windows 可直接選「角色 → 載入角色包或影格包資料夾…」，選取含 `manifest.json` 的資料夾並保留原路徑。若要常駐清單，右鍵點桌寵，選「角色包 → 打開角色包資料夾」（Windows 在「角色」選單），將整個 `phoenix-fantasy` 資料夾放進去，內含 `manifest.json`、`character.json`、`dialogue.json`、`frames`、`masks` 和 `Extras`。已裝同 ID 舊包時，先正常結束再備份、移出舊包，整包替換；不可把不同版本素材混合。
 3. 重開桌寵，選「角色包 → 菲歐妮・空想症候群」（Windows 在「角色」選單），等待背景驗證。Linux v0.10.5 也可在「設定 → 角色與台詞」直接選擇已解壓的角色包資料夾或貼上路徑（程式記住路徑，請保留資料夾）。隨時可以切回德蕾琪娜；不要覆蓋內建的 `pack` 與 `Extras`。
 
@@ -145,7 +141,7 @@ cd desktop-pet
 git sparse-checkout set packs/phoenix-fantasy
 ```
 
-標籤公開後可用上述指令；候選版請改用已驗收 commit 的 CI ZIP。完成後從上方第 2 步繼續。其他角色包需自備。[各平台路徑與格式](docs/character-pack.md)
+完成後從上方第 2 步繼續。其他角色包需自備。[各平台路徑與格式](docs/character-pack.md)
 
 </details>
 
@@ -207,7 +203,8 @@ macOS 版不要求螢幕錄製權限。桌寵沒有遙測或自動上傳截圖�
 | 安裝、設定、解除連動或移除桌寵 | [macOS](macos/README.md) · [Windows](windows/README.md) · [Linux](linux/README.md) |
 | 查看更新或下載舊版 | [發行紀錄](https://github.com/lamb-liver/desktop-pet/releases) · [版本變更與回退](docs/release.md) |
 | 自行建置與測試 | [macOS 建置](macos/README.md#建置與啟動) · [Windows 交叉編譯](windows/README.md#從原始碼重建) · [Linux 建置](linux/README.md#建置) · [CI](.github/workflows/ci.yml) |
-| 了解程式與動作設計 | [專案架構](docs/architecture.md) · [渲染規格](docs/render-spec.md) · [角色筆記](docs/character-notes.md) · [動作檢查](docs/audit-motion.md) |
+| 了解程式與動作設計 | [專案架構](docs/architecture.md) · [渲染規格](docs/render-spec.md) · [角色筆記](docs/character-notes.md) · [角色包格式](docs/character-pack.md) |
+| 追蹤更新 | [更新規劃](docs/roadmap.md) · [版本紀錄](CHANGELOG.md) · [驗收清單](docs/acceptance.md) |
 | 查閱測試 | [v0.10.5 發行驗收](docs/releases/v0.10.5-acceptance.md) · [Linux 操作驗收](docs/0.10/results/C/v0.10.5-player.md) · [雙角色手部 C 版](docs/0.10/results/C/hand-C/README.md) · [v0.10.4 整合驗證](docs/0.10/results/C/v0.10.4-rev3-p2.md) · [Windows 效能量測與測試條件](docs/windows-performance.md) |
 
 <a id="rights"></a>
