@@ -1,6 +1,6 @@
 # 桌寵更新規劃
 
-[0.10.7 已合併至主線並通過三平台 CI](https://github.com/lamb-liver/desktop-pet/actions/runs/52062724836)。0.11.0 在本機驗證，尚未發行。首頁操作維持 [v0.10.5 正式版](https://github.com/lamb-liver/desktop-pet/releases/tag/v0.10.5)。
+[0.10.7 已合併至主線並通過三平台 CI](https://github.com/lamb-liver/desktop-pet/actions/runs/52062724836)。0.11.0 整合角色包匯入與提醒清單。[查看目前正式版](https://github.com/lamb-liver/desktop-pet/releases/latest)。
 
 | 順序 | 玩家應能感受到的差異 | 決定能否進下一步的條件 |
 |---|---|---|
@@ -90,7 +90,7 @@
 
 ## 0.11.0　降低安裝與日常使用門檻
 
-本機已實作 ZIP 匯入、逐筆提醒及時段文案。提醒標題沿用類型名稱，提供喝水與休息兩種固定週期。未開發市集、登入問候或新素材。Windows 和 Linux 的原生介面仍待實機驗收。
+已實作 ZIP 匯入、逐筆提醒及時段文案。提醒標題沿用類型名稱，提供喝水與休息兩種固定週期。未開發市集、登入問候或新素材。Windows 和 Linux 的原生介面仍待實機驗收。
 
 | 順序 | 規劃 | 完成條件 |
 |---|---|---|

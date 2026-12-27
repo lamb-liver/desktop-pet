@@ -2,6 +2,10 @@
 
 只列已發布版本。下載與校驗見[正式發行頁](https://github.com/lamb-liver/desktop-pet/releases)，降版前查閱[相容性與回退](docs/release.md)。未發行的工作統一放在[更新規劃](docs/roadmap.md)。
 
+## 0.11
+
+[0.11.0](.github/releases/v0.11.0.md) 支援設定頁匯入 ZIP、同 ID 更新備份、多筆與循環提醒、舊版提醒相容。包含 0.10.6 的點按、點臉與工具列調整，以及 0.10.7 的雙角色走路節奏修正。
+
 ## 0.10
 
 | 版本 | 重要變更 |
