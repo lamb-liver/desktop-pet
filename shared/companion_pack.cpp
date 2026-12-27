@@ -181,7 +181,8 @@ void Companion::installZip(const PackStage& stage, PetPack& candidate) {
         break;
     }
     if (fs::exists(fs::symlink_status(target,ec))) {
-        rejectPack("角色目錄已存在"); return;
+        rejectPack(replace ? "角色目錄已被占用，原資料在 " + backup.u8string() : "角色目錄已存在");
+        return;
     }
     fs::rename(stage.directory,target,ec);
     if (!ec) {
@@ -305,6 +306,22 @@ bool Companion::applySavedCharacterPack() {
         packError = "找不到唯一的角色包";
     }
     auto problem = packError;
+    // A process interrupted between the two directory renames may leave only
+    // a hidden backup. Offer its location without overwriting a new install.
+    const auto root = std::filesystem::u8path(packsRoot());
+    if (!root.empty() && id != "dereqina" && !sanitizePackId(id).empty()) {
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        fs::path backup;
+        for (fs::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+            const auto dir = it->path();
+            if (dir.filename().u8string().rfind(".backup-", 0) != 0 ||
+                !fs::is_directory(it->symlink_status(ec)) || !packFolderReady(dir)) continue;
+            if (catalogMetadata(dir/"character.json", 20000).str("id") == id && dir > backup)
+                backup = dir;
+        }
+        if (!backup.empty()) problem += " · 可重新選取備份 " + backup.u8string();
+    }
     if (packDir != builtinPackDir) {
         PackRequest builtin{builtinListing(), builtinExtrasDir, false};
         auto candidate = PackLoader::validate(builtin, builtinPackDir);

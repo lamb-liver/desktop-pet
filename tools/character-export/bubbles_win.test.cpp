@@ -22,7 +22,10 @@ static std::string rows(const std::string& file) {
 
 int main() {
     const auto fontPath=L"macos/fonts/NaikaiFont-Regular.ttf";
-    if (!AddFontResourceExW(fontPath,FR_PRIVATE,nullptr)) return 2;
+    if (!AddFontResourceExW(fontPath,FR_PRIVATE,nullptr)) {
+        std::cerr << "Cannot load private NaikaiFont. Check working directory and font permissions.\n";
+        return 2;
+    }
     HDC dc=GetDC(nullptr);
     auto font=[](const wchar_t* family) {
         return CreateFontW(-16,0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,

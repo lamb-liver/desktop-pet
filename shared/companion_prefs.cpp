@@ -167,5 +167,6 @@ void Companion::savePrefs() {
     prefs.setStr("pet.hoyolab.server", hoyolabServer);
     if (energy) prefs.setStr("pet.hoyolab.snapshot.v2", energySnapshotJson(*energy));
     else prefs.remove("pet.hoyolab.snapshot.v2");
-    prefs.save();
+    if (!prefs.path.empty() && !prefs.save() && host && interactive())
+        host->showHint("設定未儲存，請檢查設定目錄權限與磁碟空間", "info", 5, false, 1);
 }

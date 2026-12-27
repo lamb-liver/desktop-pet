@@ -217,38 +217,46 @@ struct Dialogue {
     LineMemory memory;
     double lastShown = -std::numeric_limits<double>::infinity();
 
+    struct Row { std::string period, line, raw; };
+    mutable std::string indexedText;
+    mutable std::map<std::string, std::vector<Row>> byEvent;
+
+    // Callers may replace custom text directly. Cache by contents, not pointer.
+    void indexLines(const char* text) const {
+        if (indexedText == text) return;
+        byEvent.clear();
+        indexedText = text;
+        std::istringstream input(indexedText);
+        for (std::string row; std::getline(input, row); ) {
+            auto a = row.find('|');
+            if (a == std::string::npos) continue;
+            auto b = row.find('|', a + 1);
+            if (b == std::string::npos || b + 1 == row.size()) continue;
+            byEvent[row.substr(0, a)].push_back({row.substr(a+1, b-a-1), row.substr(b+1), row});
+        }
+    }
+
     std::string candidate(const std::string& event, int hour, double now, unsigned pick,
                           unsigned voiceRoll, unsigned tierRoll, bool exact=false) const {
         if (now - lastShown < kLineCooldown) return {};
         if (custom.empty() && !speech.allows(event, voiceRoll)) return {};
         static const char* periods[] = {"night", "morning", "day", "evening"};
         const char* period = periods[static_cast<int>(dayPart(hour))];
-        const char* source = !custom.empty() ? custom.c_str() : (!packDefault.empty() ? packDefault.c_str() : (useBuiltin ? builtIn : ""));
-        std::istringstream input(source);
-        const auto groups = exact ? std::vector<std::string>{event} : lineGroups(event);
-        std::vector<std::vector<std::string>> buckets(groups.size());
+        indexLines(!custom.empty() ? custom.c_str() : (!packDefault.empty() ? packDefault.c_str() : (useBuiltin ? builtIn : "")));
         const bool tiers = custom.empty() && !speech.specialRows.empty();
-        std::vector<std::vector<std::string>> special(tiers ? groups.size() : 0);
-        for (std::string row; std::getline(input, row); ) {
-            auto a = row.find('|');
-            if (a == std::string::npos) continue;
-            auto b = row.find('|', a + 1);
-            if (b == std::string::npos) continue;
-            auto part = row.substr(a + 1, b - a - 1);
-            if (part != "*" && part != period) continue;
-            auto group = row.substr(0, a), line = row.substr(b + 1);
-            if (line.empty() || memory.recent(line)) continue;
-            for (size_t i = 0; i < groups.size(); ++i) {
-                if (group != groups[i]) continue;
-                if (tiers && speech.specialRows.count(row)) special[i].push_back(line);
-                else buckets[i].push_back(line);
-                break;
+        const bool preferSpecial = tiers && tierRoll < unsigned(speech.specialPercent);
+        std::vector<const std::string*> regular, special;
+        for (const auto& group : exact ? std::vector<std::string>{event} : lineGroups(event)) {
+            auto it = byEvent.find(group);
+            if (it == byEvent.end()) continue;
+            for (const auto& row : it->second) {
+                if ((row.period != "*" && row.period != period) || memory.recent(row.line)) continue;
+                if (tiers && speech.specialRows.count(row.raw)) {
+                    if (preferSpecial) special.push_back(&row.line);
+                } else regular.push_back(&row.line);
             }
-        }
-        for (size_t i=0; i<groups.size(); ++i) {
-            const auto& choices = tiers && tierRoll < unsigned(speech.specialPercent) && !special[i].empty()
-                ? special[i] : buckets[i];
-            if (!choices.empty()) return choices[pick % choices.size()];
+            const auto& choices = special.empty() ? regular : special;
+            if (!choices.empty()) return *choices[pick % choices.size()];
         }
         return {};
     }

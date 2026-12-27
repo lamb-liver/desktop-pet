@@ -29,6 +29,7 @@ void Companion::tick() {
     double dt = playback;
     previousTime = now;
     if (menuOpen) return;
+    pack.pollClips();
     flushDeferredWidth();
     maybeShowIntro(now);
     motionClock = now;
@@ -50,9 +51,8 @@ void Companion::tick() {
     if (held) {
         if (dragged) updateHeldPose(now);
         else if (state == PetState::Idle && !secondAtAnchor && canClick() && pack.hasPoses && !seat) {
-            auto lookHandle = pack.acquire("look");
-            const auto& look = *lookHandle;
-            if (look.spec.id == "look") setSample(lookHandle, std::min(look.spec.frames - 1, 2), false);
+            if (auto look = pack.requestClip("look"))
+                setSample(look, std::min(look->spec.frames - 1, 2), false);
         }
         host->setPassThrough(false);
         host->requestRedraw();

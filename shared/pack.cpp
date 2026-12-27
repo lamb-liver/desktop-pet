@@ -215,6 +215,8 @@ static bool validateClip(const std::string& root, const PackClipSpec& s, const P
 void PetPack::adopt(PetPack& other) {
     std::lock_guard<std::mutex> lock(mu);
     std::lock_guard<std::mutex> otherLock(other.mu);
+    cancelClips();
+    other.cancelClips();
     rootURL = std::move(other.rootURL);
     extrasURL = std::move(other.extrasURL);
     manifest = std::move(other.manifest);
@@ -238,6 +240,7 @@ void PetPack::adopt(PetPack& other) {
 
 bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
     error.clear();
+    cancelClips();
     snapshots.clear();
     releasePoses.clear();
     std::string releaseRoot;
@@ -374,7 +377,7 @@ bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
                             if (value.type == Json::NUM) policy.chance[key] = percent(value.n, 100);
                 }
                 auto append = [&](const std::string& event, const std::string& period, const std::string& text, bool special=false) {
-                    if (event.empty() || text.empty() || text.size() > 96) return;
+                    if (event.empty() || event.find_first_of("|\r\n") != std::string::npos || text.empty() || text.size() > 96) return;
                     if (period != "*" && period != "morning" && period != "day" && period != "evening" && period != "night") return;
                     for (unsigned char c : text) if (c < 32 || c == 127) return;
                     auto row = event + "|" + period + "|" + text;
@@ -441,7 +444,7 @@ bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
     for (auto& spec : manifest.clips) {
         Snapshot snap;
         if (!validateClip(packDir, spec, manifest, budget, snap, error)) return false;
-        snapshots[spec.id] = std::move(snap);
+        snapshots[spec.id] = std::make_shared<Snapshot>(std::move(snap));
     }
 
     std::string key = sha256Hex(manBytes);
@@ -474,7 +477,7 @@ bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
             if (spec.frames != need->second) { error = "互動影格數錯誤"; return false; }
             Snapshot snap;
             if (!validateClip(extrasDir, spec, manifest, extraBudget, snap, error)) return false;
-            snapshots[spec.id] = std::move(snap);
+            snapshots[spec.id] = std::make_shared<Snapshot>(std::move(snap));
         }
         for (auto& spec : extra.clips) {
             auto need = optional.find(spec.id);
@@ -482,7 +485,7 @@ bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
             Snapshot snap;
             std::string skip;
             if (!validateClip(extrasDir, spec, manifest, extraBudget, snap, skip)) continue;
-            snapshots[spec.id] = std::move(snap);
+            snapshots[spec.id] = std::make_shared<Snapshot>(std::move(snap));
         }
         hasPoses = true;
         releaseRoot = extrasDir;
@@ -528,7 +531,7 @@ bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
                 }
                 extraSnaps[spec.id] = std::move(snap);
             }
-            for (auto& kv : extraSnaps) snapshots[kv.first] = std::move(kv.second);
+            for (auto& kv : extraSnaps) snapshots[kv.first] = std::make_shared<Snapshot>(std::move(kv.second));
             externalGrab = snapshots.count("wriggle") != 0;
             hasPoses = externalGrab || snapshots.count("nuzzle");
             releaseRoot = localExtras;
@@ -536,7 +539,7 @@ bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
     }
 
     if (!releaseRoot.empty()) loadReleasePoses(releaseRoot);
-    croppedFrames = snapshots["stretch"].cropped;
+    croppedFrames = snapshots.at("stretch")->cropped;
     LoadedClip idle;
     if (!decodeInto("idle", idle)) { error = "無法解碼 idle"; return false; }
     cache.insert("idle", std::make_shared<LoadedClip>(std::move(idle)));
@@ -554,9 +557,9 @@ void PetPack::loadReleasePoses(const std::string& root) {
         Sha256 digest;
         for(const auto& required:std::vector<std::pair<std::string,int>>{{"wriggle",24},{"wind",240},{"settle",9}}) {
             auto it=snapshots.find(required.first);
-            if(it==snapshots.end() || it->second.spec.frames!=required.second || it->second.spec.fps!=15) return;
-            for(const auto& row:it->second.frames) digest.update(row.data(),row.size());
-            const auto& mask=it->second.compressedMask;
+            if(it==snapshots.end() || it->second->spec.frames!=required.second || it->second->spec.fps!=15) return;
+            for(const auto& row:it->second->frames) digest.update(row.data(),row.size());
+            const auto& mask=it->second->compressedMask;
             digest.update(mask.data(),mask.size());
         }
         if(j.str("sourceDigest")!=digest.hex()) return;
@@ -590,12 +593,17 @@ ReleasePoseOffset PetPack::releasePoseFor(const std::string& clip,int phase) con
 bool PetPack::decodeInto(const std::string& id, LoadedClip& out) {
     auto it = snapshots.find(id);
     if (it == snapshots.end()) return false;
-    const Snapshot& snap = it->second;
+    return decodeSnapshot(*it->second, out);
+}
+
+bool PetPack::decodeSnapshot(const Snapshot& snap, LoadedClip& out, const std::atomic_bool* stop) {
+    if (stop && stop->load()) return false;
     out.spec = snap.spec;
     if (!inflateRaw(snap.compressedMask, out.mask, size_t(snap.spec.frames) * snap.spec.maskWidth * snap.spec.maskHeight))
         return false;
     out.images.resize(snap.frames.size());
     for (size_t i = 0; i < snap.frames.size(); i++) {
+        if (stop && stop->load()) return false;
         if (!decodePng(snap.frames[i], out.images[i])) return false;
         if (out.images[i].w != snap.spec.width || out.images[i].h != snap.spec.height) return false;
     }
@@ -618,8 +626,57 @@ ClipHandle PetPack::acquire(const std::string& id) {
     return empty;
 }
 
-void PetPack::prefetch(const std::string& id) {
-    acquire(id);
+void PetPack::cancelClips() {
+    pending.clear();
+    if (cancelled) cancelled->store(true);
+}
+
+// One job at a time. A job owns only its immutable snapshot, never the pack.
+// Cache publication stays on the caller thread so borrowed clip() views remain valid.
+void PetPack::pumpClips() {
+    if (worker.valid()) {
+        if (worker.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        ClipHandle clip;
+        try { clip = worker.get(); }
+        catch (const std::exception&) { /* A synchronous acquire may retry later. */ }
+        if (clip && !cancelled->load()) cache.insert(decoding, std::move(clip));
+        decoding.clear();
+        cancelled.reset();
+    }
+    while (!pending.empty()) {
+        auto id = std::move(pending.front());
+        pending.pop_front();
+        if (cache.find(id) || failed.count(id)) continue;
+        decoding = id;
+        cancelled = std::make_shared<std::atomic_bool>(false);
+        try {
+            worker = std::async(std::launch::async, [source = snapshots.at(id), stop = cancelled]() -> ClipHandle {
+                auto clip = std::make_shared<LoadedClip>();
+                return decodeSnapshot(*source, *clip, stop.get()) ? clip : nullptr;
+            });
+            return;
+        } catch (const std::system_error&) {
+            decoding.clear();
+            cancelled.reset();
+        }
+    }
+}
+
+void PetPack::pollClips() {
+    std::lock_guard<std::mutex> lock(mu);
+    pumpClips();
+}
+
+ClipHandle PetPack::requestClip(const std::string& id) {
+    std::lock_guard<std::mutex> lock(mu);
+    pumpClips();
+    if (auto hit = cache.find(id)) return hit;
+    if (!snapshots.count(id) || failed.count(id) ||
+        (decoding == id && cancelled && !cancelled->load()) ||
+        std::find(pending.begin(), pending.end(), id) != pending.end()) return {};
+    if (pending.size() < ClipCache::capacity) pending.push_back(id);
+    if (!worker.valid()) pumpClips();
+    return {};
 }
 
 void PetPack::setActiveClip(const std::string& id) {
@@ -629,6 +686,7 @@ void PetPack::setActiveClip(const std::string& id) {
 
 void PetPack::trimCache() {
     std::lock_guard<std::mutex> lock(mu);
+    cancelClips();
     cache.trim();
 }
 

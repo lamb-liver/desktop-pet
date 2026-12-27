@@ -12,6 +12,24 @@
 
 #include "companion_rng.hpp"
 
+void Companion::cancelInteraction() {
+    held.reset();
+    dragged = false;
+    pendingClicks = 0;
+    preview.reset();
+    sillGuide.reset();
+    grabSpeech.end();
+    grabStrokeReply.reset();
+    grabMayStroke = false;
+    strokes.interrupt();
+    queuedAction.reset();
+    singleTapUntil = 0;
+    tapRepeat.reset();
+    host->cancelCapture();
+    host->setPassThrough(true);
+    host->hideChrome();
+}
+
 void Companion::applyProtection(bool hide, double now, bool immediate) {
     if (hide || immediate) clearSince.reset();
     else if ((shielded && *shielded) || refuge) {
@@ -24,16 +42,8 @@ void Companion::applyProtection(bool hide, double now, bool immediate) {
     shielded = hide;
     if (hide) {
         host->setVisible(false);
-        host->hideChrome();
+        cancelInteraction();
         pack.trimCache();
-        held.reset();
-        dragged = false;
-        preview.reset();
-        sillGuide.reset();
-        grabSpeech.end();
-        queuedAction.reset();
-        singleTapUntil = 0;
-        tapRepeat.reset();
     } else {
         if (wasResting || (!freeRoamDesktop && !seat && position.y > floorOrigin(screen.visible) + 0.5 && state != PetState::Falling))
             dropToFloor(now);
@@ -43,9 +53,21 @@ void Companion::applyProtection(bool hide, double now, bool immediate) {
 }
 
 void Companion::restOnDisplay(const ScreenInfo& display, double now) {
-    if (!refuge || refuge->x != display.visible.x || refuge->y != display.visible.y ||
-        refuge->w != display.visible.w || refuge->h != display.visible.h)
-        host->hideChrome();
+    clearSince.reset();
+    if (refuge && screen.key == display.key && screen.scale == display.scale &&
+        refuge->x == display.visible.x && refuge->y == display.visible.y &&
+        refuge->w == display.visible.w && refuge->h == display.visible.h &&
+        position.w == panelW() && position.h == panelH() &&
+        position.x == display.visible.maxX() - panelW() - 14 &&
+        position.y == floorOrigin(display.visible)) return;
+    cancelInteraction();
+    seat.reset();
+    visit.reset();
+    insideShelf = false;
+    cancelPendingTurn();
+    sway = DragSway{};
+    dragTilt = 0;
+    emoteGlyph.clear();
     refuge = display.visible;
     screen = display;
     shielded = false;
@@ -68,22 +90,22 @@ void Companion::refreshActivity(bool immediate) {
     auto wins = host->windows();
     auto front = host->frontPid();
     bool frontIsSystem = host->frontIsSystem();
+    std::vector<Rect> displays;
+    displays.reserve(screens.size());
+    for (const auto& s : screens) displays.push_back(s.frame);
     std::vector<ActivityWindow> classified;
+    classified.reserve(wins.size());
     for (auto& w : wins) {
         w.game = host->classifyGame(w);
-        if (playSession.includeWindow(w, front, frontIsSystem, [&] {
-                std::vector<Rect> d; for (auto& s : screens) d.push_back(s.frame); return d;
-            }()))
+        if (playSession.includeWindow(w, front, frontIsSystem, displays))
             classified.push_back(w);
     }
     bool activeGame = front && [&] {
         for (auto& w : classified) if (w.pid == *front && w.game) return true;
         return false;
     }();
-    std::vector<Rect> displays;
     std::vector<bool> fits;
     for (auto& s : screens) {
-        displays.push_back(s.frame);
         fits.push_back(s.visible.w >= panelW() + 24 && s.visible.h >= panelH() + 24);
     }
     auto route = playSession.destination(front, activeGame, classified, displays, fits, 0, now, avoidFullscreen);

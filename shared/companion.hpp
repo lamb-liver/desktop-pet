@@ -39,6 +39,7 @@ struct Host {
     virtual void place(Rect frame) = 0;
     virtual void setVisible(bool visible) = 0;
     virtual void setPassThrough(bool pass) = 0;
+    virtual void cancelCapture() {}
     virtual void hideChrome() {}
     virtual void requestRedraw() = 0;
     virtual void showHint(const std::string& text, const std::string& glyph, double seconds, bool battery, double frac) = 0;
@@ -354,6 +355,7 @@ private:
     void updateHeldPose(double now);
     void updatePreview(double now);
     void applyProtection(bool hide, double now, bool immediate = false);
+    void cancelInteraction();
     void restOnDisplay(const ScreenInfo& display, double now);
     DesktopLayout::Layout layout(Rect area) const;
     void placeOnSill(const DesktopLayout::Placement& placement);

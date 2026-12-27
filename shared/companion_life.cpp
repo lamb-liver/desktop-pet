@@ -35,8 +35,14 @@ std::pair<bool,std::string> Companion::inspectDialogue() const {
 }
 
 void Companion::selectDialogue(bool builtin) {
-    prefs.setFlag(dialoguePreferenceKey(), builtin);
-    prefs.save();
+    const auto key = dialoguePreferenceKey();
+    const bool previous = prefs.flag(key, false);
+    prefs.setFlag(key, builtin);
+    if (!prefs.path.empty() && !prefs.save()) {
+        prefs.setFlag(key, previous);
+        host->showHint("無法儲存台詞設定，請檢查設定目錄權限與磁碟空間", "info", 5, false, 1);
+        return;
+    }
     dialogue.custom.clear();
     dialogueError = pack.dialogueWarning;
     std::string issue;
@@ -239,8 +245,8 @@ void Companion::cancelReminder() {
 }
 
 std::string Companion::reminderStatus() const {
-    if (reminderDue && !reminderBanner.empty()) return reminderBanner;
-    if (reminderKind.empty() || !host) return "";
+    if (!host) return "";
+    if (reminderKind.empty()) return host->uptime() < reminderBannerUntil ? reminderBanner : "";
     if (reminderFireAt <= host->unixNow() && (!interactive() || refuge || (shielded && *shielded)))
         return Polish::reminderTitle(reminderKind) + " · 已到期，待顯示後提醒";
     int left = std::max(0, int(std::ceil((reminderFireAt - host->unixNow()) / 60.0)));

@@ -29,6 +29,7 @@ bool Companion::passThrough() const {
     return lockClickThrough || (temporaryUntil && host && host->unixNow() < *temporaryUntil);
 }
 bool Companion::interactive() const {
+    if (refuge) return false;
     if (snoozeUntil && host && host->unixNow() < *snoozeUntil) return false;
     if (shielded && *shielded) return false;
     return true;
@@ -77,24 +78,32 @@ void Companion::enterState(PetState next, const std::string& clip, double now, i
     bool instant = next == PetState::Landing || (state == PetState::Falling && next == PetState::Landing);
     bool nextFlip = !pack.hasRightGait() && !facingLeft && (clip == "start" || clip == "walk" || clip == "stop");
     std::string prevClip = shown ? shown->spec.id : "";
+    // Sample the outgoing silhouette once per transition, independent of the
+    // number of candidate frames. Reuse the winning score for the blend.
+    std::vector<uint8_t> source;
+    std::optional<double> bestDiff;
+    auto difference = [&](int frame) {
+        const bool first = source.empty();
+        const bool cacheSource = source.capacity() != 0;
+        size_t index = 0, different = 0;
+        for (int y = 0; y < c.spec.maskHeight; y += 4) {
+            for (int x = 0; x < c.spec.maskWidth; x += 4) {
+                double nx = (x + 0.5) / c.spec.maskWidth;
+                double ny = 1.0 - (y + 0.5) / c.spec.maskHeight;
+                bool a = first ? shown->alpha(shownIndex, nx, ny, shownFlip) > 0.1 : source[index];
+                if (first && cacheSource) source.push_back(a);
+                different += a != (c.alpha(frame, nx, ny, flip) > 0.1);
+                ++index;
+            }
+        }
+        return index ? double(different) / index : 1.0;
+    };
     auto closestFrame = [&](int lo, int hi, int step) {
         int best = target;
-        double bestScore = 1e9;
-        for (int i = lo; i <= hi; i += std::max(1, step)) {
-            double score = 0;
-            int samples = 0;
-            for (int y = 0; y < c.spec.maskHeight; y += 4) {
-                for (int x = 0; x < c.spec.maskWidth; x += 4) {
-                    double nx = (x + 0.5) / c.spec.maskWidth;
-                    double ny = 1.0 - (y + 0.5) / c.spec.maskHeight;
-                    bool a = shown->alpha(shownIndex, nx, ny, shownFlip) > 0.1;
-                    bool b = c.alpha(i, nx, ny, flip) > 0.1;
-                    if (a != b) score += 1;
-                    samples++;
-                }
-            }
-            score = samples ? score / samples : 1;
-            if (score < bestScore) { bestScore = score; best = i; }
+        source.reserve(((c.spec.maskHeight + 3) / 4) * ((c.spec.maskWidth + 3) / 4));
+        for (int i = lo; i <= hi; i += step) {
+            const double score = difference(i);
+            if (!bestDiff || score < *bestDiff) { bestDiff = score; best = i; }
         }
         return best;
     };
@@ -131,20 +140,8 @@ void Companion::enterState(PetState next, const std::string& clip, double now, i
         crossfadeElapsed = 0;
         bool gait = next == PetState::Walk || next == PetState::StopWalk || next == PetState::StartWalk;
         double poseDiff = 0;
-        if (shown && !shown->mask.empty() && !c.mask.empty()) {
-            int samples = 0;
-            for (int y = 0; y < c.spec.maskHeight; y += 4) {
-                for (int x = 0; x < c.spec.maskWidth; x += 4) {
-                    double nx = (x + 0.5) / c.spec.maskWidth;
-                    double ny = 1.0 - (y + 0.5) / c.spec.maskHeight;
-                    bool a = shown->alpha(shownIndex, nx, ny, shownFlip) > 0.1;
-                    bool b = c.alpha(target, nx, ny, flip) > 0.1;
-                    if (a != b) poseDiff += 1;
-                    samples++;
-                }
-            }
-            poseDiff = samples ? poseDiff / samples : 1;
-        }
+        if (shown && !shown->mask.empty() && !c.mask.empty())
+            poseDiff = bestDiff ? *bestDiff : difference(target);
         bool large = Polish::largePoseChange(prevClip, asset) || Polish::dissimilarPose(poseDiff);
         crossfadeDuration = motionReduced() ? 0 : crossfadeSeconds(false, gait, large);
     } else {

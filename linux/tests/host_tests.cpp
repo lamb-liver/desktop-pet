@@ -1262,6 +1262,21 @@ int main(int argc, char** argv) {
     }
 
     {
+        Settings settings;
+        settings.setStr("old", "value");
+        if (settings.load((scratch/"missing-dir"/"settings.json").u8string()) ||
+            !settings.str("old").empty() || settings.save()) return fail("settings failure isolation");
+        Companion pet;
+        StubHost host;
+        pet.host = &host;
+        pet.hoyolabLinked = true;
+        pet.energy = EnergySnapshot{"1","prod_gf_jp",240,240,0,host.unix};
+        pet.refreshHoYoLAB(true);
+        if (pet.energyFreshness() != Polish::EnergyFreshness::AuthExpired ||
+            pet.hoyolabStatus(true).find("已回滿") != std::string::npos)
+            return fail("missing credentials must invalidate full status");
+    }
+    {
         Companion hoyo;
         StubHost host;
         hoyo.host = &host;
@@ -1357,6 +1372,15 @@ int main(int argc, char** argv) {
         host.moreScreens = {ScreenInfo{"1", "副螢幕", {1920, 0, 1920, 1080}, {1920, 0, 1920, 1040}, 1}};
         rest.refreshActivity();
         if (!rest.refuge) return fail("fullscreen rest uses the other display");
+        rest.grab({rest.position.midX(), rest.position.midY()});
+        if (rest.held || rest.canClick() || rest.interactive()) return fail("refuge ignores pointer");
+        host.now += .033;
+        rest.tick();
+        auto phase = rest.clipTime;
+        rest.clearSince = host.now - 3;
+        rest.refreshActivity();
+        if (rest.clearSince || phase <= 0 || rest.clipTime != phase)
+            return fail("repeated refuge preserves idle and resets recovery grace");
         if (rest.activeClipID != "idle" || !rest.shown || rest.shown->spec.id != "idle")
             return fail("refuge stands on the floor");
     }
@@ -1564,6 +1588,13 @@ int main(int argc, char** argv) {
         if (!scheduled.remind("water", 45) || scheduled.emoteGlyph != "drop")
             return fail("silent reminder keeps drop glyph");
 
+        scheduled.reminders = {{1, "water", scheduledHost.unix - 1}};
+        scheduled.syncReminder();
+        scheduled.refreshActivity();
+        if (scheduled.reminderStatus().empty() || scheduled.reminderStatus() != scheduled.reminderBanner)
+            return fail("last delivered reminder remains visible");
+        scheduledHost.now += 61;
+        if (!scheduled.reminderStatus().empty()) return fail("delivered banner expires");
         auto reminderPath = (scratch / "queue.json").u8string();
         scheduled.prefs.path = reminderPath;
         scheduled.cancelReminder();
@@ -1889,6 +1920,17 @@ int main(int argc, char** argv) {
             for (auto& entry : std::filesystem::directory_iterator(packs))
                 found |= std::filesystem::exists(entry.path()/"custom.txt");
             if (!found || !pet2.restoreBuiltinPack()) return fail("ZIP backup and restore");
+            // Simulate interruption after the old folder was moved out of the catalog.
+            auto installed = packs/"phoenix-fantasy";
+            auto interrupted = packs/".import-interrupted";
+            std::filesystem::rename(installed, interrupted);
+            Companion missing;
+            missing.host = pet2.host;
+            missing.prefs.setStr("pet.activePackId", "phoenix-fantasy");
+            missing.prefs.setStr("pet.packPath", installed.u8string());
+            if (missing.applySavedCharacterPack() || missing.packError.find(".backup-") == std::string::npos)
+                return fail("missing pack offers a backup without moving it");
+            std::filesystem::rename(interrupted, installed);
             if (argc > 4) {
                 pet2.importZip(argv[4], [](const std::string&) { return false; });
                 if (!finishSelection() || !pet2.packError.empty() ||
