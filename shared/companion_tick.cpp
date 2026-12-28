@@ -219,7 +219,7 @@ void Companion::tick() {
                 social.contact(now);
                 savePrefs();
                 std::string reply = *response;
-                if (canClick() && pack.hasPoses && social.contacts >= 3 && (*response == "look" || (social.contacts == 8 && *response == "drowsy")))
+                if (canClick() && pack.hasClip("nuzzle") && social.contacts >= 3 && (*response == "look" || (social.contacts == 8 && *response == "drowsy")))
                     reply = "nuzzle";
                 bool spoken = speak("pat");
                 trigger(reply);
@@ -258,7 +258,7 @@ void Companion::tick() {
         }
         if (!canAutonomous()) break;
         if (mode == CompanionMode::Free && !stayOnSill && now >= standAt) enterState(PetState::Rising, "rise", now);
-        else if (pack.hasPoses && clipTime >= nextSwing)
+        else if (pack.hasClip("swing") && clipTime >= nextSwing)
             enterState(PetState::Perched, "swing", now);
         else if (pack.hasClip("seattilt") && now >= nextSeattilt)
             enterState(PetState::Perched, "seattilt", now);
@@ -366,7 +366,7 @@ void Companion::tick() {
                 social.rest();
                 if (returning && !queuedAction) {
                     if (reminderHoldsSpeech()) return;
-                    std::string reply = Rules::returnClip(social.contacts, pack.hasPoses);
+                    std::string reply = Rules::returnClip(social.contacts, pack.hasPoses, pack.hasClip("nuzzle"));
                     enterState(PetState::Action, reply, now);
                     bool spoken = speak("return");
                     if (!spoken && social.contacts < 3) respond("♪");
@@ -441,7 +441,7 @@ bool Companion::handleWelcome(Pt cursor, double now, bool buttonDown) {
     if (!welcome || !canAutonomous()) return false;
     if (state != PetState::Idle || seat || refuge) return false;
     if (reminderHoldsSpeech()) return false;
-    std::string reply = Rules::returnClip(social.contacts, pack.hasPoses);
+    std::string reply = Rules::returnClip(social.contacts, pack.hasPoses, pack.hasClip("nuzzle"));
     life.remember(reply);
     life.noteInteraction();
     enterState(PetState::Action, reply, now);

@@ -64,7 +64,7 @@ void refreshSettingsStatus(LinuxApp* app) {
     if (!app->pet.packError.empty()) pack += "\n未切換角色：" + app->pet.packError;
     gtk_label_set_text(GTK_LABEL(app->settingsPackStatus), pack.c_str());
     std::string size = "目前角色大小：" + std::to_string(app->pet.widthPt) + " pt";
-    if (app->pet.deferredWidth) size += " · 待套用 " + std::to_string(*app->pet.deferredWidth) + " px";
+    if (app->pet.deferredWidth) size += " · 待套用 " + std::to_string(*app->pet.deferredWidth) + " pt";
     gtk_label_set_text(GTK_LABEL(app->settingsSizeStatus), size.c_str());
     if (app->settingsSizeSpin && !gtk_widget_has_focus(app->settingsSizeSpin)) {
         app->settingsUpdating = true;

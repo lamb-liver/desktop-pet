@@ -312,6 +312,20 @@ func characterPackChecks() throws {
     p.facingLeft = false
     check(p.pack.hasClip("wriggle") && !p.pack.hasRightGait, "partial extras")
     check(p.pack.externalGrab && !p.pack.hasDragWind && !builtin.externalGrab, "external grab provenance")
+    check(!p.pack.hasClip("nuzzle") && !p.pack.hasClip("swing"), "partial pack needs no stock clips")
+    check(Rules.returnClip(contacts:8,poses:p.pack.hasPoses,nuzzle:p.pack.hasClip("nuzzle")) == "greeting", "missing optional nuzzle falls back")
+    p.move(to:display,fraction:0.5)
+    p.setMode(.stay)
+    let partialSill = CGRect(x:area.midX-220,y:area.midY-190,width:440,height:190)
+    mockWindows = [(180,partialSill)]
+    check(p.tryPerch(at:CGPoint(x:partialSill.midX,y:partialSill.maxY)), "partial pack can sit")
+    tick(8)
+    check(p.state == .perched,"partial pack reached perch")
+    p.perch.nextSwing = 0
+    tick(8)
+    check(p.state == .perched && p.activeClipID == "perch","missing optional swing does not force fall")
+    p.move(to:display,fraction:0.5)
+    mockWindows = []
     for tick in 0..<360 {
         let time = Double(tick) / 30
         let frame = CompanionSchedule.heldFrame

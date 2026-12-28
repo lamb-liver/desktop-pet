@@ -75,9 +75,9 @@ enum Rules {
         sleepyHour(hour) ? 90 : 120
     }
 
-    static func returnClip(contacts: Int, poses: Bool) -> String {
+    static func returnClip(contacts: Int, poses: Bool, nuzzle: Bool = true) -> String {
         if !poses { return "look" }
-        if contacts >= 8 { return "nuzzle" }
+        if contacts >= 8 && nuzzle { return "nuzzle" }
         if contacts >= 3 { return "greeting" }
         return "look"
     }

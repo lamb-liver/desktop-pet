@@ -84,9 +84,9 @@ inline double awayDrowsyAfter(int hour) {
     return sleepyHour(hour) ? 90.0 : 120.0;
 }
 
-inline const char* returnClip(int contacts, bool poses) {
+inline const char* returnClip(int contacts, bool poses, bool nuzzle = true) {
     if (!poses) return "look";
-    if (contacts >= 8) return "nuzzle";
+    if (contacts >= 8 && nuzzle) return "nuzzle";
     if (contacts >= 3) return "greeting";
     return "look";
 }

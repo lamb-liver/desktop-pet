@@ -143,6 +143,7 @@ enum PolishTests {
         check(Rules.returnClip(contacts: 0, poses: true) == "look" &&
               Rules.returnClip(contacts: 3, poses: true) == "greeting" &&
               Rules.returnClip(contacts: 8, poses: true) == "nuzzle" &&
+              Rules.returnClip(contacts: 8, poses: true, nuzzle: false) == "greeting" &&
               Rules.returnClip(contacts: 8, poses: false) == "look", "return clips")
         var lines = LineMemory()
         check(lines.allows("加油"), "first line allowed")

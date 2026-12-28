@@ -114,8 +114,8 @@ extension Companion3D {
         case .sitDown:   pack.prefetch("perch")
         case .hopping:   pack.prefetch("sit")
         case .perched:
-            if id=="perch" && canRespond && lifeEnabled && pack.hasPoses {
-                pack.prefetch("swing")
+            if id=="perch" && canRespond && lifeEnabled {
+                if pack.hasClip("swing") { pack.prefetch("swing") }
                 if pack.hasClip("seattilt") { pack.prefetch("seattilt") }
             }
             else {pack.prefetch("rise")}
@@ -299,7 +299,7 @@ extension Companion3D {
         switch result {
         case .head(let response):
             spoken = speak("pat")
-            reply = pack.hasPoses && social.contacts >= 3 &&
+            reply = pack.hasClip("nuzzle") && social.contacts >= 3 &&
                 (response == "look" || (social.contacts == 8 && response == "drowsy")) ? "nuzzle" : response
         case .body(let response):
             spoken = speak("coat")
@@ -309,7 +309,7 @@ extension Companion3D {
             life.remember(reply)
         }
         if seat != nil {
-            if pack.hasPoses { seatedReply(.head) }
+            if pack.hasClip("seatpat") { seatedReply(.head) }
             return true
         }
         triggerAction(reply)
@@ -331,7 +331,7 @@ extension Companion3D {
         guard welcome, canAutonomous else { return false }
         guard state == .idle, seat == nil, refuge == nil else { return false }
         if reminderHoldsSpeech() { return false }
-        let reply = Rules.returnClip(contacts: social.contacts, poses: pack.hasPoses)
+        let reply = Rules.returnClip(contacts: social.contacts, poses: pack.hasPoses, nuzzle: pack.hasClip("nuzzle"))
         life.remember(reply)
         life.noteInteraction()
         enterState(.action, clip: reply, now: now, autonomous:true)
@@ -563,7 +563,7 @@ extension Companion3D {
                 if returning && queuedAction == nil && singleTap == nil && !interaction.awaitingReturn(at:now)
                     && (state == .idle || (state == .action && activeClipID == "drowsy")) {
                     if reminderHoldsSpeech() { return true }
-                    let reply = Rules.returnClip(contacts: social.contacts, poses: pack.hasPoses)
+                    let reply = Rules.returnClip(contacts: social.contacts, poses: pack.hasPoses, nuzzle: pack.hasClip("nuzzle"))
                     enterState(.action,clip:reply,now:now, autonomous:true)
                     let spoken = speak("return")
                     if !spoken && social.contacts < 3 { respond("♪",.systemPink) }
@@ -613,7 +613,7 @@ extension Companion3D {
                 return
             }
             if exploring && !stayOnSill && now >= standAt { beginRise(then: nil) }
-            else if canAutonomous && pack.hasPoses && clipTime >= perch.nextSwing {
+            else if canAutonomous && pack.hasClip("swing") && clipTime >= perch.nextSwing {
                 enterState(.perched,clip:"swing",now:now)
             }
             else if canAutonomous && pack.hasClip("seattilt") && now >= perch.nextSeattilt {

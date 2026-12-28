@@ -135,7 +135,7 @@ extension Companion3D: NSMenuDelegate {
         func seatActions(_ parent: NSMenu) {
             add(parent, stayOnSill ? "取消留在這個窗沿" : "留在這個窗沿", "mappin", #selector(toggleStayOnSill))
             add(parent, "起身", "figure.stand", #selector(standUp))
-            if state == .perched && canRespond && pack.hasPoses {
+            if state == .perched && canRespond && pack.hasClip("swing") {
                 add(parent, "晃晃腳", "shoeprints.fill", #selector(kickFeet))
             }
         }
@@ -148,7 +148,7 @@ extension Companion3D: NSMenuDelegate {
             let label = pack.stretchLimit == nil ? "伸懶腰" : (pack.stretchEnabled ? "伸懶腰（短版）" : "伸懶腰（影格觸頂）")
             let stretch = add(parent, prefix + label, "figure.arms.open", #selector(doStretch))
             stretch.isEnabled = pack.stretchEnabled
-            if pack.hasPoses { add(parent, prefix + "歪頭笑", "face.smiling", #selector(smile)) }
+            if pack.hasClip("nuzzle") { add(parent, prefix + "歪頭笑", "face.smiling", #selector(smile)) }
             add(parent, prefix + "打瞌睡", "moon.zzz", #selector(doze))
         }
         func sizeAndPlace(_ parent: NSMenu) {

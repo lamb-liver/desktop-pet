@@ -492,7 +492,7 @@ final class Companion3D: NSObject, NSApplicationDelegate {
     }
 
     @objc func kickFeet() {
-        guard state == .perched,seat != nil,canRespond,pack.hasPoses else {return}
+        guard state == .perched,seat != nil,canRespond,pack.hasClip("swing") else {return}
         seatedReply(.leftShoe)
     }
 
@@ -531,7 +531,7 @@ final class Companion3D: NSObject, NSApplicationDelegate {
         social = SocialState(defaults: PetRuntime.defaults)
     }
 
-    @objc func smile() { if pack.hasPoses { triggerAction("nuzzle") } }
+    @objc func smile() { if pack.hasClip("nuzzle") { triggerAction("nuzzle") } }
     @objc func doze() { triggerAction("drowsy") }
 
 

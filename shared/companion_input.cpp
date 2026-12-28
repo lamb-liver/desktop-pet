@@ -204,7 +204,7 @@ void Companion::drag(Pt p) {
             host->showHint("拖到視窗上緣，看到導引線就放手", "info", 3, false, 1);
         } else grabSpeech.noteLift(speak("lift"));
         tapRepeat.reset();
-        if (pack.hasPoses && canClick()) pack.requestClip("wriggle");
+        if (pack.hasClip("wriggle") && canClick()) pack.requestClip("wriggle");
         pack.requestClip("rise");
         if (pack.hasDragWind() && canClick() && !lowPower() && !motionReduced()) pack.requestClip("wind");
         bool fromSeat = seat.has_value() || (shown && (shown->spec.id == "perch" || shown->spec.id == "swing" ||

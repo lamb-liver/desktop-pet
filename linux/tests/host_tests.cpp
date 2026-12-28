@@ -162,7 +162,7 @@ int main(int argc, char** argv) {
     if (Rules::awayDrowsyAfter(23) != 90.0 || Rules::awayDrowsyAfter(5) != 90.0 || Rules::awayDrowsyAfter(14) != 120.0)
         return fail("night drowsy sooner");
     if (std::string(Rules::returnClip(0, true)) != "look" || std::string(Rules::returnClip(3, true)) != "greeting" ||
-        std::string(Rules::returnClip(8, true)) != "nuzzle" || std::string(Rules::returnClip(8, false)) != "look")
+        std::string(Rules::returnClip(8, true)) != "nuzzle" || std::string(Rules::returnClip(8, true, false)) != "greeting" || std::string(Rules::returnClip(8, false)) != "look")
         return fail("return clips");
     {
         Rules::LineMemory lines;
