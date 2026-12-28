@@ -323,7 +323,17 @@ func packFallbackTest() throws {
           prefs.object(forKey:"packPath") == nil && prefs.object(forKey:"previousPackPath") == nil &&
           prefs.bool(forKey:"preferBuiltInPack"), "restore before panels exist")
     prefs.removeObject(forKey:"preferBuiltInPack")
-    print("PASS last usable pack, interrupted startup and restoration before panel creation")
+    let stale = bad.appendingPathComponent("桌寵.app/Contents/Resources/pack").path
+    prefs.set(stale,forKey:"packPath"); prefs.set("dereqina",forKey:"pet.activePackId")
+    check(boot.loadStartupPack()?.rootURL.standardizedFileURL == good.standardizedFileURL && prefs.object(forKey:"packPath") == nil,"stock startup never uses stale old application path")
+    prefs.set(stale,forKey:"packPath"); prefs.set("pack-pmx-0.5.11",forKey:"pet.activePackId")
+    check(boot.loadStartupPack()?.rootURL.standardizedFileURL == good.standardizedFileURL && prefs.string(forKey:"pet.activePackId")=="dereqina","old stock legacy ID upgrades to current stock")
+    prefs.set(stale,forKey:"packPath"); prefs.set("missing-role",forKey:"pet.activePackId")
+    boot.pack = boot.loadStartupPack()
+    boot.applySavedCharacterPack()
+    check(boot.currentPackId=="dereqina" && prefs.string(forKey:"pet.activePackId")=="missing-role" && prefs.string(forKey:"packPath")==stale,"fallback keeps real actual role and does not erase saved selection")
+    prefs.set("dereqina",forKey:"pet.activePackId"); prefs.removeObject(forKey:"packPath"); prefs.removeObject(forKey:"preferBuiltInPack")
+    print("PASS last usable pack, stock source precedence and restoration before panel creation")
 
     let copy = bad.appendingPathComponent("external")
     try FileManager.default.copyItem(at:good, to:copy)
@@ -452,21 +462,25 @@ func frameCacheChecks() throws {
         check(hit?.image === full, "transitions cannot displace an idle loop")
     }
     let idleImages = idle.images
-    store.remember(idleImages[0], filtered: (idleImages[0], 0), cost: entry.cost)
-    check(store.bytes <= FrameStore.limit && store.filtered(idleImages[0]) == nil,
+    let geometry = FrameStore.FilterGeometry(size: CGSize(width:180,height:195), backingScale:2, divisor:9)
+    let resized = FrameStore.FilterGeometry(size: CGSize(width:216,height:234), backingScale:2, divisor:7)
+    store.remember(idleImages[0], geometry: geometry, filtered: (idleImages[0], 0), cost: entry.cost)
+    check(store.bytes <= FrameStore.limit && store.filtered(idleImages[0], geometry: geometry) == nil,
           "blend endpoints share the byte bound with the sprite cache")
     store.clear()
     for i in 0...2 {
-        store.remember(idleImages[i], filtered: (idleImages[i], CGFloat(i)), cost: entry.cost)
+        store.remember(idleImages[i], geometry: geometry, filtered: (idleImages[i], CGFloat(i)), cost: entry.cost)
     }
-    check(store.bytes == 2 * entry.cost && store.filtered(idleImages[0]) == nil &&
-          store.filtered(idleImages[2])?.inset == 2, "only the two latest blend endpoints survive")
+    check(store.bytes == 2 * entry.cost && store.filtered(idleImages[0], geometry: geometry) == nil &&
+          store.filtered(idleImages[2], geometry: geometry)?.inset == 2, "only the two latest blend endpoints survive")
+    check(store.filtered(idleImages[2], geometry: resized) == nil,
+          "crossfade endpoints cannot reuse a stale crop or sharpen strength after resize")
     _ = pack.clip("perch")
     check(pack.cachedClipCount == 6, "unrelated clips restore normal limit")
     pack.setActiveClip("perch")
     pack.trimCache()
     store.clear()
-    check(pack.cachedClipCount == 2 && store.bytes == 0 && store.filtered(idleImages[2]) == nil,
+    check(pack.cachedClipCount == 2 && store.bytes == 0 && store.filtered(idleImages[2], geometry: geometry) == nil,
           "pressure retains only idle and active clips and clears all filtered pixels")
     let window = PetChromePanel(size: NSSize(width: 144, height: 156))
     let view = Pet3DView(frame: .zero)

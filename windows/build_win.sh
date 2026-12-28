@@ -27,7 +27,7 @@ g++ -std=c++17 -O2 -Wall -Wextra ../tests/pose_cache.cpp ../shared/pack.cpp ../s
 g++ -std=c++17 -O2 -Wall -Wextra ../tests/release_pose.cpp ../shared/pack.cpp ../shared/draw.cpp -pthread -o tests/release_pose
 ./tests/release_pose ../macos/pack ../macos/Extras ../packs/phoenix-fantasy
 g++ -std=c++17 -O2 -fno-access-control -I../shared ../tests/release_phase.cpp $SRC -pthread -o tests/release_phase
-./tests/release_phase ../macos/pack ../macos/Extras
+./tests/release_phase ../macos/pack ../macos/Extras --all
 for pack in ../packs/*; do
   [ -f "$pack/manifest.json" ] || continue
   ./tests/release_phase "$pack" "$pack/Extras"

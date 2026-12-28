@@ -642,22 +642,21 @@ int main(int argc, char** argv) {
     {
         std::ifstream man(pack + "/manifest.json", std::ios::binary);
         std::string manText((std::istreambuf_iterator<char>(man)), std::istreambuf_iterator<char>());
-        if (sha256Hex(manText) != "1a90fe627dd028e0fa062be83a3400f8ae04bcd5c8799b110595fa13c58dd16b")
-            return fail("pack manifest hash changed");
+        if (parseJson(manText).str("schema") != "dereqina-3d-pack-v1") return fail("base schema changed");
         std::ifstream extraMan(extras + "/manifest.json");
         std::string extraText((std::istreambuf_iterator<char>(extraMan)), std::istreambuf_iterator<char>());
         if (extraText.find("\"id\": \"tilt\"") == std::string::npos ||
             extraText.find("\"id\": \"seattilt\"") == std::string::npos ||
             extraText.find("\"id\": \"twirl\"") == std::string::npos)
             return fail("extras manifest missing new clips");
-        if (extraText.find("\"id\": \"stretch\"") == std::string::npos ||
-            extraText.find("\"id\": \"greeting\"") == std::string::npos ||
+        if (extraText.find("\"id\": \"stretch\"") != std::string::npos ||
+            extraText.find("\"id\": \"greeting\"") != std::string::npos ||
             extraText.find("\"id\": \"flight\"") == std::string::npos ||
             extraText.find("\"id\": \"wriggle\"") == std::string::npos ||
             extraText.find("\"id\": \"wind\"") == std::string::npos ||
             extraText.find("\"id\": \"boot\"") == std::string::npos ||
             extraText.find("\"id\": \"leftboot\"") == std::string::npos)
-            return fail("extras manifest missing overridden clips");
+            return fail("canonical duplicate or missing extras clips");
     }
     if (kept.clip("stretch").spec.frames != 69 || kept.clip("greeting").spec.frames != 60 ||
         kept.clip("flight").spec.frames != 18 || kept.clip("wriggle").spec.frames != 24 ||
@@ -669,27 +668,29 @@ int main(int argc, char** argv) {
         return fail("missing clip must reuse pinned idle after trim");
     if (kept.stretchLimit() >= 0) return fail("overridden stretch stays uncropped");
     {
-        auto sameBytes = [](const std::string& a, const std::string& b) {
-            std::ifstream fa(a, std::ios::binary), fb(b, std::ios::binary);
-            if (!fa || !fb) return false;
-            return std::string((std::istreambuf_iterator<char>(fa)), std::istreambuf_iterator<char>()) ==
-                   std::string((std::istreambuf_iterator<char>(fb)), std::istreambuf_iterator<char>());
-        };
-        auto differs = [&](const std::string& a, const std::string& b) { return !sameBytes(a, b); };
-        if (!differs(pack + "/frames/stretch/000.png", extras + "/frames/stretch/000.png") ||
-            !differs(pack + "/frames/greeting/000.png", extras + "/frames/greeting/000.png") ||
-            !differs(pack + "/masks/stretch.deflate", extras + "/masks/stretch.deflate") ||
-            !differs(pack + "/masks/greeting.deflate", extras + "/masks/greeting.deflate"))
-            return fail("extras overrides must differ from base pack");
-        auto brokenRoot = scratch / "dereqina-broken-extras-override";
+        const std::map<std::string,std::string> known{{"start","1f4fa86d52cdd09a3df319809335d4cd79df4680ae0bf6df070a3094a7114def"},{"stop","7d67e11b7b9b8bfa8b8c734a990fa8e77e991674bb7ef134b6ca4ac6458e2f88"},{"stretch","b8f2270ff3c8e9e48c73c8ff6d88933d8e3e4774a1ccd2c4a24cbba8b0e75b67"},{"greeting","b5929c459a63456730d3bd01b65c11879bb060d82b403b681c2de3d9b59738e2"}};
+        for (const auto& [id, expected] : known) {
+            if (kept.clipSourceDigest({id})!=expected || std::filesystem::exists(extras+"/frames/"+id+"/000.png") || std::filesystem::exists(extras+"/masks/"+id+".deflate")) return fail("canonical effective bytes or obsolete asset");
+        }
+        auto brokenRoot = scratch / "dereqina-broken-extras";
         std::filesystem::remove_all(brokenRoot);
         std::filesystem::create_directories(brokenRoot);
         std::filesystem::copy(extras, brokenRoot / "Extras", std::filesystem::copy_options::recursive);
-        std::ofstream(brokenRoot / "Extras" / "frames" / "stretch" / "000.png", std::ios::binary) << "bad";
-        PetPack brokenOverride;
-        if (brokenOverride.load(pack, (brokenRoot / "Extras").u8string()))
-            return fail("broken extras stretch must fail so override is required");
+        std::ofstream(brokenRoot / "Extras" / "frames" / "wriggle" / "000.png", std::ios::binary) << "bad";
+        PetPack brokenExtras;
+        if (brokenExtras.load(pack, (brokenRoot / "Extras").u8string())) return fail("present damaged extras must not fall back silently");
         std::filesystem::remove_all(brokenRoot);
+        auto copy = scratch / "same-manifest-external";
+        std::filesystem::copy(pack, copy, std::filesystem::copy_options::recursive);
+        std::ofstream(copy / "character.json") << "{\"id\":\"same-manifest-external\"}";
+        PackRequest request{PackLoader::describe(copy.u8string()),extras,false};
+        auto snapshot = PackLoader::validate(request,pack);
+        if (!snapshot->error.empty() || snapshot->specCount()!=12 || snapshot->hasClip("wind") || !snapshot->extrasURL.empty()) return fail("external base must not borrow stock Extras");
+        auto before=snapshot->clipSourceDigest({"idle"});
+        std::filesystem::copy_file(copy/"frames/walk/000.png",copy/"frames/idle/000.png",std::filesystem::copy_options::overwrite_existing);
+        auto fresh=PackLoader::validate(request,pack);
+        if (!fresh->error.empty() || before==fresh->clipSourceDigest({"idle"}) || before!=snapshot->clipSourceDigest({"idle"})) return fail("same-path reload must use fresh snapshot without mutating old cache");
+        std::filesystem::remove_all(copy);
     }
     {
         auto oldRoot = scratch / "dereqina-old-extras";
@@ -1818,8 +1819,7 @@ int main(int argc, char** argv) {
 
         std::ifstream manFile(std::filesystem::path(pack) / "manifest.json", std::ios::binary);
         std::string manText((std::istreambuf_iterator<char>(manFile)), {});
-        if (sha256Hex(manText) != "1a90fe627dd028e0fa062be83a3400f8ae04bcd5c8799b110595fa13c58dd16b")
-            return fail("builtin manifest hash changed");
+        if (parseJson(manText).str("schema") != "dereqina-3d-pack-v1") return fail("builtin manifest schema invalid");
 
         auto root = std::filesystem::temp_directory_path() /
             std::filesystem::u8path(u8"桌寵 測試-packfw-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));

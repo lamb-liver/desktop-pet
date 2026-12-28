@@ -29,10 +29,7 @@ std::unique_ptr<PetPack> PackLoader::validate(const PackRequest& request,
             return next;
         }
     }
-    auto local = fs::u8path(path) / "Extras";
-    std::error_code ec;
-    auto extras = !request.target.builtin && fs::is_directory(local, ec) ? local.u8string() : request.extras;
-    if (!next->load(path, extras)) {
+    if (!next->load(path, request.target.builtin ? request.extras : "")) {
         if (next->error.empty()) next->error = "路徑不合法或資料夾無法讀取";
     }
     return next;

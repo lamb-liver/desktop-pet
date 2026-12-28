@@ -88,7 +88,7 @@ func verifyPackChanges() {
         p.checkPack(good)
         waitForPack("使用此影格包")
         check(old === previous || old == nil, "prior replacement released")
-        check(p.pack !== previous && p.pack.specCount == 29 && prefs.string(forKey:"packPath") == good.path,
+        check(p.pack !== previous && p.pack.specCount == 29 && prefs.object(forKey:"packPath") == nil && prefs.bool(forKey:"preferBuiltInPack"),
               "confirmed replacement saved")
     }
     weak var last = p.pack

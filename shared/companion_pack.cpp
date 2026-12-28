@@ -77,7 +77,7 @@ bool Companion::loadPack(const std::string& packPath, const std::string& extras)
         return false;
     }
     auto id = packPath == builtinPackDir ? "dereqina" : sanitizePackId(next.characterId);
-    activatePack(next, packPath, id.empty() ? "dereqina" : id, extras);
+    activatePack(next, packPath, id.empty() ? "dereqina" : id, next.extrasURL);
     return true;
 }
 
@@ -124,10 +124,12 @@ std::string Companion::packDetails() const {
     if (packDir == builtinPackDir) release = DEREQINA_VERSION;
     else if (fs::is_regular_file(fs::symlink_status(marker, ec)) && fs::file_size(marker, ec) < 32)
         std::ifstream(marker) >> release;
-    if (packDir == builtinPackDir && pack.characterVersion.empty())
-        return pack.characterName + " · 隨桌寵 " + release + " 內建";
-    return pack.characterName + " · 發行版 " + (release.empty() ? "未標示" : release) +
-        " · 包內版本 " + (pack.characterVersion.empty() ? "未標示" : pack.characterVersion) + " · ID " + currentPackId;
+    std::string detail = packDir == builtinPackDir && pack.characterVersion.empty()
+        ? pack.characterName + " · 隨桌寵 " + release + " 內建"
+        : pack.characterName + " · 發行版 " + (release.empty() ? "未標示" : release) +
+          " · 包內版本 " + (pack.characterVersion.empty() ? "未標示" : pack.characterVersion) + " · ID " + currentPackId;
+    if (!pack.assetWarning.empty()) detail += " · " + pack.assetWarning;
+    return detail;
 }
 
 void Companion::importZip(const std::string& archive, std::function<bool(const std::string&)> confirm) {

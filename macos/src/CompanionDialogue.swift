@@ -2,6 +2,7 @@ import AppKit
 
 extension Companion3D {
     var currentPackId: String {
+        if let runtimePackID { return runtimePackID }
         let stored = PetRuntime.defaults.string(forKey: "pet.activePackId") ?? "dereqina"
         return stored.isEmpty ? "dereqina" : stored
     }

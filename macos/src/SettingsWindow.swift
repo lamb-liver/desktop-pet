@@ -544,8 +544,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         stack.addArrangedSubview(note("也可以把一個角色包 ZIP 拖到設定視窗。"))
         if let pack = companion?.pack {
             let item = PackListing(id:pack.characterId, name:pack.characterName, url:pack.rootURL,
-                                   builtin:pack.characterId == "dereqina", version:pack.characterVersion)
-            stack.addArrangedSubview(note(item.name + " · " + item.detail))
+                                   builtin:pack.builtInPoses, version:pack.characterVersion)
+            stack.addArrangedSubview(note(item.name + " · " + item.detail + " · \(pack.specCount) 段有效動作"))
+            if !pack.assetWarning.isEmpty { stack.addArrangedSubview(note(pack.assetWarning)) }
         }
         stack.addArrangedSubview(NSButton(title: "還原內建影格包", target: self, action: #selector(restorePack)))
         stack.addArrangedSubview(note("偏好存在本機。永久連動使用鑰匙圈，僅本次連動不儲存憑證。診斷不會上傳角色畫面。"))

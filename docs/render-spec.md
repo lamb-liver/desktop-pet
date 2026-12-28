@@ -78,7 +78,7 @@
 | perch | perch | 35 | 是 | 是 |
 | rise | rise | 35 | 否 | 是 |
 
-上述為德蕾琪娜的原始核心動作；實際載入時以各角色現行 manifest 與 Extras 覆寫後的清單為準。
+上述為德蕾琪娜的原始核心動作；實際載入以當前有效 manifest 為準。v1.0.0 將曾被覆寫的四段生效影格歸入唯一來源。
 
 ## 0.5.16 之後才出現在倉庫裡的動作
 
@@ -104,4 +104,4 @@
 | seattilt | 35 | 否 | 是 |
 | twirl | 0 | 否 | 否 |
 
-`Extras` 裡也有 `start`、`stop`，yaw 與核心包相同。0.9.7 起 `stretch` 與 `greeting` 也放在 `Extras`，用來覆寫核心包同名片段。重繪前要再對一次原工具，不要只靠這張表。
+歷史上 `Extras` 有 `start`、`stop`、`stretch`、`greeting` 來覆寫核心包。v1.0.0 已把四段原先實際生效的位元組歸入 `macos/pack`，不再各存一份。重繪先跑 `tools/character-export/audit_effective_pack.py` 確認有效來源。

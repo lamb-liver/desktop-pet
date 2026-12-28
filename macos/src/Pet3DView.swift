@@ -333,7 +333,9 @@ final class Pet3DView: NSView {
         guard ratio > 1 else { return (input, 0) }
         let divisor:Int32 = ratio < 7.0/6 ? 14 : (ratio < 17.0/12 ? 9 : 7)
         let blendStore = prevImage != nil && !hasPoseTransform ? canvas?.store : nil
-        if let ready = blendStore?.filtered(input) { return ready }
+        let geometry = FrameStore.FilterGeometry(size: bounds.size,
+            backingScale: window?.backingScaleFactor ?? 1, divisor: divisor)
+        if let ready = blendStore?.filtered(input, geometry: geometry) { return ready }
         if canvas == nil {
             prepareDetail(divisor)
             if let ready = detail.object(forKey: input) { return (ready, 0) }
@@ -393,7 +395,7 @@ final class Pet3DView: NSView {
             guard let filtered = b.makeImage() else { return (input, 0) }
             output = (NSImage(cgImage: filtered, size: input.size), 0)
         }
-        blendStore?.remember(input, filtered: output, cost: row * h)
+        blendStore?.remember(input, geometry: geometry, filtered: output, cost: row * h)
         if canvas == nil { detail.setObject(output.image, forKey: input, cost: row*h) }
         return output
     }

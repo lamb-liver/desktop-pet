@@ -24,7 +24,10 @@ int main(int argc, char** argv) {
     assert(!Gait::resolve(pack, false));
     pack.characterId = "phoenix-fantasy";
     pack.characterVersion = "future";
-    assert(!Gait::resolve(pack, false));
+    assert(Gait::resolve(pack, false) == &Gait::phoenix); // same actual gait, not version gating
+    pack.manifest.walkSourceSpeedPxPerSecond = 100;
+    assert(!Gait::resolve(pack, false)); // explicit measured pack speed wins
+    pack.manifest.walkSourceSpeedPxPerSecond = 0;
     pack.characterVersion = "0.10.0";
     assert(Gait::resolve(pack, false) == &Gait::phoenix);
     pack.characterVersion = "0.10.1";

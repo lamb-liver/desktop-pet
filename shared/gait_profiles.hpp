@@ -20,15 +20,17 @@ inline constexpr Profile phoenix{
 // Immutable static storage, independent of the decoded clip cache.
 inline const Profile* resolve(const PetPack& pack, bool builtin) {
     const auto& m = pack.manifest;
-    if (m.frameWidth != 288 || m.fps != fps || !pack.hasRightGait()) return nullptr;
+    // An author-supplied measured speed takes precedence. Legacy measured contacts
+    // are only usable for the exact effective PNG/mask bytes they calibrated.
+    if (m.walkSourceSpeedPxPerSecond > 0 || m.frameWidth != 288 || m.fps != fps || !pack.hasRightGait()) return nullptr;
     if (!pack.matchesGait("start",24,false) || !pack.matchesGait("rightstart",24,false) ||
         !pack.matchesGait("walk",18,true) || !pack.matchesGait("rightwalk",18,true) ||
         !pack.matchesGait("stop",18,false) || !pack.matchesGait("rightstop",18,false)) return nullptr;
-    if (builtin) return m.frameHeight == 312 && pack.characterId == "dereqina" ? &dereqina : nullptr;
-    // 0.10.1 changes only face hit regions and dialogue; identical gait assets.
-    if (pack.characterId != "phoenix-fantasy" ||
-        (pack.characterVersion != "0.10.0" && pack.characterVersion != "0.10.1") ||
-        m.frameHeight != 346 || pack.specCount() != 26) return nullptr;
-    return &phoenix;
+    const auto digest=pack.clipSourceDigest({"start","rightstart","walk","rightwalk","stop","rightstop"});
+    if (builtin) return m.frameHeight == 312 && pack.characterId == "dereqina" &&
+        digest=="29a38367b534457f54693048d1f9ad98b7a62b1683cab8b33232263d40959fa0" ? &dereqina : nullptr;
+    if (pack.characterId == "phoenix-fantasy" && m.frameHeight == 346 &&
+        digest=="64d79faf5a158ec86525422d3841f77919114e6e7ac7a9fa0802cbad12235958") return &phoenix;
+    return nullptr;
 }
 } // namespace Gait

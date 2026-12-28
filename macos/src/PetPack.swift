@@ -297,6 +297,7 @@ final class PetPack {
     let packDialogue: String
     let speech: SpeechPolicy
     let dialogueWarning: String
+    private(set) var assetWarning = ""
     // An uninterrupted round trip needs idle plus three clips per direction.
     // Custom packs and unrelated animation combinations keep the six-clip limit.
     static let gaitSet: Set<String> = ["idle","start","walk","stop","rightstart","rightwalk","rightstop"]
@@ -322,6 +323,7 @@ final class PetPack {
     private(set) var externalGrab = false
     private(set) var builtInPoses = false
     var specCount: Int { snapshots.count }
+    var declaredClipIDs: [String] { snapshots.keys.sorted() }
     var hasRightGait: Bool { hasClip("rightstart") && hasClip("rightwalk") && hasClip("rightstop") }
     var hasDragWind: Bool { snapshots["wind"]?.spec.frames == 240 }
     func hasClip(_ id: String) -> Bool { snapshots[id] != nil }
@@ -491,81 +493,66 @@ final class PetPack {
         let missing = required.subtracting(ids).sorted()
         guard missing.isEmpty else { throw PackIssue("缺少片段 · " + missing.joined(separator: "、")) }
         var checked = try reader.validateAll(m.clips, manifest: m)
-        var releaseRoot: URL?
-        // Only mix poses rendered against this exact base manifest. Alternate
-        // packs keep their own appearance and the original gesture set.
-        let key = SHA256.hash(data:data).map { String(format:"%02x",$0) }.joined()
-        if key == "1a90fe627dd028e0fa062be83a3400f8ae04bcd5c8799b110595fa13c58dd16b",
-           let resources = PetRuntime.resources {
-            let reader = PackReader(root:resources.appendingPathComponent("Extras").resolvingSymlinksInPath().standardizedFileURL)
-            let extra = try JSONDecoder().decode(PackManifest.self,from:reader.read("manifest.json", as: .extras))
-            hasPoses = true
-            releaseRoot = resources.appendingPathComponent("Extras")
-            builtInPoses = rootURL.resolvingSymlinksInPath().standardizedFileURL.path ==
-                resources.appendingPathComponent("pack").resolvingSymlinksInPath().standardizedFileURL.path
-            let counts = ["gaze":90,"wriggle":24,"nuzzle":32,"breath":90,
-                          "start":24,"stop":18,"rightstart":24,"rightwalk":18,
-                          "rightstop":18,"settle":9,"flight":18,
-                          "swing":75,"seatpat":24,"boot":30,"leftboot":30,"wind":240,
-                          "stretch":69,"greeting":60]
-            // New idle clips are optional so an older Extras folder still loads.
-            let optional = ["tilt":36,"seattilt":36,"twirl":48]
-            let ids = extra.clips.map(\.id)
-            guard Set(ids).count == ids.count else { throw PackIssue("缺少互動動作") }
-            let byId = Dictionary(uniqueKeysWithValues: extra.clips.map { ($0.id, $0) })
-            for (id, frames) in counts {
-                guard let spec = byId[id], spec.frames == frames else { throw PackIssue(byId[id] == nil ? "缺少互動動作" : "互動影格數錯誤") }
+        let resources = PetRuntime.resources
+        let stock = resources?.appendingPathComponent("pack").resolvingSymlinksInPath().standardizedFileURL.path ==
+            rootURL.resolvingSymlinksInPath().standardizedFileURL.path
+        let extraRoot = (stock ? resources! : rootURL).appendingPathComponent("Extras")
+        var assetNotes = [String]()
+        func warn(_ value: String) { assetNotes.append(value) }
+        func present(_ url: URL) -> Bool {
+            FileManager.default.fileExists(atPath:url.path) || (try? url.resourceValues(forKeys:[.isSymbolicLinkKey]).isSymbolicLink) == true
+        }
+        var releaseRoot = rootURL
+        if stock || present(extraRoot) {
+            let values = try? extraRoot.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey])
+            guard values?.isDirectory == true, values?.isSymbolicLink != true else { throw PackIssue("Extras 必須是實體資料夾") }
+            let extraReader = PackReader(root:extraRoot.resolvingSymlinksInPath().standardizedFileURL)
+            let extraData = try extraReader.read("manifest.json", as:.extras)
+            guard let extra = try? JSONDecoder().decode(PackManifest.self,from:extraData),
+                  extra.schema == m.schema, extra.clips.count <= 64,
+                  extra.frameWidth == m.frameWidth, extra.frameHeight == m.frameHeight,
+                  extra.maskWidth == m.maskWidth, extra.maskHeight == m.maskHeight else {
+                throw PackIssue("Extras · manifest.json 格式、版本、畫布或片段數有誤")
             }
-            let required = extra.clips.filter { counts[$0.id] != nil }
-            let poses = try reader.validateAll(required, manifest: m)
-            checked.merge(poses) { _, pose in pose }
+            // An explicitly paired old stock bundle can retain its original four overrides.
+            // A copied/custom base with the same hash never borrows bundled Extras.
+            let oldStock = stock && SHA256.hash(data:data).map { String(format:"%02x",$0) }.joined() == "1a90fe627dd028e0fa062be83a3400f8ae04bcd5c8799b110595fa13c58dd16b"
+            let legacyOverrides: Set<String> = ["start","stop","stretch","greeting"]
+            var seen = Set<String>(), selected = [PackClipSpec]()
             for spec in extra.clips {
-                guard let frames = optional[spec.id], spec.frames == frames else { continue }
-                if let pose = try? reader.validateAll([spec], manifest: m)[spec.id] {
-                    checked[spec.id] = pose
+                guard !spec.id.isEmpty, seen.insert(spec.id).inserted else { throw PackIssue("Extras · 片段名稱重複或空白") }
+                if checked[spec.id] != nil && !(oldStock && legacyOverrides.contains(spec.id)) {
+                    if stock { throw PackIssue("內建素材出現重複片段 · " + spec.id) }
+                    warn("Extras 同名片段未使用（基礎優先）：" + spec.id)
+                    continue
                 }
+                if ["sit","rise","start","stop"].contains(spec.id) && spec.loop { throw PackIssue("Extras · 過渡片段不可循環 · " + spec.id) }
+                selected.append(spec)
             }
-
-            // Existing installations may have selected the original pack. Only upgrade
-            // the exact shipped clip in memory; keep custom and damaged packs independent.
-            if let old = checked["stretch"], !old.cropped.isEmpty {
-                var digest = SHA256()
-                for bytes in old.frames { digest.update(data: bytes) }
-                digest.update(data: old.compressedMask)
-                if digest.finalize().map({ String(format:"%02x",$0) }).joined() == "bba97238a525e3e0b35222dabf7fd2e510e25a4cf6e871edb5cf895351b5fc41" {
-                    let builtin = PackReader(root: resources.appendingPathComponent("pack").resolvingSymlinksInPath().standardizedFileURL)
-                    if let fixed = try? builtin.validate(old.spec, manifest: m), fixed.cropped.isEmpty {
-                        checked["stretch"] = fixed
-                    }
-                }
+            let poses = try extraReader.validateAll(selected,manifest:m)
+            checked.merge(poses) { _, pose in pose }
+            if present(extraRoot.appendingPathComponent("release-pose.json")) {
+                if present(rootURL.appendingPathComponent("release-pose.json")) { warn("基礎 release-pose 未使用（有效 Extras 校準優先）") }
+                releaseRoot = extraRoot
             }
         }
-        if !hasPoses {
-            let extraRoot = rootURL.appendingPathComponent("Extras")
-            var isDir: ObjCBool = false
-            if FileManager.default.fileExists(atPath: extraRoot.path, isDirectory: &isDir), isDir.boolValue,
-               let extraData = try? Data(contentsOf: extraRoot.appendingPathComponent("manifest.json")),
-               let extra = try? JSONDecoder().decode(PackManifest.self, from: extraData), extra.clips.count <= 64 {
-                let extraReader = PackReader(root: extraRoot.resolvingSymlinksInPath().standardizedFileURL)
-                if let poses = try? extraReader.validateAll(extra.clips.filter { checked[$0.id] == nil }, manifest: m) {
-                    checked.merge(poses) { current, _ in current }
-                    externalGrab = checked["wriggle"] != nil
-                    hasPoses = externalGrab || checked["nuzzle"] != nil
-                    releaseRoot = extraRoot
+        hasPoses = checked["wriggle"] != nil || checked["nuzzle"] != nil
+        builtInPoses = stock && hasPoses
+        externalGrab = !stock && checked["wriggle"] != nil
+        let calibrationURL = releaseRoot.appendingPathComponent("release-pose.json")
+        if present(calibrationURL) {
+            if let bytes=try? PackReader(root:releaseRoot.resolvingSymlinksInPath().standardizedFileURL).read("release-pose.json",as:.extras),
+               let profile=try? JSONDecoder().decode(ReleasePoseProfile.self,from:bytes), profile.valid {
+                var digest=SHA256()
+                var exact=true
+                for (id,count) in [("wriggle",24),("wind",240),("settle",9)] {
+                    guard let clip=checked[id],clip.spec.frames==count,clip.spec.fps==15 else { exact=false;break }
+                    for data in clip.frames { digest.update(data:data) }
+                    digest.update(data:clip.compressedMask)
                 }
+                if exact && digest.finalize().map({String(format:"%02x",$0)}).joined()==profile.sourceDigest { releaseProfile=profile }
             }
-        }
-        if let root=releaseRoot,
-           let bytes=try? PackReader(root:root.resolvingSymlinksInPath().standardizedFileURL).read("release-pose.json",as:.extras),
-           let profile=try? JSONDecoder().decode(ReleasePoseProfile.self,from:bytes), profile.valid {
-            var digest=SHA256()
-            var exact=true
-            for (id,count) in [("wriggle",24),("wind",240),("settle",9)] {
-                guard let clip=checked[id],clip.spec.frames==count,clip.spec.fps==15 else { exact=false;break }
-                for data in clip.frames { digest.update(data:data) }
-                digest.update(data:clip.compressedMask)
-            }
-            if exact && digest.finalize().map({String(format:"%02x",$0)}).joined()==profile.sourceDigest { releaseProfile=profile }
+            if releaseProfile == nil { warn("release-pose 未使用：校準不符合實際素材或格式") }
         }
         snapshots = checked
         let first = try checked["idle"]!.decode()
@@ -580,6 +567,7 @@ final class PetPack {
         bodyScale = calibration ?? PetBodyScale()
         walkSourceSpeedPxPerSecond = measuredSpeed
         idle = first
+        assetWarning = assetNotes.joined(separator:" · ")
         cache["idle"] = idle
         lruOrder = ["idle"]
     }

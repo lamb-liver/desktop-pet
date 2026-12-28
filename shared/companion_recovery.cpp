@@ -34,11 +34,13 @@ std::string Companion::selfTest() {
     EnergySnapshot snap{"1", "prod_gf_jp", 80, 240, 160 * 360, 0};
     auto live = snap.live(0);
     if (live.current != 80) return "ERROR: energy interpolation\n";
-    const char* clips[] = {"idle", "start", "walk", "stop", "greeting", "stretch", "tuck", "look", "sit", "perch", "rise"};
-    for (auto* id : clips) {
-        pack.clip(id);
+    for (const auto& id : pack.declaredClipIDs()) {
+        const auto& decoded = pack.clip(id);
+        if (decoded.spec.id != id || decoded.images.size() != size_t(decoded.spec.frames))
+            return "ERROR: Declared clip did not decode as requested: " + id + "\n";
         if (pack.cachedClipCount() > pack.maxCachedClips) return "ERROR: LRU cache exceeded cap\n";
     }
+    o << "PASS every declared clip decoded without fallback: " << pack.specCount() << "\n";
     if (walkEaseFactor(0.04, 2) >= 0.25) return "ERROR: walk ease-in\n";
     if (stridePlaybackRate(25.3, 50.6) < 0.48 || stridePlaybackRate(25.3, 50.6) > 0.52) return "ERROR: stride rate\n";
     Gait::Turn turn{100, true};

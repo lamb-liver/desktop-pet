@@ -58,21 +58,26 @@ final class FrameStore {
     // During crossfades keep the native filtered endpoints, before scaling
     // and opacity. These are short lived and count against the same budget.
     typealias FilteredImage = (image: NSImage, inset: CGFloat)
-    private var endpoints: [(input: NSImage, output: FilteredImage, cost: Int)] = []
+    struct FilterGeometry: Equatable {
+        let size: CGSize
+        let backingScale: CGFloat
+        let divisor: Int32
+    }
+    private var endpoints: [(input: NSImage, geometry: FilterGeometry, output: FilteredImage, cost: Int)] = []
 
-    func filtered(_ input: NSImage) -> FilteredImage? {
-        guard let index = endpoints.firstIndex(where: { $0.input === input }) else { return nil }
+    func filtered(_ input: NSImage, geometry: FilterGeometry) -> FilteredImage? {
+        guard let index = endpoints.firstIndex(where: { $0.input === input && $0.geometry == geometry }) else { return nil }
         let hit = endpoints.remove(at: index)
         endpoints.append(hit)
         return hit.output
     }
 
-    func remember(_ input: NSImage, filtered: FilteredImage, cost: Int) {
+    func remember(_ input: NSImage, geometry: FilterGeometry, filtered: FilteredImage, cost: Int) {
         while !endpoints.isEmpty && (endpoints.count >= 2 || bytes + cost > Self.limit) {
             bytes -= endpoints.removeFirst().cost
         }
         if bytes + cost <= Self.limit {
-            endpoints.append((input, filtered, cost))
+            endpoints.append((input, geometry, filtered, cost))
             bytes += cost
         }
     }

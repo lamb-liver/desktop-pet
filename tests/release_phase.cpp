@@ -34,6 +34,7 @@ int main(int argc, char** argv) {
     std::filesystem::create_directories(scratch);
     std::string pack = argc > 1 ? argv[1] : "../macos/pack";
     std::string extras = argc > 2 ? argv[2] : "../macos/Extras";
+    const bool exhaustive = argc > 3 && std::string(argv[3])=="--all";
     struct StubHost : Host {
         double now = 10;
         // Non-greeting scenarios must stay outside 06–10 in every local timezone.
@@ -141,8 +142,8 @@ int main(int argc, char** argv) {
             int n=seq.spec.frames;
             if(n!=(std::string(name)=="wind"?240:24)) return fail("frame count");
             for(int phase=0;phase<n;phase++){
-           if (n==24 && phase!=0 && phase!=10 && phase!=23) continue;
-           if (n==240 && phase%24!=12 && phase!=106 && phase!=107) continue;
+           if (!exhaustive && n==24 && phase!=0 && phase!=10 && phase!=23) continue;
+           if (!exhaustive && n==240 && phase%24!=12 && phase!=106 && phase!=107) continue;
         Pt seatFrom{seat.position.midX(), seat.position.midY()};
         seat.grab(seatFrom);
         double targetX = (trials%2 ? 635 : 420);

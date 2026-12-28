@@ -1,4 +1,5 @@
 #include "win_app.hpp"
+#include <filesystem>
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     int argc = 0;
@@ -24,10 +25,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         else packW = dir + L"\\..\\macos\\pack";
     }
     if (extrasW.empty()) {
-        extrasW = packW;
-        auto slash = extrasW.find_last_of(L"\\/");
-        extrasW = (slash == std::wstring::npos ? L"." : extrasW.substr(0, slash)) + L"\\Extras";
-        if (!dirExists(extrasW)) extrasW = dir + L"\\Extras";
+        if (dirExists(packW + L"\\Extras")) extrasW = packW + L"\\Extras";
+        else if (std::filesystem::path(packW).filename()==L"pack") {
+            auto sibling = (std::filesystem::path(packW).parent_path()/L"Extras").wstring();
+            if (bundled || dirExists(sibling)) extrasW = sibling;
+        }
     }
     if (selfTest) {
         Companion pet;

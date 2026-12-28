@@ -16,21 +16,29 @@ def run(folder, valid=True, specs=29, reason=None):
 run(app/'Resources/pack')
 print('PASS standalone bundled resources and full stretch')
 import hashlib
-pack_manifest = (root/'pack'/'manifest.json').read_bytes()
-assert hashlib.sha256(pack_manifest).hexdigest() == '1a90fe627dd028e0fa062be83a3400f8ae04bcd5c8799b110595fa13c58dd16b'
-extras_meta = json.loads((root/'Extras'/'manifest.json').read_text())
-extras_ids = {clip['id']: clip for clip in extras_meta['clips']}
+base_meta=json.loads((root/'pack'/'manifest.json').read_text())
+extras_meta=json.loads((root/'Extras'/'manifest.json').read_text())
+base_ids={clip['id']:clip for clip in base_meta['clips']}
+extras_ids={clip['id']:clip for clip in extras_meta['clips']}
+assert len(base_ids)==len(base_meta['clips']) and len(extras_ids)==len(extras_meta['clips'])
+assert not set(base_ids)&set(extras_ids), 'a shipped clip must have one effective source'
+known={"start":"1f4fa86d52cdd09a3df319809335d4cd79df4680ae0bf6df070a3094a7114def","stop":"7d67e11b7b9b8bfa8b8c734a990fa8e77e991674bb7ef134b6ca4ac6458e2f88","stretch":"b8f2270ff3c8e9e48c73c8ff6d88933d8e3e4774a1ccd2c4a24cbba8b0e75b67","greeting":"b5929c459a63456730d3bd01b65c11879bb060d82b403b681c2de3d9b59738e2"}
+for cid,expected in known.items():
+    clip=base_ids[cid]; h=hashlib.sha256()
+    for rel in clip['frameFiles']+[clip['maskFile']]: h.update((root/'pack'/rel).read_bytes())
+    assert h.hexdigest()==expected, f'{cid}: approved effective bytes changed'
 for cid, frames, seated, angle in [('tilt', 36, False, 0), ('seattilt', 36, True, 35), ('twirl', 48, False, 0),
                                   ('stretch', 69, False, 0), ('greeting', 60, False, 0),
                                   ('flight', 18, True, 35), ('wriggle', 24, False, 0),
                                   ('wind', 240, False, 0), ('boot', 30, False, 0), ('leftboot', 30, False, 0)]:
-    clip = extras_ids[cid]
+    clip = base_ids.get(cid) or extras_ids[cid]
+    source = root / ('pack' if cid in base_ids else 'Extras')
     assert clip['frames'] == frames and clip['fps'] == 15
     assert clip['seated'] is seated and clip['angle'] == angle
-    assert (root/'Extras'/clip['maskFile']).is_file()
+    assert (source/clip['maskFile']).is_file()
     for rel in clip['frameFiles']:
-        assert (root/'Extras'/rel).is_file(), rel
-print('PASS pack manifest hash unchanged and Extras lists overridden clips')
+        assert (source/rel).is_file(), rel
+print('PASS unique effective clip sources and approved canonical bytes')
 with tempfile.TemporaryDirectory() as d:
     f = Path(d)/'copy'
     shutil.copytree(root/'pack', f)
@@ -42,7 +50,7 @@ with tempfile.TemporaryDirectory() as d:
         path.write_bytes(before)
     manifest = f/'manifest.json'
     saved = manifest.read_bytes()
-    # Whitespace changes the manifest digest, so only the base animations apply.
+    # An external copy without its own Extras never borrows the bundled overlays.
     manifest.write_bytes(saved.ljust(2_000_000))
     run(f,specs=12)
     manifest.write_bytes(saved.ljust(2_000_001))
@@ -83,7 +91,7 @@ with tempfile.TemporaryDirectory() as d:
     outside.rename(mask)
     moved = f.rename(f.parent/'moved')
     run(f,False)
-    run(moved)
+    run(moved,specs=12)
     print('PASS oversized manifest, external symlink and relocated pack')
     print('PASS rejected truncated PNG, mask and manifest, restored pack valid')
 m = zlib.decompress((app/'Resources/pack/masks/stretch.deflate').read_bytes(),-15)

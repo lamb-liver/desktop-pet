@@ -19,7 +19,7 @@ int main(int argc, char** argv) {
         else if (a == "--verify-seconds" && i + 1 < argc) ++i;
     }
     std::string pack = findPack(packOverride);
-    std::string extras = extrasOverride.empty() ? findExtras(pack) : extrasOverride;
+    std::string extras = extrasOverride.empty() ? findExtras(pack,packOverride.empty() && !getenv("DEREQINA_PACK")) : extrasOverride;
     if (selfTest || checkMasks) {
         Companion pet;
         if (!pet.loadPack(pack, extras)) {
@@ -79,6 +79,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     app.pet.platform = Safety::Platform::Linux;
+    app.pet.useContactClock = packOverride.empty() && extrasOverride.empty() && !getenv("DEREQINA_PACK");
     app.pet.loadPrefs(configDir() + "/settings.json");
     app.pet.loadDialoguePreferences();
     if (app.pet.packFallbackNotice) {

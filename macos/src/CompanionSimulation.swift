@@ -73,10 +73,10 @@ extension Companion3D {
         view.releasePose=nil
         view.releaseStrength=0
         if pack.hasPoses && ["wriggle","wind"].contains(source?.clip.spec.id ?? "") {
-            if next == .sitDown { releaseBridge = "settle" }
+            if next == .sitDown && pack.hasClip("settle") { releaseBridge = "settle" }
             if next == .falling, let plan=drop, plan.cause == .release {
                 let curve = Polish.landingCurve(height: Double(plan.height), impactSpeed: plan.topSpeed, scale: Double(bodyScale))
-                if curve.flightBlend >= 0.55 { releaseBridge = "flight" }
+                if curve.flightBlend >= 0.55 && pack.hasClip("flight") { releaseBridge = "flight" }
             }
         }
         if releaseBridge=="settle", !reduceMotionEnabled, let source, !source.flipped,

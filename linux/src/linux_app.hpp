@@ -1,3 +1,4 @@
+#include <filesystem>
 #pragma once
 // 德蕾琪娜 3D 0.7.7 — Linux（GTK 3 / Cairo / X11）
 #include <gtk/gtk.h>
@@ -54,18 +55,18 @@ inline std::string findPack(const std::string& overridePack) {
     std::string exe = exeDir();
     std::vector<std::string> cands = {
         exe + "/pack", exe + "/Resources/pack", exe + "/../macos/pack",
-        exe + "/../../macos/pack", std::string("macos/pack"), std::string("../macos/pack")};
-    if (const char* env = getenv("DEREQINA_PACK")) cands.insert(cands.begin(), env);
-    for (auto& c : cands) if (existsDir(c) && g_file_test((c + "/manifest.json").c_str(), G_FILE_TEST_EXISTS)) return c;
+        exe + "/../../macos/pack"};
+    if (const char* env = getenv("DEREQINA_PACK")) return env;
+    for (auto& c : cands) if (existsDir(c)) return c;
     return exe + "/../macos/pack";
 }
 
-inline std::string findExtras(const std::string& pack) {
+inline std::string findExtras(const std::string& pack, bool requireSibling = false) {
     auto slash = pack.find_last_of('/');
     std::string parent = slash == std::string::npos ? "." : pack.substr(0, slash);
-    std::vector<std::string> cands = {parent + "/Extras", exeDir() + "/Extras", exeDir() + "/../macos/Extras", "../macos/Extras"};
-    for (auto& c : cands) if (existsDir(c)) return c;
-    return parent + "/Extras";
+    if (existsDir(pack + "/Extras")) return pack + "/Extras";
+    if (std::filesystem::u8path(pack).filename() == "pack" && (requireSibling || existsDir(parent + "/Extras"))) return parent + "/Extras";
+    return {};
 }
 
 inline std::string configDir() {

@@ -74,7 +74,7 @@ public:
     std::string characterVersion;
     HitZones hitZones;
     std::vector<CharacterZone> characterZones;
-    std::string packDialogue, dialogueWarning;
+    std::string packDialogue, dialogueWarning, assetWarning;
     SpeechPolicy speech;
     static constexpr int maxCachedClips = ClipCache::capacity;
     bool hasPoses = false;
@@ -86,6 +86,11 @@ public:
     std::string error;
     std::vector<int> croppedFrames;
     int specCount() const { return int(snapshots.size()); }
+    std::vector<std::string> declaredClipIDs() const {
+        std::vector<std::string> ids;
+        for (const auto& item : snapshots) ids.push_back(item.first);
+        return ids;
+    }
     bool matchesGait(const char* id, int frames, bool loop) const {
         auto it=snapshots.find(id);
         if (it==snapshots.end()) return false;
@@ -94,6 +99,7 @@ public:
     }
     bool hasRightGait() const { return hasClip("rightstart") && hasClip("rightwalk") && hasClip("rightstop"); }
     bool hasClip(const std::string& id) const { return snapshots.count(id) != 0; }
+    std::string clipSourceDigest(const std::vector<std::string>& ids) const;
     ReleasePoseOffset releasePoseFor(const std::string& clip, int phase) const;
     int cachedClipCount();
     int stretchLimit() const;
@@ -128,7 +134,7 @@ private:
     void pumpClips();
     static bool decodeSnapshot(const Snapshot&, LoadedClip&, const std::atomic_bool* stop = nullptr);
     std::map<std::string,std::vector<ReleasePoseOffset>> releasePoses;
-    void loadReleasePoses(const std::string& root);
+    bool loadReleasePoses(const std::string& root);
     ClipCache cache;
     std::map<std::string, bool> failed;
     std::mutex mu;

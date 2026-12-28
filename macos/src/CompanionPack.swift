@@ -37,9 +37,14 @@ extension Companion3D {
         syncMenu()
     }
 
+    private func bundledURL(_ url: URL) -> Bool {
+        PetRuntime.resources?.appendingPathComponent("pack").resolvingSymlinksInPath().standardizedFileURL.path == url.resolvingSymlinksInPath().standardizedFileURL.path
+    }
+
     func rememberPack(_ url: URL) {
+        if bundledURL(url) { rememberBuiltIn(); return }
         let defaults = PetRuntime.defaults
-        if let current = pack?.rootURL.path, current != url.path {
+        if let current = pack?.rootURL.path, URL(fileURLWithPath:current).resolvingSymlinksInPath().standardizedFileURL.path != url.resolvingSymlinksInPath().standardizedFileURL.path {
             defaults.set(current, forKey: "previousPackPath")
         }
         defaults.set(url.path, forKey: "packPath")
@@ -47,6 +52,7 @@ extension Companion3D {
     }
 
     private func rememberBuiltIn() {
+        runtimePackID = nil
         let defaults = PetRuntime.defaults
         defaults.removeObject(forKey: "packPath")
         defaults.removeObject(forKey: "previousPackPath")
@@ -64,7 +70,7 @@ extension Companion3D {
             guard seen.insert(url.standardizedFileURL.path).inserted else { continue }
             do {
                 let valid = try PetPack(rootURL: url)
-                if !saved.isEmpty && current != url.path {
+                if saved.contains(where: { $0.standardizedFileURL.path == url.standardizedFileURL.path }) && current != url.path {
                     defaults.set(url.path, forKey: "packPath")
                     defaults.removeObject(forKey: "previousPackPath")
                     NSLog("已改用上次可讀的影格包")
@@ -87,22 +93,60 @@ extension Companion3D {
             do { return try PetPack(rootURL: URL(fileURLWithPath: args[i + 1])) }
             catch {
                 fputs("ERROR: \(packProblem(error))\n", stderr)
-                if testing { return nil }
+                return nil // an explicit invalid source must not silently pick another actor
             }
         }
+        let defaults = PetRuntime.defaults
         let user = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
         let legacy = [user?.appendingPathComponent("Dereqina3D/pack-pmx-0.5.11"),
                       user?.appendingPathComponent("Dereqina3D/pack")].compactMap { $0 }
-        let builtin = [PetRuntime.resources?.appendingPathComponent("pack")].compactMap { $0 }
-        let fallback = PetRuntime.defaults.bool(forKey: "preferBuiltInPack") ? builtin + legacy : legacy + builtin
-        if testing { return fallback.lazy.compactMap { try? PetPack(rootURL: $0) }.first }
-        let defaults = PetRuntime.defaults
-        if defaults.string(forKey: "packPath") == nil, currentPackId != "dereqina",
-           let entry = CharacterPackCatalog.scan().first(where: { $0.id == currentPackId && $0.problem.isEmpty }),
-           let valid = try? PetPack(rootURL: entry.url) {
-            return valid
+        let builtin = PetRuntime.resources?.appendingPathComponent("pack")
+        if testing {
+            return (builtin.map { [$0] } ?? legacy).lazy.compactMap { try? PetPack(rootURL:$0) }.first
         }
-        return initialPack(fallback: fallback)
+        let savedID = defaults.string(forKey:"pet.activePackId") ?? "dereqina"
+        let id = savedID.isEmpty ? "dereqina" : savedID
+        let saved = defaults.string(forKey:"packPath").map { URL(fileURLWithPath:$0) }
+        func staleStock(_ url: URL) -> Bool {
+            let normalized = url.resolvingSymlinksInPath().standardizedFileURL.path
+            if bundledURL(url) || legacy.contains(where:{ $0.resolvingSymlinksInPath().standardizedFileURL.path == normalized }) ||
+                normalized.hasSuffix("/桌寵.app/Contents/Resources/pack") || normalized.hasSuffix("/Dereqina3D.app/Contents/Resources/pack") { return true }
+            let resolved = URL(fileURLWithPath:normalized)
+            let contents = resolved.deletingLastPathComponent().deletingLastPathComponent()
+            guard resolved.lastPathComponent == "pack", resolved.deletingLastPathComponent().lastPathComponent == "Resources",
+                  contents.lastPathComponent == "Contents", contents.deletingLastPathComponent().pathExtension == "app",
+                  let data = try? Data(contentsOf:contents.appendingPathComponent("Info.plist")),
+                  let info = try? PropertyListSerialization.propertyList(from:data,format:nil) as? [String:Any] else { return false }
+            return info["CFBundleIdentifier"] as? String == "local.dereqina.pet3d.companion"
+        }
+        let legacyStockID = ["dereqina","pack","pack-pmx-0.5.11"].contains(id) && saved.map(staleStock) == true
+        if legacyStockID || (id == "dereqina" && (saved == nil || defaults.bool(forKey:"preferBuiltInPack"))) {
+            // Default stock always comes from the running application, not a pre-1.0 render folder.
+            if let builtin, let valid = try? PetPack(rootURL:builtin) {
+                defaults.removeObject(forKey:"packPath")
+                defaults.removeObject(forKey:"previousPackPath")
+                defaults.set(true,forKey:"preferBuiltInPack")
+                defaults.set("dereqina",forKey:"pet.activePackId")
+                return valid
+            }
+            return nil
+        }
+        if id != "dereqina" {
+            // The registered, unique installed ID wins over paths preserved from an earlier install/backup.
+            let matches = CharacterPackCatalog.scan().filter { $0.id.lowercased() == id.lowercased() }
+            if matches.count == 1, let entry = matches.first, entry.problem.isEmpty, entry.id == id,
+               let valid = try? PetPack(rootURL:entry.url), valid.characterId == id {
+                defaults.set(entry.url.path,forKey:"packPath")
+                return valid
+            }
+            // Never silently revive an old external path when a newer registered same-ID package is broken.
+            if matches.isEmpty, let saved, let valid = try? PetPack(rootURL:saved),
+               CharacterPackCatalog.listing(saved)?.id == id { return valid }
+            packMessage = "上次角色無法載入 · 本次暫用內建，保留原選擇"
+            return builtin.flatMap { try? PetPack(rootURL:$0) }
+        }
+        // Legacy explicitly selected custom packs with no modern ID keep their saved path if valid.
+        return initialPack(defaults:defaults, fallback:builtin.map {[$0]} ?? [])
     }
 
     func requestStartupPack() -> PetPack? {
@@ -186,8 +230,7 @@ extension Companion3D {
     private func verifiedID(_ candidate: PetPack, expected: PackListing?) throws -> String {
         let url = candidate.rootURL
         guard let current = CharacterPackCatalog.listing(url) else { throw PackIssue("角色包已移除或清單損壞") }
-        if expected == nil, let builtin = PetRuntime.resources?.appendingPathComponent("pack"),
-           builtin.standardizedFileURL.path == url.standardizedFileURL.path { return "dereqina" }
+        if expected == nil, bundledURL(url) { return "dereqina" }
         guard current.problem.isEmpty else { throw PackIssue(current.problem) }
         guard (expected == nil || expected?.id == current.id),
               candidate.characterId == "dereqina" || candidate.characterId == current.id else {
@@ -195,7 +238,7 @@ extension Companion3D {
         }
         let matches = CharacterPackCatalog.scan().filter { $0.id.lowercased() == current.id.lowercased() }
         if let conflict = matches.first(where: { !$0.problem.isEmpty }) { throw PackIssue(conflict.problem) }
-        if let other = matches.first, other.url.standardizedFileURL.path != url.standardizedFileURL.path {
+        if let other = matches.first, other.url.resolvingSymlinksInPath().standardizedFileURL.path != url.resolvingSymlinksInPath().standardizedFileURL.path {
             throw PackIssue(other.url.lastPathComponent + " / " + url.lastPathComponent + " · ID 重複 " + current.id)
         }
         if expected != nil && matches.isEmpty { throw PackIssue("角色包已移除") }
@@ -222,7 +265,7 @@ extension Companion3D {
                         let m = candidate.manifest
                         let alert = NSAlert()
                         alert.messageText = "改用「" + m.label + "」？"
-                        alert.informativeText = "\(m.frameWidth) × \(m.frameHeight)　\(m.fps) fps　\(m.clips.count) 段\n" + candidate.stretchNote
+                        alert.informativeText = "\(m.frameWidth) × \(m.frameHeight)　\(m.fps) fps　\(candidate.specCount) 段\n" + candidate.stretchNote
                         alert.addButton(withTitle: "使用此影格包")
                         alert.addButton(withTitle: "取消")
                         guard alert.runModalOnSettings(self.settingsWindow?.window) == .alertFirstButtonReturn, self.packCheck == ticket else { return }
@@ -230,6 +273,7 @@ extension Companion3D {
                     if restoring { self.rememberBuiltIn() }
                     else {
                         let id = try self.verifiedID(candidate, expected: selection)
+                        self.runtimePackID = nil
                         PetRuntime.defaults.set(id, forKey: "pet.activePackId")
                     }
                     self.installPack(candidate, persist: !restoring)
@@ -268,18 +312,26 @@ extension Companion3D {
         CharacterPackCatalog.ensurePacksRoot()
         guard let pack else { return }
         let id = currentPackId
-        let builtin = PetRuntime.resources?.appendingPathComponent("pack").standardizedFileURL.path
-        if pack.rootURL.standardizedFileURL.path == builtin {
-            if id != "dereqina" { rememberBuiltIn() }
+        if bundledURL(pack.rootURL) {
+            if id != "dereqina" {
+                runtimePackID = "dereqina"
+                if packMessage.isEmpty { packMessage = "本次使用內建角色 · 保留上次角色選擇" }
+            }
             return
         }
         do {
             let actual = try verifiedID(pack, expected: nil)
+            if CommandLine.arguments.contains("--pack") {
+                runtimePackID = actual
+                return
+            }
             guard id == "dereqina" || id == actual else { throw PackIssue("上次選用的角色 ID 已變更") }
             PetRuntime.defaults.set(actual, forKey: "pet.activePackId")
         } catch {
-            packMessage = packProblem(error)
-            if let builtin = startupBuiltInPack() { self.pack = builtin; PetSizes.adopt(builtin) }
+            packMessage = packProblem(error) + " · 本次暫用內建，保留原選擇"
+            if let url = PetRuntime.resources?.appendingPathComponent("pack"), let fallback = try? PetPack(rootURL:url) {
+                self.pack = fallback; PetSizes.adopt(fallback); runtimePackID = "dereqina"
+            }
         }
     }
 
@@ -367,6 +419,7 @@ extension Companion3D {
                         try files.moveItem(at:stage, to:target)
                     }
                     candidate.rootURL = target
+                    self.runtimePackID = nil
                     PetRuntime.defaults.set(item.id, forKey:"pet.activePackId")
                     self.installPack(candidate)
                     self.packMessage = "已匯入 " + item.name

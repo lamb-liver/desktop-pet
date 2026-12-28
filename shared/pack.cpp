@@ -228,6 +228,7 @@ void PetPack::adopt(PetPack& other) {
     packDialogue = std::move(other.packDialogue);
     speech = std::move(other.speech);
     dialogueWarning = std::move(other.dialogueWarning);
+    assetWarning = std::move(other.assetWarning);
     hasPoses = other.hasPoses;
     externalGrab = other.externalGrab;
     error = std::move(other.error);
@@ -257,7 +258,8 @@ bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
     speech = {};
     croppedFrames.clear();
     rootURL = packDir;
-    extrasURL = extrasDir;
+    extrasURL.clear();
+    assetWarning.clear();
     std::error_code ec;
     if (!std::filesystem::is_directory(std::filesystem::u8path(packDir), ec)) {
         error = "找不到影格包資料夾";
@@ -468,98 +470,67 @@ bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
         snapshots[spec.id] = std::make_shared<Snapshot>(std::move(snap));
     }
 
-    std::string key = sha256Hex(manBytes);
-    if (key == "1a90fe627dd028e0fa062be83a3400f8ae04bcd5c8799b110595fa13c58dd16b" && !extrasDir.empty()) {
+    // A normal external selection has no permission to borrow another character's sibling Extras.
+    // Local Extras belongs to the pack; an explicitly supplied companion directory is for the host's
+    // bundled pair or a developer's explicit --extras, not a search across installations.
+    const auto localExtras = joinPath(packDir, "Extras");
+    ec.clear();
+    const auto localStatus = std::filesystem::symlink_status(std::filesystem::u8path(localExtras), ec);
+    if (ec && ec != std::errc::no_such_file_or_directory) { error = "無法檢查 Extras 資料夾"; return false; }
+    const bool local = std::filesystem::exists(localStatus);
+    if (local && !std::filesystem::is_directory(localStatus)) { error = "Extras 必須是包內實體資料夾"; return false; }
+    extrasURL = local ? localExtras : extrasDir;
+    auto warn = [&](const std::string& note) { if (!assetWarning.empty()) assetWarning += " · "; assetWarning += note; };
+    if (!extrasURL.empty()) {
         std::vector<uint8_t> extraBytes;
-        if (!readFile(joinPath(extrasDir, "manifest.json"), extraBytes, 200000)) {
-            error = "缺少互動動作";
-            return false;
+        ec.clear();
+        if (!std::filesystem::is_directory(std::filesystem::symlink_status(std::filesystem::u8path(extrasURL), ec)) ||
+            !readFile(joinPath(extrasURL, "manifest.json"), extraBytes, 200000)) {
+            error = "Extras · 缺少或無法讀取 manifest.json"; return false;
         }
         PackManifest extra;
         std::string extraText(extraBytes.begin(), extraBytes.end());
-        if (!parseManifest(extraText, extra, error)) return false;
-        std::map<std::string, int> counts = {
-            {"gaze", 90}, {"wriggle", 24}, {"nuzzle", 32}, {"breath", 90},
-            {"start", 24}, {"stop", 18}, {"rightstart", 24}, {"rightwalk", 18},
-            {"rightstop", 18}, {"settle", 9}, {"flight", 18},
-            {"swing", 75}, {"seatpat", 24}, {"boot", 30}, {"leftboot", 30}, {"wind", 240},
-            {"stretch", 69}, {"greeting", 60}};
-        // New idle clips stay optional so an older Extras folder still loads.
-        std::map<std::string, int> optional = {{"tilt", 36}, {"seattilt", 36}, {"twirl", 48}};
-        std::set<std::string> extraIds;
-        for (auto& spec : extra.clips) extraIds.insert(spec.id);
-        if (extraIds.size() != extra.clips.size()) { error = "缺少互動動作"; return false; }
-        for (auto& kv : counts) if (!extraIds.count(kv.first)) { error = "缺少互動動作"; return false; }
+        if (!parseManifest(extraText, extra, error) || extra.schema != manifest.schema || extra.clips.size() > 64 ||
+            extra.frameWidth != manifest.frameWidth || extra.frameHeight != manifest.frameHeight ||
+            extra.maskWidth != manifest.maskWidth || extra.maskHeight != manifest.maskHeight) {
+            error = "Extras · manifest.json 格式、版本、畫布或片段數有誤"; return false;
+        }
+        const bool explicitStock = !local && characterId == "dereqina";
+        // Keep the intentionally supplied old stock pair usable, but never infer its provenance from the hash alone.
+        const bool oldStock = explicitStock && sha256Hex(manBytes)=="1a90fe627dd028e0fa062be83a3400f8ae04bcd5c8799b110595fa13c58dd16b";
+        const std::set<std::string> legacyOverrides{"start","stop","stretch","greeting"};
         Budget extraBudget;
         extraBudget.reserve(extraBytes.size(), 0);
-        for (auto& spec : extra.clips) {
-            auto need = counts.find(spec.id);
-            if (need == counts.end()) continue;
-            if (spec.frames != need->second) { error = "互動影格數錯誤"; return false; }
+        std::set<std::string> extraIds;
+        for (const auto& spec : extra.clips) {
+            if (spec.id.empty() || !extraIds.insert(spec.id).second) { error = "Extras · 片段名稱重複或空白"; return false; }
+            if (snapshots.count(spec.id) && !(oldStock && legacyOverrides.count(spec.id))) {
+                if (explicitStock) { error = "內建素材出現重複片段 · " + spec.id; return false; }
+                warn("Extras 同名片段未使用（基礎優先）：" + spec.id);
+                continue;
+            }
+            if ((spec.id=="sit" || spec.id=="rise" || spec.id=="start" || spec.id=="stop") && spec.loop) {
+                error = "Extras · 過渡片段不可循環 · " + spec.id; return false;
+            }
             Snapshot snap;
-            if (!validateClip(extrasDir, spec, manifest, extraBudget, snap, error)) return false;
+            if (!validateClip(extrasURL, spec, manifest, extraBudget, snap, error)) { error = "Extras · " + error; return false; }
             snapshots[spec.id] = std::make_shared<Snapshot>(std::move(snap));
         }
-        for (auto& spec : extra.clips) {
-            auto need = optional.find(spec.id);
-            if (need == optional.end() || spec.frames != need->second) continue;
-            Snapshot snap;
-            std::string skip;
-            if (!validateClip(extrasDir, spec, manifest, extraBudget, snap, skip)) continue;
-            snapshots[spec.id] = std::make_shared<Snapshot>(std::move(snap));
-        }
-        hasPoses = true;
-        releaseRoot = extrasDir;
-        error.clear();
+        externalGrab = !explicitStock && snapshots.count("wriggle") != 0;
+        // The stock pair retains its approved timing; all valid listed extra clips participate.
+        hasPoses = snapshots.count("wriggle") || snapshots.count("nuzzle");
+        releaseRoot = extrasURL;
+    } else {
+        externalGrab = snapshots.count("wriggle") != 0;
+        hasPoses = externalGrab || snapshots.count("nuzzle");
     }
-
-    if (!hasPoses) {
-        std::string localExtras = joinPath(packDir, "Extras");
-        ec.clear();
-        auto status = std::filesystem::symlink_status(std::filesystem::u8path(localExtras), ec);
-        if (ec && ec != std::errc::no_such_file_or_directory) {
-            error = "無法檢查 Extras 資料夾";
-            return false;
-        }
-        if (std::filesystem::exists(status)) {
-            std::vector<uint8_t> extraBytes;
-            if (!std::filesystem::is_directory(std::filesystem::u8path(localExtras), ec) ||
-                !readFile(joinPath(localExtras, "manifest.json"), extraBytes, 200000)) {
-                error = "Extras · 缺少或無法讀取 manifest.json";
-                return false;
-            }
-            PackManifest extra;
-            std::string extraText(extraBytes.begin(), extraBytes.end());
-            if (!parseManifest(extraText, extra, error) ||
-                extra.schema != manifest.schema || extra.clips.size() > 64) {
-                error = "Extras · manifest.json 格式、版本或片段數有誤";
-                return false;
-            }
-            Budget extraBudget;
-            extraBudget.reserve(extraBytes.size(), 0);
-            std::set<std::string> extraIds;
-            std::map<std::string, Snapshot> extraSnaps;
-            for (auto& spec : extra.clips) {
-                if (spec.id.empty() || !extraIds.insert(spec.id).second) {
-                    error = "Extras · 片段名稱重複或空白 · " + spec.id;
-                    return false;
-                }
-                if (snapshots.count(spec.id)) continue;
-                Snapshot snap;
-                if (!validateClip(localExtras, spec, manifest, extraBudget, snap, error)) {
-                    error = "Extras · " + error;
-                    return false;
-                }
-                extraSnaps[spec.id] = std::move(snap);
-            }
-            for (auto& kv : extraSnaps) snapshots[kv.first] = std::make_shared<Snapshot>(std::move(kv.second));
-            externalGrab = snapshots.count("wriggle") != 0;
-            hasPoses = externalGrab || snapshots.count("nuzzle");
-            releaseRoot = localExtras;
-        }
-    }
-
-    if (!releaseRoot.empty()) loadReleasePoses(releaseRoot);
+    auto profileExists = [&](const std::string& root) {
+        std::error_code check;
+        return !root.empty() && std::filesystem::exists(std::filesystem::symlink_status(std::filesystem::u8path(joinPath(root,"release-pose.json")),check));
+    };
+    if (!profileExists(releaseRoot)) releaseRoot = packDir;
+    else if (profileExists(packDir)) warn("基礎 release-pose 未使用（有效 Extras 校準優先）");
+    if (profileExists(releaseRoot) && !loadReleasePoses(releaseRoot)) warn("release-pose 未使用：校準不符合實際素材或格式");
     croppedFrames = snapshots.at("stretch")->cropped;
     LoadedClip idle;
     if (!decodeInto("idle", idle)) { error = "無法解碼 idle"; return false; }
@@ -575,32 +546,44 @@ bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
 
 // Optional author-generated calibration, bound to exact sprite+mask bytes.
 // Invalid, absent, stale or unknown packs preserve the original release path.
-void PetPack::loadReleasePoses(const std::string& root) {
+std::string PetPack::clipSourceDigest(const std::vector<std::string>& ids) const {
+    Sha256 digest;
+    for (const auto& id : ids) {
+        auto it = snapshots.find(id);
+        if (it == snapshots.end()) return {};
+        for (const auto& row : it->second->frames) digest.update(row.data(), row.size());
+        const auto& mask = it->second->compressedMask;
+        digest.update(mask.data(), mask.size());
+    }
+    return digest.hex();
+}
+
+bool PetPack::loadReleasePoses(const std::string& root) {
     std::vector<uint8_t> bytes;
-    if (!readFile(joinPath(root,"release-pose.json"), bytes, 200000)) return;
+    if (!readFile(joinPath(root,"release-pose.json"), bytes, 200000)) return false;
     try {
         Json j=parseJson(std::string(bytes.begin(),bytes.end()));
-        if(j.num("version")!=1) return;
+        if(j.num("version")!=1) return false;
         Sha256 digest;
         for(const auto& required:std::vector<std::pair<std::string,int>>{{"wriggle",24},{"wind",240},{"settle",9}}) {
             auto it=snapshots.find(required.first);
-            if(it==snapshots.end() || it->second->spec.frames!=required.second || it->second->spec.fps!=15) return;
+            if(it==snapshots.end() || it->second->spec.frames!=required.second || it->second->spec.fps!=15) return false;
             for(const auto& row:it->second->frames) digest.update(row.data(),row.size());
             const auto& mask=it->second->compressedMask;
             digest.update(mask.data(),mask.size());
         }
-        if(j.str("sourceDigest")!=digest.hex()) return;
+        if(j.str("sourceDigest")!=digest.hex()) return false;
         std::map<std::string,std::vector<ReleasePoseOffset>> ready;
         for(const auto& key:std::vector<std::pair<std::string,int>>{{"wriggle",24},{"wind",240}}) {
             auto* entries=j.get(key.first);
-            if(!entries || entries->type!=Json::ARR || int(entries->a.size())!=key.second) return;
+            if(!entries || entries->type!=Json::ARR || int(entries->a.size())!=key.second) return false;
             auto& poses=ready[key.first];
             for(const auto& entry:entries->a) {
                 ReleasePoseOffset pose;
                 if(entry.type!=Json::NUL) {
-                    if(entry.type!=Json::ARR || entry.a.size()!=8) return;
+                    if(entry.type!=Json::ARR || entry.a.size()!=8) return false;
                     for(int k=0;k<8;++k) if(entry.a[k].type!=Json::NUM || !std::isfinite(entry.a[k].n) ||
-                        std::abs(entry.a[k].n)>(k%2?0.06:0.084)) return;
+                        std::abs(entry.a[k].n)>(k%2?0.06:0.084)) return false;
                     for(int k=0;k<4;++k) pose.bands[k]={entry.a[k*2].n,entry.a[k*2+1].n};
                     pose.enabled=true;
                 }
@@ -608,7 +591,8 @@ void PetPack::loadReleasePoses(const std::string& root) {
             }
         }
         releasePoses=std::move(ready);
-    } catch(...) { releasePoses.clear(); }
+        return true;
+    } catch(...) { releasePoses.clear(); return false; }
 }
 
 ReleasePoseOffset PetPack::releasePoseFor(const std::string& clip,int phase) const {

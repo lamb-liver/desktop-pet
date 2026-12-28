@@ -158,10 +158,10 @@ void Companion::enterState(PetState next, const std::string& clip, double now, i
     releaseBridge.reset();
     releasePose={};
     if (pack.hasPoses && shown && (shown->spec.id == "wriggle" || shown->spec.id == "wind")) {
-        if (next == PetState::SitDown) releaseBridge = "settle";
+        if (next == PetState::SitDown && pack.hasClip("settle")) releaseBridge = "settle";
         if (next == PetState::Falling && drop && drop->cause == DropCause::Release) {
             auto curve = Polish::landingCurve(drop->height, drop->topSpeed, bodyScale());
-            if (curve.flightBlend >= 0.55) releaseBridge = "flight";
+            if (curve.flightBlend >= 0.55 && pack.hasClip("flight")) releaseBridge = "flight";
         }
     }
     if(releaseBridge=="settle" && !motionReduced() && shown && !shownFlip)

@@ -38,7 +38,9 @@ packs/my-character/
 
 右行動作 `rightstart`、`rightwalk`、`rightstop` 齊全才使用原生右行。少任何一段就整組鏡像左行，與有無 `wriggle` 或 `nuzzle` 無關。其他互動動作如 `wind`、`swing`、`nuzzle`、`seatpat`、`gaze`／`breath` 依實際提供的片段啟用，不因為某個角色 ID 或一段動作存在就假設其他片段也存在。
 
-外部角色包內的 `Extras/manifest.json` 只補充基礎 manifest 未定義的片段，同名時基礎清單優先。程式自帶的內建 sibling Extras 則只在基礎清單位元完全相符時套用既有覆寫。需要釋放姿勢校準時放在所屬 Extras 下；校準與來源影格及遮罩綁定，不得混用舊資料。
+外部角色只會讀自己的 `Extras/manifest.json`；不會因為清單相同而借用內建素材。同名時舊外部包仍以 base 為準，但會顯示未使用的 Extras 片段；正式發行包禁止重複 ID 或未引用檔案。內建 `pack` 和同批隨附 `Extras` 各有唯一片段來源，只有明確配對的舊版內建清單可沿用原先覆寫。
+
+`release-pose.json` 校準與實際生效影格及遮罩綁定；失效會安全退回原放手動畫並提示，而非使用舊數值。Extras 中的重複座標欄位必須與主包一致。`file` 是歷史渲染來源標記，實際播放使用 `frameFiles` 與 `maskFile`；`physicsMode`、`sizesPt` 保留給舊包識別，不覆寫全域大小選擇。
 
 ## manifest.json
 

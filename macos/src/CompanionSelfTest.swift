@@ -80,6 +80,13 @@ extension Companion3D {
         precondition(followAllSpaces != origFollow)
         followAllSpaces = origFollow
 
+        // An idle fallback must never be counted as a successful advertised clip.
+        for id in pack.declaredClipIDs {
+            let decoded = pack.clip(id)
+            precondition(decoded.spec.id == id && decoded.images.count == decoded.spec.frames,
+                         "Declared clip did not decode as requested: \(id)")
+        }
+        print("PASS every declared clip decoded without fallback: \(pack.specCount)")
         let rssMB = residentProcessRSSMB()
         print(String(format: "PASS DesktopPet standalone self-test (specs=%d, cached=%d/%d, rssMB=%.1f, seatYFrac=%.4f, footYFrac=%.4f)", pack.specCount, pack.cachedClipCount, pack.maxCachedClips, rssMB, pack.manifest.seatYFrac, pack.manifest.footYFrac))
     }

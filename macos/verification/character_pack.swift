@@ -4,11 +4,12 @@ import zlib
 func characterPackChecks() throws {
     let packRoot = URL(fileURLWithPath: CommandLine.arguments[1])
     let manifest = try Data(contentsOf: packRoot.appendingPathComponent("manifest.json"))
-    let hash = SHA256.hash(data: manifest).map { String(format: "%02x", $0) }.joined()
-    check(hash == "1a90fe627dd028e0fa062be83a3400f8ae04bcd5c8799b110595fa13c58dd16b", "builtin manifest hash unchanged")
+    let baseManifest = try JSONDecoder().decode(PackManifest.self,from:manifest)
+    let extraManifest = try JSONDecoder().decode(PackManifest.self,from:Data(contentsOf:packRoot.deletingLastPathComponent().appendingPathComponent("Extras/manifest.json")))
+    check(Set(baseManifest.clips.map(\.id)).isDisjoint(with:Set(extraManifest.clips.map(\.id))),"one canonical source per bundled clip")
 
     let builtin = try PetPack(rootURL: packRoot)
-    for (pack,expected) in [(builtin,199),(try PetPack(rootURL:packRoot.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("packs/phoenix-fantasy")),257)] {
+    for (pack,expected) in [(builtin,230),(try PetPack(rootURL:packRoot.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("packs/phoenix-fantasy")),257)] {
         verifyWalkClock(pack)
         let count = ["wriggle","wind"].reduce(0) { n,id in
             n + (0..<(id=="wind" ? 240:24)).filter { pack.releasePose(id,$0) != nil }.count
@@ -185,8 +186,17 @@ func characterPackChecks() throws {
     try """
     {"id":"dereqina","hitZones":{"standHeadY":0.765,"seatHeadY":0.57,"standBeretY":0.80,"seatBeretY":0.63,"standShoeY":0.28,"seatShoeY":0.30,"shoulderY":0.42,"shoulderX":0.089}}
     """.write(to: legacy.appendingPathComponent("character.json"), atomically: true, encoding: .utf8)
+    let isolated = try PetPack(rootURL: legacy)
+    check(isolated.specCount == 12 && !isolated.hasClip("wind") && !isolated.builtInPoses,"copied manifest cannot borrow bundled Extras")
+    check(isolated.bodyScale.heightCm == 0, "legacy scale is not inferred from canvas")
+    let oldIdle = isolated.frameData("idle",at:0)
+    let idleFile = legacy.appendingPathComponent("frames/idle/000.png")
+    try Data(contentsOf:legacy.appendingPathComponent("frames/walk/000.png")).write(to:idleFile)
+    let reloaded = try PetPack(rootURL:legacy)
+    check(reloaded.frameData("idle",at:0) != oldIdle && isolated.frameData("idle",at:0) == oldIdle,"same-path reload uses new bytes; old snapshot remains stable")
+    try Data(contentsOf:packRoot.appendingPathComponent("frames/idle/000.png")).write(to:idleFile)
+    try FileManager.default.copyItem(at:packRoot.deletingLastPathComponent().appendingPathComponent("Extras"),to:legacy.appendingPathComponent("Extras"))
     let old = try PetPack(rootURL: legacy)
-    check(old.bodyScale.heightCm == 0, "legacy scale is not inferred from canvas")
     for id in ["stretch", "greeting", "wind", "settle"] {
         let a = builtin.clip(id), b = old.clip(id)
         check(a.spec.frames == b.spec.frames && a.mask == b.mask, "effective Extras clip unchanged: \(id)")
@@ -274,6 +284,15 @@ func characterPackChecks() throws {
     }
     var meta = try JSONSerialization.jsonObject(with: Data(contentsOf:square.appendingPathComponent("manifest.json"))) as! [String:Any]
     var wriggle = (meta["clips"] as! [[String:Any]])[0]
+    meta["clips"] = [wriggle]
+    let extraManifestURL = extra.appendingPathComponent("manifest.json")
+    try JSONSerialization.data(withJSONObject:meta).write(to:extraManifestURL)
+    let duplicate = try PetPack(rootURL:square)
+    check(duplicate.specCount==12 && duplicate.assetWarning.contains("idle"),"legacy duplicate warned; base wins")
+    try Data("{not-json".utf8).write(to:extraManifestURL)
+    check((try? PetPack(rootURL:square)) == nil,"present malformed Extras rejected consistently")
+    try FileManager.default.removeItem(at:extraManifestURL)
+    check((try? PetPack(rootURL:square)) == nil,"present Extras needs manifest")
     for bits in 0..<8 {
         for other in ["","wriggle","nuzzle"] {
             var ids = other.isEmpty ? [] : [other]
@@ -372,6 +391,11 @@ func characterPackChecks() throws {
     check(p.currentPackId == "phoenix-fantasy" && p.pack.rootURL.lastPathComponent == p.currentPackId,
           "live switch after import: " + p.packMessage)
     let importedPack = p.pack!
+    prefs.set(root.appendingPathComponent("old-Fio-location").path,forKey:"packPath")
+    let resolved = p.loadStartupPack()
+    let persisted = prefs.string(forKey:"packPath").map { URL(fileURLWithPath:$0).resolvingSymlinksInPath().standardizedFileURL.path }
+    let actual = importedPack.rootURL.resolvingSymlinksInPath().standardizedFileURL.path
+    check(resolved?.rootURL.resolvingSymlinksInPath().standardizedFileURL.path == actual && persisted == actual,"installed ID resolves stale path to actual new package")
     let listing = CharacterPackCatalog.scan()
     check(listing.count == 1 && listing[0].title == importedPack.characterName &&
           listing[0].detail.contains(String(cString:petAppVersion())), "menu names and explicit release")

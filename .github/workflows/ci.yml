@@ -189,6 +189,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
+      - name: Validate actual effective asset references and calibration
+        run: python3 tools/character-export/audit_effective_pack.py
       - name: Regression tests for release validation
         run: python3 .github/scripts/test_release_bundle.py
       - name: Package all registered optional characters

@@ -310,6 +310,7 @@ final class Companion3D: NSObject, NSApplicationDelegate {
 
     var packCheck: UUID?
     var packMessage = ""
+    var runtimePackID: String? // transient fallback or explicit command-line choice; do not overwrite saved selection
     var packDialogueWarning = ""
     var packJob: DispatchWorkItem?
 
