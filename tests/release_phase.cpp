@@ -190,6 +190,26 @@ int main(int argc, char** argv) {
                 trials++;
             }
         }
+        if (seat.pack.externalGrab) {
+            for (double fade : {.25,.75}) for (bool wind : {false,true}) {
+                Pt from{seat.position.midX(),seat.position.midY()}; seat.grab(from);
+                const double x=seat.sitPoint().x<520?635:420;
+                Pt pointer{x-seat.panelW()*seat.pack.manifest.sitXFrac+seat.held->x,
+                           640-seat.panelH()*seat.pack.manifest.seatYFrac+seat.held->y};
+                seat.drag(pointer);
+                const auto a=seat.pack.acquire(wind?"wind":"wriggle"), b=seat.pack.acquire(wind?"wriggle":"wind");
+                const int ia=wind?7*24+12:12, ib=wind?12:7*24+12;
+                seat.setSample(a,ia,false); seat.prevShown=b;seat.prevIndex=ib;seat.prevFlip=false;
+                seat.crossfade=fade;seat.crossfadeDuration=.09;seat.crossfadeElapsed=.09*fade;
+                auto expected=seat.pack.releasePoseFor(fade<.5?b->spec.id:a->spec.id,fade<.5?ib:ia);
+                seat.release(1,pointer);
+                if(seat.state!=PetState::SitDown || seat.prevShown || seat.releasePose.enabled!=expected.enabled) { fprintf(stderr,"blend fade=%g wind=%d state=%d previous=%d expected=%d actual=%d held=%d position=(%g,%g) pointer=(%g,%g)\n",fade,wind,int(seat.state),bool(seat.prevShown),expected.enabled,seat.releasePose.enabled,bool(seat.held),seat.position.x,seat.position.y,pointer.x,pointer.y); return fail("blended release dominant sample"); }
+                for(size_t i=0;i<4;i++) if(std::abs(seat.releasePose.bands[i].x-expected.bands[i].x)>1e-9 || std::abs(seat.releasePose.bands[i].y-expected.bands[i].y)>1e-9) return fail("blended release exact calibration");
+                for(int t=0;t<165 && seat.state!=PetState::Perched;++t){seatHost.now+=1./60;seat.tick();}
+                if(seat.state!=PetState::Perched) return fail("blended release reaches perch");
+            }
+            puts("PASS four in-blend releases use exact dominant samples");
+        }
         printf("%s PASS %d release phases, settle/0..8 sit/9..35 perch/",seat.pack.characterId.c_str(),trials);
         for(auto i:perches) printf("%d ",i);
         printf(" warped=%d\n",warped);

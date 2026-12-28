@@ -6,6 +6,9 @@
 
 int main() {
     using namespace DesktopLayout;
+    assert(heldVariantChanged("wind",20,"wind",7*24+20));
+    assert(!heldVariantChanged("wind",20,"wind",21));
+    assert(heldVariantChanged("wind",20,"wriggle",20));
     // Synthetic idle silhouette. The wings rise above the head and fill
     // most of the width, while only crown-to-sole distance drives size.
     uint8_t mask[64][128] = {};

@@ -79,6 +79,9 @@ do {
         check(s.grip == nil && s.angle == 0, "release resets grip")
     }
 }
+check(CompanionSchedule.heldVariantChanged("wind",20,"wind",7*24+20),"wind direction transition")
+check(!CompanionSchedule.heldVariantChanged("wind",20,"wind",21),"same direction phase does not restart blend")
+check(CompanionSchedule.heldVariantChanged("wind",20,"wriggle",20),"wind to wriggle transition")
 print("PASS suspended grip, reversal, timing, inverse mask and release")
 
 // Exercise the controller, not only the frame sampler. A deliberately slow

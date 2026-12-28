@@ -278,13 +278,19 @@ void Companion::updateHeldPose(double now) {
             const double f = pack.externalGrab ? t + 0.003 : std::min(t, 2.4) + std::max(0.0, t - 2.4) * 0.36;
             const int period = level >= 0 ? 24 : c.spec.frames;
             const int index = std::max(0, level) * 24 + int(std::fmod(f * c.spec.fps, period));
-            if (!shown || (shown->spec.id != "wriggle" && shown->spec.id != "wind")) {
-                prevShown = shown;
-                prevIndex = shownIndex;
-                prevFlip = shownFlip;
+            const bool entering = !shown || !heldClip(shown->spec.id);
+            const bool variant = pack.externalGrab && shown && heldVariantChanged(shown->spec.id, shownIndex, c.spec.id, index);
+            if (entering || variant) {
+                // Do not restart for ordinary phase changes. Reversal during a blend
+                // starts from the dominant held sample, not two mixed silhouettes.
+                if (!(variant && prevShown && heldClip(prevShown->spec.id) && crossfade < 0.5)) {
+                    prevShown = shown;
+                    prevIndex = shownIndex;
+                    prevFlip = shownFlip;
+                }
                 crossfade = 0;
                 crossfadeElapsed = 0;
-                crossfadeDuration = motionReduced() ? 0 : 0.12;
+                crossfadeDuration = motionReduced() ? 0 : (variant ? 0.09 : 0.12);
             }
             setSample(cHandle, index, false);
         }
@@ -314,6 +320,13 @@ void Companion::release(int clicks, Pt p) {
     if (!held) return;
     auto shownPreview = preview;
     if (p.x != lastPointer.x || p.y != lastPointer.y) drag(p);
+    // Calibrated release poses are bound to exact samples, never a blended image.
+    if (dragged && pack.externalGrab && shown && prevShown && heldClip(shown->spec.id) && heldClip(prevShown->spec.id)) {
+        if (crossfade < .5) setSample(prevShown, prevIndex, prevFlip);
+        prevShown.reset();
+        crossfade = 1;
+        crossfadeElapsed = crossfadeDuration;
+    }
     held.reset();
     // The shown preview is copied above for release validation only. It is
     // never a persistent decoration of the seated/standing sprite.

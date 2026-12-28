@@ -12,6 +12,11 @@
 // host tests can exercise easing, hysteresis, springs, petting and the
 // behaviour scheduler without a windowing toolkit.
 
+inline bool heldClip(const std::string& id) { return id=="wriggle" || id=="wind"; }
+inline bool heldVariantChanged(const std::string& before, int beforeIndex, const std::string& after, int afterIndex) {
+    return heldClip(before) && heldClip(after) && (before!=after || (before=="wind" && beforeIndex/24!=afterIndex/24));
+}
+
 inline double smooth01(double u) {
     u = clampd(u, 0, 1);
     return u * u * (3 - 2 * u);

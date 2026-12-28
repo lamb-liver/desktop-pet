@@ -57,6 +57,7 @@ extension Companion3D {
 
     func grab(_ point: CGPoint, clicks: Int? = nil) {
         guard status.interactive, !passThrough else { return }
+        heldBlendStart = nil
         view.releasePose=nil
         view.releaseStrength=0
         cancelPendingTurn()
@@ -177,6 +178,7 @@ extension Companion3D {
         updatePreview(now: now, pointer: lastPointer)
         speakHeld(now: now)
         if reduceMotionEnabled {
+            if pack.externalGrab { heldBlendStart = nil; view.endBlend() }
             sway = DragSway()
             view.dragTiltDeg = 0
             return
@@ -193,20 +195,31 @@ extension Companion3D {
             if c.spec.id == name {
                 let index = CompanionSchedule.heldFrame(time: t, fps: c.spec.fps,
                     frames: c.spec.frames, level: wind ? level : nil, external: pack.externalGrab)
-                let switching = !["wind","wriggle"].contains(view.sample?.clip.spec.id ?? "")
-                let fromSeat = switching && ["perch","swing","seatpat","seattilt","sit"].contains(view.sample?.clip.spec.id ?? "")
-                if switching {
+                let old = view.sample
+                let switching = !CompanionSchedule.isHeldClip(old?.clip.spec.id ?? "")
+                let fromSeat = switching && ["perch","swing","seatpat","seattilt","sit"].contains(old?.clip.spec.id ?? "")
+                let variant = pack.externalGrab && old.map { CompanionSchedule.heldVariantChanged($0.clip.spec.id,$0.index,name,index) } == true
+                if switching || variant {
                     if fromSeat {
                         // Seat to held is a large pose change. Cut, do not blend two bodies.
-                        view.endBlend()
+                        view.endBlend(); heldBlendStart = nil
                     } else {
-                        view.previousSample = view.sample
-                        view.prevImage = view.currentImage
-                        view.prevFlipX = view.flipX
+                        let outgoing = variant && view.blend < 0.5 &&
+                            CompanionSchedule.isHeldClip(view.previousSample?.clip.spec.id ?? "") ? view.previousSample : old
+                        view.previousSample = outgoing
+                        view.prevImage = outgoing.map { $0.clip.images[$0.index] }
+                        view.prevFlipX = outgoing?.flipped ?? false
+                        if pack.externalGrab { heldBlendStart = now; heldBlendDuration = variant ? 0.09 : 0.12 }
                     }
                 }
                 view.setFrameSample(DisplaySample(clip:c,index:index,flipped:false))
-                if view.prevImage != nil && t < 0.12 { view.crossfadeAlpha = CGFloat(t/0.12) }
+                if pack.externalGrab {
+                    if let start = heldBlendStart, view.prevImage != nil {
+                        let u = max(0,min(1,(now-start)/heldBlendDuration))
+                        if u < 1 { view.crossfadeAlpha = CGFloat(u*u*(3-2*u)) }
+                        else { heldBlendStart = nil; view.endBlend() }
+                    } else { view.endBlend() }
+                } else if view.prevImage != nil && t < 0.12 { view.crossfadeAlpha = CGFloat(t/0.12) }
                 else { view.endBlend() }
             }
         }
@@ -231,6 +244,7 @@ extension Companion3D {
         if point != lastPointer { drag(point) }
         let consumed = interaction.wonStroke || interaction.moved
         held = nil
+        heldBlendStart = nil // keep the current dominant sample for enterState release calibration
         let now = PetRuntime.uptime()
         interaction.finish(at:now)
         previousTime = now

@@ -117,6 +117,8 @@ final class Companion3D: NSObject, NSApplicationDelegate {
 
     var liftTime = 0.0
     var lastGrabUpdate = 0.0
+    var heldBlendStart: Double?
+    var heldBlendDuration = 0.12
 
     var gazeReference:CGPoint?
 

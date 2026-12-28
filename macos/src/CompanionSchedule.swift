@@ -48,6 +48,11 @@ enum CompanionSchedule {
 
     private static let frameTolerance = 0.003
 
+    static func isHeldClip(_ id: String) -> Bool { id == "wriggle" || id == "wind" }
+    static func heldVariantChanged(_ old: String, _ oldIndex: Int, _ next: String, _ nextIndex: Int) -> Bool {
+        isHeldClip(old) && isHeldClip(next) && (old != next || (old == "wind" && oldIndex/24 != nextIndex/24))
+    }
+
     // An external pack authors its held loop at the declared rate. Only the
     // bundled loop has a second, slower performance after the initial reaction.
     static func heldFrame(time: Double, fps: Double, frames: Int, level: Int?, external: Bool) -> Int {
