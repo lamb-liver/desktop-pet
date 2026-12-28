@@ -278,6 +278,9 @@ void setTransparent(HWND hwnd, bool pass) {
     LONG next = pass ? (ex | WS_EX_TRANSPARENT) : (ex & ~WS_EX_TRANSPARENT);
     if (next != ex) SetWindowLongW(hwnd, GWL_EXSTYLE, next);
 }
+void WinHost::cancelCapture() {
+    if (app->panel && GetCapture() == app->panel) ReleaseCapture();
+}
 void WinHost::setPassThrough(bool pass) {
     app->pass = pass;
     setTransparent(app->panel, pass);

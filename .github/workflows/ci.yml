@@ -15,6 +15,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  character-dialogue:
+    name: Three-character dialogue and Windows bubble metrics
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile probes and test isolated ZIP imports
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $out = 'dialogue-build'
+          New-Item -ItemType Directory $out | Out-Null
+          $tools = 'tools/character-export'
+          $objects = foreach ($file in Get-ChildItem shared/*.cpp) {
+            $o = "$out/$($file.BaseName).o"
+            g++ -std=c++17 -O1 -Ishared -c "shared/$($file.Name)" -o $o
+            $o
+          }
+          g++ -std=c++17 -O1 -Ishared windows/tests/host_tests.cpp @objects -static -lpsapi -o "$out/host.exe"
+          g++ -std=c++17 -O1 "$tools/pack_switch.test.cpp" @objects -static -lpsapi -o "$out/pack_switch.exe"
+          g++ -std=c++17 -O1 "$tools/dialogue_rules.test.cpp" "$out/pack.o" -static -o "$out/dialogue_rules.exe"
+          g++ -std=c++17 -O1 "$tools/bubbles_win.test.cpp" -static -lgdi32 -luser32 -o "$out/bubbles_win.exe"
+          python -B "$tools/check_dialogue.py" $out
+
   macos:
     name: macOS
     runs-on: macos-15
@@ -73,8 +98,19 @@ jobs:
           gcc -O2 -o tests/xprobe tests/xprobe.c -lX11
           gcc -O2 -o tests/fakewin tests/fakewin.c -lX11
           bash tests/smoke_x11.sh
+          grep -q 'corner probe .*passthrough=yes' /tmp/dereqina-smoke/report.txt
           grep -q 'body probe hit pet=1' /tmp/dereqina-smoke/report.txt
           grep -q 'pet exit code 0' /tmp/dereqina-smoke/report.txt
+      - name: Retain isolated X11 smoke evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-x11-smoke
+          path: |
+            /tmp/dereqina-smoke/report.txt
+            /tmp/dereqina-smoke/pet.err
+            /tmp/dereqina-smoke/shot_*.png
+          if-no-files-found: ignore
       - name: Package tarball
         run: |
           set -eu
@@ -127,7 +163,7 @@ jobs:
 
   release-candidate:
     name: Verify release payloads
-    needs: [macos, linux, windows]
+    needs: [macos, linux, windows, character-dialogue]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

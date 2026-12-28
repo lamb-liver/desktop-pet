@@ -1,0 +1,42 @@
+[
+  {
+    "name": "face",
+    "action": "click",
+    "dialogue": "face"
+  },
+  {
+    "name": "head",
+    "action": "headPat",
+    "dialogue": "head"
+  },
+  {
+    "name": "leftShoe",
+    "action": "click",
+    "dialogue": "leftShoe"
+  },
+  {
+    "name": "rightShoe",
+    "action": "click",
+    "dialogue": "rightShoe"
+  },
+  {
+    "name": "shoulder",
+    "action": "click",
+    "dialogue": "shoulder"
+  },
+  {
+    "name": "leftWing",
+    "action": "click",
+    "dialogue": "wing"
+  },
+  {
+    "name": "rightWing",
+    "action": "click",
+    "dialogue": "wing"
+  },
+  {
+    "name": "coat",
+    "action": "click",
+    "dialogue": "coat"
+  }
+]

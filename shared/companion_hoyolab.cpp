@@ -58,10 +58,9 @@ bool Companion::linkHoYoLAB(const std::string& role, const std::string& server, 
                 hoyolabServer = selectedServer;
                 hoyolabError.clear();
                 energyOffline = energyAuthExpired = false;
-                lastEnergyOkAt = host->unixNow();
-                nextPoll = lastEnergyOkAt + 600;
-                energy = EnergySnapshot{role, selectedServer, note.current, note.max, note.restore, lastEnergyOkAt};
-                wasFull.reset();
+                const double fetchedAt = host->unixNow();
+                nextPoll = fetchedAt + 600;
+                energy = EnergySnapshot{role, selectedServer, note.current, note.max, note.restore, fetchedAt};
                 energyAnnouncedFull = false;
                 savePrefs();
                 // Migration: the new record replaces the two old entries in one
@@ -96,7 +95,6 @@ bool Companion::unlinkHoYoLAB() {
     hoyolabLinked = false;
     hoyolabRole.clear();
     energy.reset();
-    wasFull.reset();
     hoyolabError.clear();
     std::string deletionError;
     bool allDeleted = true;
@@ -126,6 +124,8 @@ void Companion::refreshHoYoLAB(bool force) {
     nextPoll = now + 600;
     std::string uid, token;
     if (!readCredentials(*this, uid, token)) {
+        energyAuthExpired = true;
+        energyOffline = false;
         hoyolabError = "找不到有效的登入憑證，請重新連動 HoYoLAB。";
         return;
     }
@@ -136,14 +136,13 @@ void Companion::refreshHoYoLAB(bool force) {
         fetching = false;
         if (!ok) {
             hoyolabError = err;
-            energyOffline = err.find("登入") == std::string::npos;
             energyAuthExpired = err.find("登入") != std::string::npos || err.find("憑證") != std::string::npos;
+            energyOffline = !energyAuthExpired;
             return;
         }
         hoyolabError.clear();
         energyOffline = false;
         energyAuthExpired = false;
-        lastEnergyOkAt = host->unixNow();
         EnergySnapshot snap;
         snap.role = hoyolabRole;
         snap.server = hoyolabServer;
@@ -174,9 +173,7 @@ std::string Companion::hoyolabStatus(bool compact) const {
     std::ostringstream o;
     o << "電量 " << live.current << "/" << live.max;
     auto freshness = energyFreshness();
-    bool confirmedFull = live.current >= live.max &&
-        (Polish::snapshotConfirmedFull(*energy) || freshness == Polish::EnergyFreshness::Synced);
-    if (confirmedFull && freshness != Polish::EnergyFreshness::Offline && freshness != Polish::EnergyFreshness::Stale)
+    if (Polish::mayAnnounceFull(*energy, host->unixNow(), freshness, false))
         o << " · 已回滿";
     else if (live.current >= live.max) o << " · 推算已滿，待同步確認";
     else if (!live.secondsToFull) o << " · 回滿時間未知";

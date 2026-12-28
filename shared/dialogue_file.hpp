@@ -61,11 +61,6 @@ inline bool validUtf8(const std::string& s) {
     return true;
 }
 
-inline bool loadPackDialogue(Rules::Dialogue& dialogue, const std::string& rows) {
-    dialogue.packDefault = rows;
-    return !rows.empty();
-}
-
 inline bool load(Rules::Dialogue& dialogue, const fs::path& path, std::string* issue = nullptr) {
     if (issue) {
         std::error_code ec;

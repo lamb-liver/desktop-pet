@@ -30,36 +30,13 @@ func edgeApproachFactor(remainingToEdge: Double, panelW: Double) -> Double {
     return 0.18 + 0.82 * smooth01((remainingToEdge - 4) / (span - 4))
 }
 
-struct TurnGate {
-    var facingLeft = false
-    var pending = false
-    var pendingLeft = false
-    var settle = 0.0
-    var settleNeed = 0.22
-    mutating func request(wantLeft: Bool, dt: Double) -> Bool {
-        if wantLeft == facingLeft {
-            pending = false
-            settle = 0
-            return true
-        }
-        if !pending || pendingLeft != wantLeft {
-            pending = true
-            pendingLeft = wantLeft
-            settle = 0
-        }
-        settle += max(0, dt)
-        if settle >= settleNeed {
-            facingLeft = wantLeft
-            pending = false
-            settle = 0
-            return true
-        }
-        return false
-    }
-    mutating func snap(_ left: Bool) {
-        facingLeft = left
-        pending = false
-        settle = 0
+struct TurnDelay {
+    private(set) var remaining = 0.0
+    mutating func start() { remaining = 0.22 }
+    mutating func cancel() { remaining = 0 }
+    mutating func advance(_ dt: Double) -> Bool {
+        remaining = max(0, remaining - dt)
+        return remaining == 0
     }
 }
 
@@ -338,24 +315,16 @@ struct GlanceWatch {
     }
 }
 
-func midWalkPauseChance(mood: Mood, cyclesDone: Int, cyclesLeft: Int) -> Double {
-    _ = mood
-    _ = cyclesDone
-    _ = cyclesLeft
-    // Random mid-walk stops made short strolls abort and broke walk verification.
-    return 0
-}
-
 func runMotionSelfTest() {
     precondition(walkEaseFactor(elapsed: 0.04, remaining: 2) < 0.25, "walk ease-in should start slow")
     precondition(walkEaseFactor(elapsed: 0.40, remaining: 2) > 0.98, "walk cruise after ease-in")
     precondition(walkEaseFactor(elapsed: 1.2, remaining: 0.05) < 0.30, "walk ease-out near goal")
     precondition(abs(stridePlaybackRate(horizontalSpeed: 25.3, cruiseSpeed: 50.6) - 0.5) < 0.02, "stride rate tracks speed")
     precondition(stridePlaybackRate(horizontalSpeed: 8.1, cruiseSpeed: 50.6) < 0.20, "stride follows slow ground speed")
-    precondition(midWalkPauseChance(mood: .playful, cyclesDone: 2, cyclesLeft: 2) == 0, "walks are not randomly aborted")
-    var gate = TurnGate()
-    precondition(gate.request(wantLeft: true, dt: 0.05) == false, "turn waits for settle")
-    precondition(gate.request(wantLeft: true, dt: 0.20) == true && gate.facingLeft, "turn completes after settle")
+    var delay = TurnDelay()
+    delay.start()
+    precondition(!delay.advance(0.05), "turn waits for settle")
+    precondition(delay.advance(0.20), "turn completes after settle")
     var gaze = GazeHysteresis()
     precondition(gaze.observe(0.02) == 0, "gaze deadzone holds center")
     precondition(gaze.observe(-0.20) == -1, "gaze commits left")

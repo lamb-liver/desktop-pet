@@ -257,6 +257,51 @@ func checkDialogue() throws {
           "hint keeps glyph padding")
     let file = PetRuntime.resources!.appendingPathComponent("dialogue.inc")
     var dialogue = Dialogue(source: try String(contentsOf: file, encoding: .utf8))
+    // Load only the dialogue resources. No draft pack, geometry or settings are installed.
+    let repo = file.deletingLastPathComponent().deletingLastPathComponent()
+    let fio = PetPack.loadPackDialogue(repo.appendingPathComponent("packs/phoenix-fantasy/dialogue.json"))
+    let draft = PetPack.loadPackDialogue(repo.appendingPathComponent(
+        "tools/character-export/drafts/remielle-shadow-pool/dialogue.json"))
+    check(!fio.0.isEmpty && !fio.1.enabled && draft.1.oncePerPhase &&
+          draft.1.specialRows.count == 10, "dialogue profiles are isolated")
+    let fixture = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+    defer { try? FileManager.default.removeItem(at: fixture) }
+    let invalid: [String: Any] = [
+        "_delivery": ["version": 1, "specialPercent": 10],
+        "lines": [["event": "head", "text": "valid"],
+                  ["event": "head", "text": "bad|field", "special": true],
+                  ["event": "bad|event", "text": "invalid"],
+                  ["event": "bad\tkey", "text": "invalid"],
+                  ["event": "head", "text": "bad\u{2028}split", "special": true],
+                  ["event": "head", "text": "bad\u{0085}split"]]
+    ]
+    try JSONSerialization.data(withJSONObject: invalid).write(to: fixture)
+    let loaded = PetPack.loadPackDialogue(fixture)
+    check(loaded.0 == "head|*|valid" && loaded.1.specialRows.isEmpty, "pack dialogue delimiter and newline round-trip")
+    var probe = dialogue
+    let screen = CGRect(x:-1280, y:-360, width:1280, height:720)
+    for (rows,policy) in [("",SpeechPolicy()), fio, draft, fio, ("",SpeechPolicy())] {
+        probe.usePackDefault(rows, builtin:rows.isEmpty, events:[], policy:policy)
+        check(probe.oncePerPhase == policy.enabled, "no policy leak on switch")
+        check((probe.candidate("head",hour:12,now:10,voiceRoll:99) == nil) == policy.enabled,
+              "per-pack voice rate")
+        for row in probe.template.split(whereSeparator: { $0.isNewline }) where !row.hasPrefix("#") {
+            let fields = row.split(separator:"|")
+            check(fields.count == 3, "dialogue row")
+            let event = String(fields[0])
+            let notice = ["water","rest","full","zzzBattery"].contains(event)
+            let text = ["full","zzzBattery"].contains(event) ? "絕區零電量已回滿（240/240）" : String(fields[2])
+            let width = PetHintView.width(for:text, dialogue:!notice, showsGlyph:false)
+            let height = (text as NSString).size(withAttributes:[.font:PetHintView.font(dialogue:!notice)]).height
+            check(height <= 30, "single line height")
+            for size: CGFloat in [108,144,216] {
+                let pet = CGRect(x:screen.midX-size/2, y:screen.minY, width:size, height:size*1.2)
+                check(Dialogue.origin(pet:pet, size:CGSize(width:width,height:30),
+                                      area:screen, toolbar:nil) != nil, "room for dialogue")
+            }
+        }
+        probe.shown("previous",now:10)
+    }
     let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try Data(dialogue.template.utf8).write(to: url, options: .withoutOverwriting)
     defer { try? FileManager.default.removeItem(at: url) }

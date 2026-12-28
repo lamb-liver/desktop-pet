@@ -58,20 +58,6 @@ inline bool packFolderReady(const std::filesystem::path& dir) {
            std::filesystem::is_regular_file(dir / "manifest.json", error);
 }
 
-inline bool validateCharacterPack(const std::string& packDir, const std::string& extras, std::string& error) {
-    if (!Polish::packPathSafe(packDir)) {
-        error = "路徑不合法或資料夾無法讀取";
-        return false;
-    }
-    PetPack pack;
-    if (!pack.load(packDir, extras)) {
-        error = pack.error.empty() ? "路徑不合法或資料夾無法讀取" : pack.error;
-        return false;
-    }
-    error.clear();
-    return true;
-}
-
 inline Json catalogMetadata(const std::filesystem::path& file, size_t limit) {
     std::error_code error;
     if (!std::filesystem::is_regular_file(std::filesystem::symlink_status(file, error))) return {};
@@ -83,7 +69,7 @@ inline Json catalogMetadata(const std::filesystem::path& file, size_t limit) {
     try { return parseJson(data); } catch (...) { return {}; }
 }
 
-inline std::vector<PackListing> scanCharacterPacks(const std::string& packsDir, const std::string&) {
+inline std::vector<PackListing> scanCharacterPacks(const std::string& packsDir) {
     std::vector<PackListing> found;
     std::error_code error;
     std::filesystem::path root = std::filesystem::u8path(packsDir);

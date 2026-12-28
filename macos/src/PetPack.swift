@@ -1,4 +1,5 @@
 import AppKit
+import CoreFoundation
 import ImageIO
 import CryptoKit
 import zlib
@@ -292,6 +293,7 @@ final class PetPack {
     let hitZones: HitZones
     let characterZones: [CharacterZone]
     let packDialogue: String
+    let speech: SpeechPolicy
     let dialogueWarning: String
     // An uninterrupted round trip needs idle plus three clips per direction.
     // Custom packs and unrelated animation combinations keep the six-clip limit.
@@ -455,7 +457,9 @@ final class PetPack {
         characterVersion = parsedVersion
         characterZones = parsedZones
         let file = rootURL.appendingPathComponent("dialogue.json")
-        packDialogue = Self.loadPackDialogue(file)
+        let loadedDialogue = Self.loadPackDialogue(file)
+        packDialogue = loadedDialogue.0
+        speech = loadedDialogue.1
         dialogueWarning = packDialogue.isEmpty && FileManager.default.fileExists(atPath: file.path)
             ? "dialogue.json 無法讀取或沒有有效台詞" : ""
         var ids = Set<String>()
@@ -614,24 +618,32 @@ final class PetPack {
         return decoded
     }
 
-    static func loadPackDialogue(_ url: URL) -> String {
+    static func loadPackDialogue(_ url: URL) -> (String, SpeechPolicy) {
         guard let info = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey]),
               info.isRegularFile == true, info.isSymbolicLink != true, (info.fileSize ?? 0) <= 65536,
               let data = try? Data(contentsOf: url), data.count <= 65536,
-              let object = try? JSONSerialization.jsonObject(with: data) else { return "" }
+              let object = try? JSONSerialization.jsonObject(with: data) else { return ("", SpeechPolicy()) }
+        var policy = SpeechPolicy((object as? [String:Any])?["_delivery"])
         var rows: [String] = []
-        func append(_ event: String, _ period: String, _ text: String) {
-            guard !event.isEmpty, !text.isEmpty, text.utf8.count <= 96,
-                  ["*", "morning", "day", "evening", "night"].contains(period),
-                  !text.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) else { return }
-            rows.append("\(event)|\(period)|\(text)")
+        func append(_ event: String, _ period: String, _ text: String, _ special: Any? = nil) {
+            func fieldSafe(_ value: String) -> Bool {
+                !value.isEmpty && !value.contains("|") && !value.contains(where: { $0.isNewline }) &&
+                !value.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 })
+            }
+            guard fieldSafe(event), fieldSafe(text), text.utf8.count <= 96,
+                  ["*", "morning", "day", "evening", "night"].contains(period) else { return }
+            let line = "\(event)|\(period)|\(text)"
+            if policy.enabled, let flag = special as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID(), flag.boolValue {
+                policy.specialRows.insert(line)
+            }
+            rows.append(line)
         }
-        func take(_ node: Any, event: String = "general") {
+        func take(_ node: Any, event: String? = nil) {
             if let lines = node as? [Any] {
                 for item in lines {
-                    if let text = item as? String { append(event, "*", text) }
+                    if let text = item as? String { append(event ?? "general", "*", text) }
                     else if let row = item as? [String: Any] {
-                        append(row["event"] as? String ?? event, row["period"] as? String ?? "*", row["text"] as? String ?? "")
+                        append(event ?? (row["event"] as? String) ?? "general", row["period"] as? String ?? "*", row["text"] as? String ?? "", row["special"])
                     }
                 }
             }
@@ -641,7 +653,7 @@ final class PetPack {
             if let lines = dict["lines"] { take(lines) }
             for (key, value) in dict where key != "lines" { take(value, event: key) }
         }
-        return rows.joined(separator: "\n")
+        return (rows.joined(separator: "\n"), rows.isEmpty ? SpeechPolicy() : policy)
     }
 
     func prefetch(_ id: String) {

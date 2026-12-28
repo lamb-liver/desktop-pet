@@ -12,6 +12,7 @@ LRESULT CALLBACK panelProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_LBUTTONDBLCLK:
     case WM_LBUTTONDOWN: {
+        if (!app->pet.interactive() || app->pet.passThrough()) return 0;
         POINT p; GetCursorPos(&p);
         int virtH = GetSystemMetrics(SM_CYVIRTUALSCREEN), virtY = GetSystemMetrics(SM_YVIRTUALSCREEN);
         app->pet.grab({double(p.x), desktopYUp(virtY, virtH, p.y)});

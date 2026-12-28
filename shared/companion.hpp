@@ -39,6 +39,7 @@ struct Host {
     virtual void place(Rect frame) = 0;
     virtual void setVisible(bool visible) = 0;
     virtual void setPassThrough(bool pass) = 0;
+    virtual void cancelCapture() {}
     virtual void hideChrome() {}
     virtual void requestRedraw() = 0;
     virtual void showHint(const std::string& text, const std::string& glyph, double seconds, bool battery, double frac) = 0;
@@ -86,23 +87,20 @@ struct Companion {
     double liftTime = 0, dragTilt = 0, lastGrabUpdate = 0;
     LandingSquash squash;
     DragSway sway;
-    TurnGate turnGate;
     GazeHysteresis gazeGate;
     BehaviorScheduler life;
     PettingDetector petting;
     InactivityWatch inactivity;
     GlanceWatch glance;
-    double walkSpeed = 0, lastWalkX = 0;
+    double walkSpeed = 0;
     std::optional<Gait::Turn> deferredWalk;
     bool midWalkPaused = false;
-    int walkCyclesDone = 0;
-    double motionClock = 0;
     std::optional<Pt> lastUserCursor;
     std::optional<DropPlan> drop;
     std::optional<SillHop> hop;
     std::optional<Seat> seat;
     Rect trackedWindow;
-    double standAt = 0, nextSwing = 2.2, nextSeattilt = 0, nextWindowCheck = 0, invalidSeatSince = -1, stableSince = 0;
+    double standAt = 0, nextSwing = 2.2, nextSeattilt = 0, invalidSeatSince = -1;
     bool insideShelf = false;
     std::optional<Support> preview;
     std::optional<std::pair<unsigned long long, Pt>> visit;
@@ -130,11 +128,10 @@ struct Companion {
     std::optional<unsigned long long> tapSeatID;
     bool sameTapSeat() const { return seat ? tapSeatID == seat->id : !tapSeatID; }
     int pendingClicks = 0;
-    std::string previousLife;
-    bool emotesEnabled = true, lifeEnabled = true, strokesEnabled = true, responsive = true, exploreEnabled = true;
+    bool emotesEnabled = true, lifeEnabled = true, strokesEnabled = true, responsive = true;
     bool approachCursor = true, seekSill = true, stayOnSill = false, reduceMotion = false, systemReduceMotion = false, followAllSpaces = true;
     bool lockClickThrough = false, hoverChrome = true, freeRoamDesktop = false, avoidFullscreen = true;
-    bool batterySaver = true, globalHotkeys = false, batteryPill = true, showCloseButton = false, pinned = true;
+    bool batterySaver = true, globalHotkeys = false, showCloseButton = false, pinned = true;
     std::string lastScreenKey;
     double lastFraction = 0.82;
     bool originalScreenMissing = false;
@@ -142,7 +139,7 @@ struct Companion {
     Safety::HotkeyChord passHotkey, hideHotkey;
     bool hotkeyUpgradeNotice = false;
     Safety::Platform platform = Safety::Platform::Linux;
-    bool onBatteryPower = false, passThroughEffective = false;
+    bool onBatteryPower = false;
     std::optional<double> temporaryUntil, snoozeUntil;
     std::optional<Rect> refuge;
     std::optional<bool> shielded;
@@ -180,11 +177,9 @@ struct Companion {
     bool hoyolabLinkPending = false;
     bool hoyolabBundledCredentials = false;
     std::string hoyolabLinkStatus;
-    std::optional<bool> wasFull;
     bool energyAnnouncedFull = false;
     bool energyOffline = false;
     bool energyAuthExpired = false;
-    double lastEnergyOkAt = 0;
     std::string packError, packProgress, dialogueError;
     PackLoader packLoader;
     PackListing builtinListing() const;
@@ -283,7 +278,6 @@ struct Companion {
     bool interactive() const;
     bool passThrough() const;
     bool quiet() const;
-    bool canRespond() const;
     bool canClick() const;
     bool canAutonomous() const;
     bool motionReduced() const;
@@ -316,7 +310,6 @@ struct Companion {
     std::string maskedRole() const;
     int trayIndicator() const;
     std::string advertisedPassShortcut() const;
-    std::string advertisedHideShortcut() const;
     std::string recoverySummary() const;
     std::string hideReason() const;
     std::string passReason() const;
@@ -325,7 +318,8 @@ struct Companion {
     void applyHotkeyRegistration(bool passOK, bool hideOK, const std::string& passError, const std::string& hideError);
 
 private:
-    std::string playbackID(const std::string& id) const;
+    struct Playback { std::string id; bool flip; };
+    Playback playbackFor(const std::string& id) const;
     void enterState(PetState next, const std::string& clip, double now, int firstFrame = 0, bool plannedStop = false);
     void dropToFloor(double now, DropCause cause = DropCause::Interrupted, double downward = 0, double horizontal = 0);
     void finishLanding(const Rect& area, double now, bool keepY = false);
@@ -352,8 +346,9 @@ private:
     std::string nextLifeAction();
     void checkReminders(double now);
     void updateHeldPose(double now);
-    void updatePreview(double now);
+    void updatePreview();
     void applyProtection(bool hide, double now, bool immediate = false);
+    void cancelInteraction();
     void restOnDisplay(const ScreenInfo& display, double now);
     DesktopLayout::Layout layout(Rect area) const;
     void placeOnSill(const DesktopLayout::Placement& placement);
@@ -361,19 +356,17 @@ private:
     void setSample(const ClipHandle& clip, int index, bool flip);
     double strideSpeed() const;
     bool walking() const { return state == PetState::StartWalk || state == PetState::Walk || state == PetState::StopWalk; }
-    ScreenInfo* screenFor(Pt p, std::vector<ScreenInfo>& screens);
     SpriteXform spriteXform() const;
     SpritePose spritePose() const;
     LocalClock localClock() const;
     int localHour() const;
-    int localMinute() const;
-    std::string localDayKey() const;
+    static std::string localDayKey(const LocalClock& clock);
     bool reminderHoldsSpeech() const;
     bool maybeMorningGreet(double now);
     bool speak(const std::string& event, const std::string& notice = {}, bool full = false);
     void speakHeld(double now);
     void confirmTap();
-    bool handlePetting(Pt cursor, double now);
-    bool handleWelcome(Pt cursor, double now, double dt);
+    bool handlePetting(Pt cursor, double now, bool buttonDown);
+    bool handleWelcome(Pt cursor, double now, bool buttonDown);
     bool titlebarBlocksHit(Pt cursor) const;
 };

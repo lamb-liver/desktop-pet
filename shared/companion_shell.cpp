@@ -85,7 +85,6 @@ void Companion::toggleFreeRoam() {
 
 void Companion::toggleApproachCursor() {
     approachCursor = !approachCursor;
-    exploreEnabled = approachCursor || seekSill;
     if (!approachCursor) {
         curiosity.reset();
         if (walking() && !visit) enterState(PetState::StopWalk, "stop", host ? host->uptime() : 0);
@@ -95,7 +94,6 @@ void Companion::toggleApproachCursor() {
 
 void Companion::toggleSeekSill() {
     seekSill = !seekSill;
-    exploreEnabled = approachCursor || seekSill;
     if (!seekSill) visit.reset();
     savePrefs();
 }
@@ -120,7 +118,6 @@ void Companion::resetToDefaults() {
     followAllSpaces = true;
     approachCursor = true;
     seekSill = true;
-    exploreEnabled = true;
     lifeEnabled = true;
     strokesEnabled = true;
     responsive = true;
