@@ -16,8 +16,6 @@ inline double smooth01(double u) {
     return u * u * (3 - 2 * u);
 }
 
-inline double walkEaseSeconds() { return 0.26; }
-
 inline double walkEaseFactor(double elapsed, double remaining, double easeSec = 0.26) {
     easeSec = std::max(0.22, std::min(0.30, easeSec));
     double inn = elapsed <= 0 ? 0 : smooth01(elapsed / easeSec);
@@ -51,39 +49,6 @@ inline double crossfadeSeconds(bool instantImpact, bool gait, bool largePose) {
     if (largePose) return 0.06;
     return gait ? 0.12 : 0.18;
 }
-
-struct TurnGate {
-    bool facingLeft = false;
-    bool pending = false;
-    bool pendingLeft = false;
-    double settle = 0;
-    double settleNeed = 0.22;
-    bool request(bool wantLeft, double dt) {
-        if (wantLeft == facingLeft) {
-            pending = false;
-            settle = 0;
-            return true;
-        }
-        if (!pending || pendingLeft != wantLeft) {
-            pending = true;
-            pendingLeft = wantLeft;
-            settle = 0;
-        }
-        settle += std::max(0.0, dt);
-        if (settle >= settleNeed) {
-            facingLeft = wantLeft;
-            pending = false;
-            settle = 0;
-            return true;
-        }
-        return false;
-    }
-    void snap(bool left) {
-        facingLeft = left;
-        pending = false;
-        settle = 0;
-    }
-};
 
 struct GazeHysteresis {
     int side = 0; // -1 left, 0 center, 1 right

@@ -240,13 +240,11 @@ void showSettings(LinuxApp* app) {
     check(behavior, "靠近游標", app->pet.approachCursor, G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
         auto* app = static_cast<LinuxApp*>(d);
         app->pet.approachCursor = gtk_toggle_button_get_active(b);
-        app->pet.exploreEnabled = app->pet.approachCursor || app->pet.seekSill;
         app->pet.savePrefs();
     }));
     check(behavior, "自己找窗沿", app->pet.seekSill, G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
         auto* app = static_cast<LinuxApp*>(d);
         app->pet.seekSill = gtk_toggle_button_get_active(b);
-        app->pet.exploreEnabled = app->pet.approachCursor || app->pet.seekSill;
         app->pet.savePrefs();
     }));
     check(behavior, "觸摸分區與輕撫", app->pet.strokesEnabled, G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {

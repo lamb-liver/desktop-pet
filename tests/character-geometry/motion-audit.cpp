@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 
 // Alpha silhouette change as a fraction of the union. Does not estimate joints.
 static double change(const RgbaImage& a,const RgbaImage& b) {
@@ -35,7 +36,9 @@ static void track(const LoadedClip& c,int first,int count,bool loop) {
 int main(int argc,char** argv){
     PetPack pack;
     const bool fio=argc==2 && std::string(argv[1])=="--fio";
-    if(!pack.load(fio?"phoenix-fantasy":"macos/pack",fio?"phoenix-fantasy/Extras":"macos/Extras") ||
+    const std::string root = std::filesystem::exists("phoenix-fantasy/manifest.json")
+        ? "phoenix-fantasy" : "packs/phoenix-fantasy";
+    if(!pack.load(fio?root:"macos/pack",fio?root+"/Extras":"macos/Extras") ||
        pack.specCount()!=(fio?26:29)) return 1;
     for(auto& spec:pack.manifest.clips) {
         if(spec.id=="wind") continue;
@@ -55,4 +58,20 @@ int main(int argc,char** argv){
         auto end=pack.clip(names.first).images.back();
         printf("%s -> %s %.2f\n",names.first,names.second,change(end,pack.clip(names.second).images.front()));
     }
+    const auto flight = pack.acquire("flight");
+    for (auto id : {"wriggle", "wind"}) {
+        const auto held = pack.acquire(id);
+        std::vector<double> gaps;
+        for (const auto& frame : held->images) gaps.push_back(change(frame, flight->images.front()));
+        const auto peak = std::max_element(gaps.begin(), gaps.end()) - gaps.begin();
+        std::sort(gaps.begin(), gaps.end());
+        printf("%s -> flight/0 n=%zu min=%.2f upperMedian=%.2f peak=%.2f@%td\n",
+               id, gaps.size(), gaps.front(), gaps[gaps.size()/2], gaps.back(), peak);
+    }
+    const auto rise = pack.acquire("rise");
+    for (int i = 23; i <= 28; ++i)
+        printf("flight/17 -> rise/%d %.2f\n", i, change(flight->images.at(17), rise->images.at(i)));
+    const auto sit = pack.acquire("sit");
+    printf("settle/8 -> sit/9 %.2f\n", change(pack.acquire("settle")->images.at(8), sit->images.at(9)));
+    printf("rise/35 -> sit/0 %.2f\n", change(rise->images.at(35), sit->images.front()));
 }

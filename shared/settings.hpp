@@ -19,19 +19,25 @@ struct Settings {
     Settings() { root.type = Json::OBJ; }
     bool load(const std::string& file) {
         path = file;
+        root = Json{};
+        root.type = Json::OBJ;
         std::ifstream f(std::filesystem::u8path(file));
         if (!f) { root.type = Json::OBJ; return false; }
         std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-        try { root = parseJson(text); if (root.type != Json::OBJ) root.type = Json::OBJ; }
+        try {
+            auto parsed = parseJson(text);
+            if (parsed.type != Json::OBJ) return false;
+            root = std::move(parsed);
+        }
         catch (...) { root.type = Json::OBJ; return false; }
         return true;
     }
-    void save() const {
-        if (path.empty()) return;
+    bool save() const {
+        if (path.empty()) return false;
         std::string tmp = path + ".tmp";
         {
             std::ofstream f(std::filesystem::u8path(tmp));
-            if (!f) return;
+            if (!f) return false;
             f << "{\n";
             bool first = true;
             auto comma = [&] { if (!first) f << ",\n"; first = false; };
@@ -45,13 +51,15 @@ struct Settings {
                 else f << "null";
             }
             f << "\n}\n";
-            if (!f) return;
+            f.flush();
+            f.close();
+            if (!f) return false;
         }
 #ifdef _WIN32
-        MoveFileExW(std::filesystem::u8path(tmp).c_str(), std::filesystem::u8path(path).c_str(),
+        return MoveFileExW(std::filesystem::u8path(tmp).c_str(), std::filesystem::u8path(path).c_str(),
                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
 #else
-        std::rename(tmp.c_str(), path.c_str());
+        return std::rename(tmp.c_str(), path.c_str()) == 0;
 #endif
     }
     bool flag(const std::string& k, bool d) const { return root.flag(k, d); }

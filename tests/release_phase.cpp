@@ -66,7 +66,8 @@ int main(int argc, char** argv) {
         void place(Rect) override {}
         void setVisible(bool v) override { visible = v; }
         void setPassThrough(bool) override {}
-        void requestRedraw() override {}
+        int redraws = 0;
+        void requestRedraw() override { ++redraws; }
         void showHint(const std::string&, const std::string&, double, bool, double) override {}
         std::vector<std::string> lines;
         bool showDialogue(const std::string& line, bool, bool) override {
@@ -113,6 +114,26 @@ int main(int argc, char** argv) {
         seat.approachCursor=false;
         seat.nextLifeAt=seat.nextVisitAt=1e9;
         seat.stayOnSill=true;
+        for (int hz : {30, 60}) {
+            const double start = seat.previousTime = seatHost.now;
+            seat.enterState(PetState::Action, "look", start);
+            for (int t = 1; t < hz; ++t) {
+                seatHost.now = start + double(t) / hz + (t % 3 ? -.002 : .002);
+                seat.tick();
+                if (seat.shownIndex != t * 15 / hz) return fail("uneven action cadence");
+            }
+            // A different clip can present the same frame number and blend.
+            seat.setSample(seat.pack.acquire("idle"), seat.shownIndex, false);
+            seatHost.redraws = 0;
+            seatHost.now += .001;
+            seat.tick();
+            if (seat.shown->spec.id != "look" || !seatHost.redraws) return fail("missed clip change");
+            seatHost.redraws = 0;
+            seatHost.now += .001;
+            seat.tick();
+            if (seatHost.redraws) return fail("unchanged sample redrawn");
+        }
+        seat.enterState(PetState::Idle, "idle", seatHost.now);
         int trials=0, warped=0;
         std::set<int> perches;
         for(auto name:{"wriggle","wind"}){
@@ -154,6 +175,7 @@ int main(int argc, char** argv) {
                     int j=seat.shownIndex;
                     if(t==0 && !(id=="settle" && j==0)){printf("trial %d %s %d %d state%d\n",trials,id.c_str(),j,t,int(seat.state));return fail("first pose");}
                     if(id=="perch"){perches.insert(j);break;}
+                    if (j != t / 4) return fail("uneven settle/sit cadence");
                     if(id!=(j<9?"settle":"sit") || (j!=ix && j!=ix+1)) {
                         printf("phase %d tick %d %s/%d expected after %d\n",phase,t,id.c_str(),j,ix);return fail("sequence");
                     }

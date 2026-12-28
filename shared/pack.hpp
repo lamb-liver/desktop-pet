@@ -1,11 +1,15 @@
 #pragma once
 #include "physics.hpp"
 #include "clip_cache.hpp"
+#include "speech_policy.hpp"
 #include "release_pose.hpp"
 #include <cstdint>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <future>
+#include <deque>
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -64,12 +68,13 @@ public:
     HitZones hitZones;
     std::vector<CharacterZone> characterZones;
     std::string packDialogue, dialogueWarning;
+    SpeechPolicy speech;
     static constexpr int maxCachedClips = ClipCache::capacity;
     bool hasPoses = false;
     bool externalGrab = false;
     bool hasDragWind() const {
         auto it = snapshots.find("wind");
-        return it != snapshots.end() && it->second.spec.frames == 240;
+        return it != snapshots.end() && it->second->spec.frames == 240;
     }
     std::string error;
     std::vector<int> croppedFrames;
@@ -77,7 +82,7 @@ public:
     bool matchesGait(const char* id, int frames, bool loop) const {
         auto it=snapshots.find(id);
         if (it==snapshots.end()) return false;
-        const auto& spec=it->second.spec;
+        const auto& spec=it->second->spec;
         return spec.frames==frames && spec.loop==loop && spec.fps==15;
     }
     bool hasRightGait() const { return hasClip("rightstart") && hasClip("rightwalk") && hasClip("rightstop"); }
@@ -93,7 +98,9 @@ public:
     ClipHandle acquire(const std::string& id);
     // Short-lived borrowed view; use acquire across another lookup or trim.
     const LoadedClip& clip(const std::string& id) { return *acquire(id); }
-    void prefetch(const std::string& id);
+    // Input handlers never wait for a cold clip. Publish results on the owner thread.
+    ClipHandle requestClip(const std::string& id);
+    void pollClips();
     void setActiveClip(const std::string& id);
     void trimCache();
 
@@ -105,7 +112,14 @@ public:
     };
 
 private:
-    std::map<std::string, Snapshot> snapshots;
+    std::map<std::string, std::shared_ptr<const Snapshot>> snapshots;
+    std::deque<std::string> pending;
+    std::string decoding;
+    std::shared_ptr<std::atomic_bool> cancelled;
+    std::future<ClipHandle> worker;
+    void cancelClips();
+    void pumpClips();
+    static bool decodeSnapshot(const Snapshot&, LoadedClip&, const std::atomic_bool* stop = nullptr);
     std::map<std::string,std::vector<ReleasePoseOffset>> releasePoses;
     void loadReleasePoses(const std::string& root);
     ClipCache cache;

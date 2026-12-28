@@ -92,6 +92,7 @@ struct WinHost : Host {
     void place(Rect frame) override;
     void setVisible(bool visible) override;
     void setPassThrough(bool pass) override;
+    void cancelCapture() override;
     void requestRedraw() override;
     void showHint(const std::string& text, const std::string& glyph, double seconds, bool battery, double frac) override;
     Pt doubleClickTolerance() const override {
@@ -147,7 +148,6 @@ struct WinApp {
     std::string hintText;
     double hintUntil = 0;
     bool hintCheck = false, talking = false;
-    UINT trayMsg = WM_APP + 1;
     double quitAfter = 0, start = 0;
     HANDLE recoverEvent = nullptr;
     HANDLE mutex = nullptr;

@@ -41,8 +41,8 @@ std::string Companion::selfTest() {
     }
     if (walkEaseFactor(0.04, 2) >= 0.25) return "ERROR: walk ease-in\n";
     if (stridePlaybackRate(25.3, 50.6) < 0.48 || stridePlaybackRate(25.3, 50.6) > 0.52) return "ERROR: stride rate\n";
-    TurnGate gate;
-    if (gate.request(true, 0.05) || !gate.request(true, 0.20) || !gate.facingLeft) return "ERROR: turn gate\n";
+    Gait::Turn turn{100, true};
+    if (turn.ready(0.05) || !turn.ready(0.20) || !turn.left) return "ERROR: turn gate\n";
     GazeHysteresis gaze;
     if (gaze.observe(0.02) != 0 || gaze.observe(-0.2) != -1 || gaze.observe(-0.02) != -1) return "ERROR: gaze hysteresis\n";
     LandingSquash sq;
@@ -59,7 +59,6 @@ std::string Companion::selfTest() {
 }
 
 std::string Companion::advertisedPassShortcut() const { return Safety::advertisedLabel(passHotkey); }
-std::string Companion::advertisedHideShortcut() const { return Safety::advertisedLabel(hideHotkey); }
 
 std::string Companion::hideReason() const {
     if (snoozeUntil) return "手動收起中";

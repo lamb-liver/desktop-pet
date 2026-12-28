@@ -35,8 +35,14 @@ std::pair<bool,std::string> Companion::inspectDialogue() const {
 }
 
 void Companion::selectDialogue(bool builtin) {
-    prefs.setFlag(dialoguePreferenceKey(), builtin);
-    prefs.save();
+    const auto key = dialoguePreferenceKey();
+    const bool previous = prefs.flag(key, false);
+    prefs.setFlag(key, builtin);
+    if (!prefs.path.empty() && !prefs.save()) {
+        prefs.setFlag(key, previous);
+        host->showHint("無法儲存台詞設定，請檢查設定目錄權限與磁碟空間", "info", 5, false, 1);
+        return;
+    }
     dialogue.custom.clear();
     dialogueError = pack.dialogueWarning;
     std::string issue;
@@ -61,10 +67,7 @@ Companion::LocalClock Companion::localClock() const {
 
 int Companion::localHour() const { return localClock().hour; }
 
-int Companion::localMinute() const { return localClock().minute; }
-
-std::string Companion::localDayKey() const {
-    auto clock = localClock();
+std::string Companion::localDayKey(const LocalClock& clock) {
     char day[32];
     std::snprintf(day, sizeof day, "%04d-%02d-%02d", clock.year, clock.month, clock.day);
     return day;
@@ -77,14 +80,14 @@ bool Companion::reminderHoldsSpeech() const {
 bool Companion::maybeMorningGreet(double now) {
     if (reminderHoldsSpeech() || !interactive() || refuge) return false;
     auto clock = localClock();
-    auto day = localDayKey();
+    if (!Rules::morningHour(clock.hour, clock.minute)) return false;
+    auto day = localDayKey(clock);
     if (!Rules::morningGreetDue(clock.hour, clock.minute, day, lastMorning)) return false;
     // Keep the day unmarked until the line actually appears, so cooldown
     // or a missing bubble can retry later the same morning.
     if (!speak("morning")) return false;
     lastMorning = day;
     savePrefs();
-    previousLife = "greeting";
     life.remember("greeting");
     if (state == PetState::Idle && !seat && canAutonomous())
         enterState(PetState::Action, "greeting", now);
@@ -97,7 +100,13 @@ bool Companion::speak(const std::string& event, const std::string& notice, bool 
     if (!quiet() && !passThrough() && !menuOpen) {
         // Dialogue must not consume the motion scheduler's random sequence.
         static thread_local std::mt19937 choices{std::random_device{}()};
-        auto line = dialogue.candidate(event, localHour(), now, choices(), !notice.empty());
+        unsigned voice = 0, tier = 99;
+        if (dialogue.custom.empty() && now - dialogue.lastShown >= Rules::kLineCooldown) {
+            std::uniform_int_distribution<unsigned> percent(0,99);
+            if (dialogue.speech.chance.count(event)) voice = percent(choices);
+            if (!dialogue.speech.specialRows.empty()) tier = percent(choices);
+        }
+        auto line = dialogue.candidate(event, localHour(), now, choices(), voice, tier, !notice.empty());
         if (!line.empty() && !notice.empty() && event != "water" && event != "rest") line = notice;
         if (!line.empty() && host->showDialogue(line, !notice.empty(), false)) {
             emoteGlyph.clear();
@@ -110,18 +119,13 @@ bool Companion::speak(const std::string& event, const std::string& notice, bool 
 }
 
 void Companion::speakHeld(double now) {
-    auto event = grabSpeech.holdEvent(now);
+    auto event = grabSpeech.takeHeldEvent(now, dialogue.custom.empty() && dialogue.speech.oncePerPhase);
     if (!event.empty()) speak(event);
 }
 
 std::string Companion::nextLifeAction() {
-    int hour = localHour();
-    if (maybeMorningGreet(host ? host->uptime() : 0)) return "greeting";
-    std::string pick = life.pick(companionRnd(0, 1), hour, social.contacts, pack.stretchEnabled(), pack.hasPoses, social.away,
-                                 pack.hasClip("tilt"), pack.hasClip("twirl"));
-    if ((pick == "tilt" && !pack.hasClip("tilt")) || (pick == "twirl" && !pack.hasClip("twirl"))) pick = "look";
-    previousLife = pick;
-    return pick;
+    return life.pick(companionRnd(0, 1), localHour(), social.contacts, pack.stretchEnabled(),
+                     pack.hasPoses, social.away, pack.hasClip("tilt"), pack.hasClip("twirl"));
 }
 
 std::string Companion::Reminder::summary() const {
@@ -233,8 +237,8 @@ void Companion::cancelReminder() {
 }
 
 std::string Companion::reminderStatus() const {
-    if (reminderDue && !reminderBanner.empty()) return reminderBanner;
-    if (reminderKind.empty() || !host) return "";
+    if (!host) return "";
+    if (reminderKind.empty()) return host->uptime() < reminderBannerUntil ? reminderBanner : "";
     if (reminderFireAt <= host->unixNow() && (!interactive() || refuge || (shielded && *shielded)))
         return Polish::reminderTitle(reminderKind) + " · 已到期，待顯示後提醒";
     int left = std::max(0, int(std::ceil((reminderFireAt - host->unixNow()) / 60.0)));

@@ -114,6 +114,7 @@ void Companion::trigger(const std::string& clipID) {
 }
 
 void Companion::grab(Pt p) {
+    if (!interactive() || passThrough()) return;
     releasePose={};
     if (deferredWalk) {
         cancelPendingTurn();
@@ -139,7 +140,7 @@ void Companion::grab(Pt p) {
     curiosity.reset(5);
     motion = FollowThrough();
     social.rest();
-    if (canClick() && pack.hasPoses) pack.prefetch("look");
+    if (canClick() && pack.hasPoses) pack.requestClip("look");
     const bool protectedStretch = state == PetState::Action && activeClipID == "stretch" && host->uptime() < stretchGuardUntil;
     if (!protectedStretch) emoteGlyph.clear();
     if (!protectedStretch && (grabbedZone == PetTouch::Head || grabbedZone == PetTouch::Beret)) {
@@ -201,15 +202,22 @@ void Companion::drag(Pt p) {
         if (!seenDragTip && !quiet() && interactive() && !passThrough() && platform == Safety::Platform::Windows) {
             seenDragTip = true;
             host->showHint("拖到視窗上緣，看到導引線就放手", "info", 3, false, 1);
-            grabSpeech.noteLift(false);
         } else grabSpeech.noteLift(speak("lift"));
         tapRepeat.reset();
-        pack.prefetch("rise");
-        if (pack.hasPoses && canClick() && !lowPower() && !motionReduced()) pack.prefetch("wind");
+        if (pack.hasPoses && canClick()) pack.requestClip("wriggle");
+        pack.requestClip("rise");
+        if (pack.hasDragWind() && canClick() && !lowPower() && !motionReduced()) pack.requestClip("wind");
         bool fromSeat = seat.has_value() || (shown && (shown->spec.id == "perch" || shown->spec.id == "swing" ||
                                                        shown->spec.id == "seatpat" || shown->spec.id == "seattilt" ||
                                                        shown->spec.id == "sit"));
-        // A seated pose cannot stay in the air. Start the held pose at once.
+        // Idle is pinned. Never carry a seated pose into the air while the
+        // first held clip is still decoding.
+        if (fromSeat) {
+            setSample(pack.acquire("idle"), 0, false);
+            prevShown.reset();
+            crossfade = 1;
+            crossfadeElapsed = crossfadeDuration;
+        }
         if (pack.externalGrab || contactClock() || sway.grip) sway = DragSway{};
         lastGrabUpdate = now;
         liftTime = fromSeat ? now - Rules::kHeldPoseDelay : now;
@@ -240,7 +248,7 @@ void Companion::drag(Pt p) {
     updateHeldPose(now);
 }
 
-void Companion::updatePreview(double now) {
+void Companion::updatePreview() {
     if (!dragged || !held || !interactive() || passThrough()) {
         preview.reset();
         sillGuide.reset();
@@ -250,40 +258,33 @@ void Companion::updatePreview(double now) {
     if (!hit) { preview.reset(); sillGuide.reset(); return; }
     preview = hit;
     sillGuide = hit->line.offsetBy(-position.x, -position.y);
-    (void)now;
 }
 
 void Companion::updateHeldPose(double now) {
-    updatePreview(now);
+    updatePreview();
     speakHeld(now);
     double t = now - liftTime - Rules::kHeldPoseDelay;
     Vec v = dragMotion.velocity(now);
-    auto level = lowPower() ? std::optional<int>{} : motion.sample(v, now, panelW() / 144.0);
-    if (t >= 0 && canRespond() && pack.hasPoses) {
-        if (!pack.hasDragWind()) level.reset();
-        std::string name = level ? "wind" : "wriggle";
-        auto cHandle = pack.acquire(name);
-        const auto& c = *cHandle;
-        if (c.spec.id == name) {
+    int level = lowPower() ? -1 : motion.sample(v, now, panelW() / 144.0).value_or(-1);
+    if (t >= 0 && canClick() && pack.hasPoses) {
+        ClipHandle cHandle;
+        if (level >= 0 && pack.hasDragWind()) cHandle = pack.requestClip("wind");
+        if (!cHandle) {
+            level = -1;
+            cHandle = pack.requestClip("wriggle");
+        }
+        if (cHandle) {
+            const auto& c = *cHandle;
             const double f = pack.externalGrab ? t + 0.003 : std::min(t, 2.4) + std::max(0.0, t - 2.4) * 0.36;
-            const int period = level ? 24 : c.spec.frames;
-            const int index = level.value_or(0) * 24 + int(std::fmod(f * c.spec.fps, period));
+            const int period = level >= 0 ? 24 : c.spec.frames;
+            const int index = std::max(0, level) * 24 + int(std::fmod(f * c.spec.fps, period));
             if (!shown || (shown->spec.id != "wriggle" && shown->spec.id != "wind")) {
-                bool fromSeat = shown && (shown->spec.id == "perch" || shown->spec.id == "swing" ||
-                                          shown->spec.id == "seatpat" || shown->spec.id == "seattilt" ||
-                                          shown->spec.id == "sit");
-                if (fromSeat) {
-                    prevShown = nullptr;
-                    crossfade = 1;
-                    crossfadeElapsed = crossfadeDuration;
-                } else {
-                    prevShown = shown;
-                    prevIndex = shownIndex;
-                    prevFlip = shownFlip;
-                    crossfade = 0;
-                    crossfadeElapsed = 0;
-                    crossfadeDuration = motionReduced() ? 0 : 0.12;
-                }
+                prevShown = shown;
+                prevIndex = shownIndex;
+                prevFlip = shownFlip;
+                crossfade = 0;
+                crossfadeElapsed = 0;
+                crossfadeDuration = motionReduced() ? 0 : 0.12;
             }
             setSample(cHandle, index, false);
         }

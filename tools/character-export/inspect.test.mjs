@@ -13,7 +13,8 @@ test('Windows separators, empty files and directory escape', t => {
   writeFileSync(join(root,'tex','顏.png'),'x')
   writeFileSync(join(root,'empty'),'')
   writeFileSync(join(dir,'external.png'),'x')
-  symlinkSync(dir,join(root,'outside'),'dir')
+  // Windows directory junctions exercise realpath without developer-mode privileges.
+  symlinkSync(dir,join(root,'outside'),process.platform==='win32' ? 'junction' : 'dir')
   assert.ok(textureOK(root,'tex\\顏.png'))
   for (const name of ['missing','empty','../模型/tex/顏.png','outside/external.png','C:\\temp\\x','/tmp'])
     assert.equal(textureOK(root,name),false)

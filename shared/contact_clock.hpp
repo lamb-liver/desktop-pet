@@ -45,6 +45,14 @@ inline int frame(double seconds, double rate = fps) {
 }
 inline bool late(int index) { return index % halfCycle >= firstLateFrame; }
 
+// Keep touchdown at walking cadence. As the braking distances taper off,
+// shorten the settle without advancing more than one pose on a normal tick.
+// A delayed tick still consumes its real dt, without an extra speed-up.
+inline double turnStopDelta(double time, double dt) {
+    const double rate = 1. + .5 * std::clamp((time * fps - 1.) / 5., 0., 1.);
+    return std::max(dt, std::min(dt * rate, 1. / fps));
+}
+
 struct Step {
     double elapsed;
     int sample;

@@ -13,7 +13,6 @@ struct DragMotion {
         double dt = now - stamp;
         if (dt < 0.004) return;
         Pt old = point;
-        double oldStamp = stamp;
         point = p; stamp = now;
         if (dt > 0.12) { speed = {}; return; }
         double weight = 1 - std::exp(-dt / 0.035);
@@ -23,7 +22,6 @@ struct DragMotion {
         };
         speed.dx = axis(p.x - old.x, speed.dx);
         speed.dy = axis(p.y - old.y, speed.dy);
-        (void)oldStamp;
     }
     Vec velocity(double now) const {
         double u = clampd((now - stamp - 0.025) / 0.095, 0, 1);

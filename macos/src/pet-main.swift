@@ -254,19 +254,15 @@ final class Companion3D: NSObject, NSApplicationDelegate {
 
     var walkSpeed: Double = 0
 
-    var turnWait = 0.0
+    var turnDelay = TurnDelay()
 
     var deferredWalk: CGFloat?
 
     var pendingWalkLeft = false
 
-    var midWalkPaused = false
-
     var squash = LandingSquash()
 
     var sway = DragSway()
-
-    var turnGate = TurnGate()
 
     var gazeGate = GazeHysteresis()
 
