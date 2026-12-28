@@ -5,11 +5,15 @@ let packs = [p.pack!] + (try paths.map { try PetPack(rootURL: URL(fileURLWithPat
 for (actor, cm) in zip(packs, [140.0,156.0,167.0]) {
     p.installPack(actor, persist:false)
     check(actor.bodyScale.heightCm == cm, "expected body stature")
+    p.setMode(.stay)
+    p.position = CGPoint(x:area.midX-p.panelSize.width*p.soleXFrac,y:p.floorOrigin(in:area))
+    p.panel.setFrame(NSRect(origin:p.position,size:p.panelSize),display:true)
     for pt in [108,144,180,216] {
-        p.widthPt = pt
-        let size = p.panelSize
-        p.panel.setFrame(NSRect(origin:CGPoint(x:area.midX-size.width/2,y:p.floorOrigin(in:area)),size:size),display:true)
+        let xBefore = p.position.x + p.panel.frame.width*p.soleXFrac
+        p.requestWidth(pt)
+        check(p.widthPt == pt, "actual controller accepted size")
         let frame = p.panel.frame
+        check(abs(frame.minX+frame.width*p.soleXFrac-xBefore)<=1.1,"sole x anchor preserved by resize")
         let b = actor.bodyScale, m = actor.manifest
         let target = cm*145/140*Double(pt)/144
         let height = frame.height*(b.soleY-b.crownY)/Double(m.frameHeight)
