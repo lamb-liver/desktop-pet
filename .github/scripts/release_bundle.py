@@ -13,7 +13,42 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-PACK = "phoenix-fantasy"
+PACK_REGISTRY = Path(".github/releases/characters.json")
+MAX_PACK_BYTES = 128 * 1024 * 1024
+MAX_EXPANDED_BYTES = 256 * 1024 * 1024
+MAX_ENTRY_BYTES = 32 * 1024 * 1024
+MAX_ENTRIES = 8192
+
+
+def character_registry():
+    """Only explicitly registered, rendered-only optional packs can ship."""
+    data = json.loads((ROOT / PACK_REGISTRY).read_text(encoding="utf-8"))
+    if not isinstance(data, list) or not data:
+        raise ValueError("empty or invalid character registry")
+    roles = {}
+    for item in data:
+        if not isinstance(item, dict) or set(item) != {"id", "required"}:
+            raise ValueError("invalid character registry entry")
+        role = item["id"]
+        if not isinstance(role, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", role) or role in roles or role.startswith("desktop-pet-") or role in {"dereqina", "pack", "extras"}:
+            raise ValueError("unsafe, duplicate or reserved character ID")
+        required = item["required"]
+        if not isinstance(required, list) or not all(isinstance(x, str) for x in required) or len(set(required)) != len(required):
+            raise ValueError("invalid required character files")
+        for name in required:
+            check_public_path(name)
+            check_character_file(name)
+        roles[role] = required
+    return roles
+
+
+def character_artifact(v):
+    return f"desktop-pet-character-packs-{v}"
+
+
+def character_assets(v):
+    return {role: f"{role}-{v}.zip" for role in character_registry()}
+
 
 def version():
     text = (ROOT / "shared/version.hpp").read_text()
@@ -22,13 +57,18 @@ def version():
         raise ValueError("invalid shared version")
     return result.group(1)
 
-def assets(v):
+def platform_assets(v):
     return {
         f"desktop-pet-macos-{v}": f"DesktopPet-macOS-arm64-{v}.zip",
         f"desktop-pet-windows-{v}": f"DesktopPet-windows-{v}.zip",
         f"desktop-pet-linux-{v}": f"desktop-pet-linux-{v}.tar.gz",
-        f"{PACK}-{v}": f"{PACK}-{v}.zip",
     }
+
+def assets(v):
+    result = platform_assets(v)
+    result.update({f"{role}-{v}": name for role, name in character_assets(v).items()})
+    return result
+
 
 def digest(path):
     sha = hashlib.sha256()
@@ -83,14 +123,14 @@ def check_character_file(relative):
         return
     raise ValueError("unexpected character payload; only rendered frames, masks and metadata are allowed")
 
-def check_runtime_character(name, kind):
+def check_runtime_character(name, kind, role=None):
     # AppleDouble records emitted by ditto are metadata, never runtime source files.
     if kind == "macos" and name.startswith("__MACOSX/"):
         return
     roots = {
         "macos": ("桌寵.app/Contents/Resources/pack/", "桌寵.app/Contents/Resources/Extras/"),
         "windows": ("pack/", "Extras/"),
-        "pack": (PACK + "/",),
+        "pack": (role + "/",) if role else (),
         "linux": ("pack/", "Extras/"),
     }[kind]
     for root in roots:
@@ -98,7 +138,8 @@ def check_runtime_character(name, kind):
             check_character_file(name[len(root):])
             return
 
-def pack_files(source):
+def pack_files(source, role=None):
+    role = role or source.name
     files = []
     for path in sorted(source.rglob("*")):
         if path.is_symlink():
@@ -110,24 +151,38 @@ def pack_files(source):
             continue
         check_public_path(relative.as_posix())
         check_character_file(relative.as_posix())
-        files.append((path, f"{PACK}/{relative.as_posix()}"))
+        files.append((path, f"{role}/{relative.as_posix()}"))
     return files
 
-def make_pack(out):
+def make_pack(out, role):
     v = version()
-    source = ROOT / "packs" / PACK
-    files = pack_files(source)
+    registry = character_registry()
+    if role not in registry:
+        raise ValueError("unregistered character pack")
+    source = ROOT / "packs" / role
+    if not source.is_dir() or source.is_symlink():
+        raise ValueError(f"missing or unsafe character directory: {role}")
+    readme = ROOT / ".github/releases" / f"{role}.txt"
+    if not readme.is_file() or readme.is_symlink():
+        raise ValueError(f"missing character release instructions: {role}")
+    files = pack_files(source, role)
     out.mkdir(parents=True, exist_ok=True)
-    dest = out / assets(v)[f"{PACK}-{v}"]
-    with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+    dest = out / character_assets(v)[role]
+    with zipfile.ZipFile(dest, "x", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         for path, name in files:
             z.write(path, name)
         z.write(ROOT / "macos/NOTICE.txt", "NOTICE.txt")
-        z.write(ROOT / ".github/releases/phoenix-fantasy.txt", "README.txt")
-    check_zip(dest, "pack", v)
+        z.write(readme, "README.txt")
+    check_zip(dest, "pack", v, role)
     print(f"{dest.name} {digest(dest)}")
 
-def zip_entries(z, kind):
+
+def make_packs(out):
+    for role in character_registry():
+        make_pack(out, role)
+
+
+def zip_entries(z, kind, role=None):
     entries = {}
     for info in z.infolist():
         name = info.filename
@@ -145,15 +200,20 @@ def zip_entries(z, kind):
         if kind_bits not in (0, stat.S_IFREG, stat.S_IFDIR):
             raise ValueError("non-regular ZIP entry")
         if not info.is_dir():
-            check_runtime_character(name, kind)
+            check_runtime_character(name, kind, role)
         if name in entries:
             raise ValueError(f"duplicate archive entry: {name}")
         entries[name] = info
     return entries
 
-def check_zip(path, kind, v):
+def check_zip(path, kind, v, role=None):
+    if kind == "pack" and (role not in character_registry() or path.stat().st_size > MAX_PACK_BYTES):
+        raise ValueError("invalid character or compressed size exceeds import limit")
     with zipfile.ZipFile(path) as z:
-        entries = zip_entries(z, kind)
+        entries = zip_entries(z, kind, role)
+        if kind == "pack" and (len(entries) > MAX_ENTRIES or sum(i.file_size for i in entries.values()) > MAX_EXPANDED_BYTES
+                               or any(i.file_size > MAX_ENTRY_BYTES for i in entries.values())):
+            raise ValueError("character archive exceeds import limits")
         names = set(entries)
         bad = z.testzip()
         if bad:
@@ -179,20 +239,22 @@ def check_zip(path, kind, v):
                 raise ValueError("missing macOS app icon")
             notice = z.read(entries[app + "Resources/NOTICE.txt"])
         elif kind == "pack":
-            prefix = PACK + "/"
-            require(names, [prefix + "manifest.json", prefix + "character.json", prefix + "dialogue.json",
-                            prefix + "Extras/manifest.json", prefix + "Extras/release-pose.json",
-                            "NOTICE.txt", "README.txt"], path.name)
+            prefix = role + "/"
+            need = {"manifest.json", "character.json", *character_registry()[role]}
+            require(names, [prefix + name for name in need] + ["NOTICE.txt", "README.txt"], path.name)
+            if any(name.startswith(prefix + "Extras/") for name in names):
+                require(names, [prefix + "Extras/manifest.json"], path.name)
             meta = json.loads(z.read(entries[prefix + "character.json"]))
-            if meta["id"] != PACK:
+            if meta.get("id") != role:
                 raise ValueError("unexpected character ID")
-            # All source paths and bytes must match; no extra files in the archive.
-            expected = pack_files(ROOT / "packs" / PACK)
+            expected = pack_files(ROOT / "packs" / role, role)
             if set(names) != {name for _, name in expected} | {"NOTICE.txt", "README.txt"}:
                 raise ValueError("character archive contents differ from checkout")
             for source, name in expected:
                 if hashlib.sha256(z.read(entries[name])).hexdigest() != digest(source):
                     raise ValueError(f"character archive differs: {name}")
+            if z.read(entries["README.txt"]) != (ROOT / ".github/releases" / f"{role}.txt").read_bytes():
+                raise ValueError("character README differs from checkout")
             notice = z.read(entries["NOTICE.txt"])
         else:
             raise ValueError(kind)
@@ -229,32 +291,45 @@ def collect(artifacts, out, tag=None):
     check_versions(v, tag)
     out.mkdir(parents=True, exist_ok=False)
     lines = []
-    for folder, name in assets(v).items():
-        source = artifacts / folder / name
-        if not source.is_file() or source.stat().st_size == 0:
+    roles = character_assets(v)
+    pack_root = artifacts / character_artifact(v)
+    # Platform files and registered character files all originate in this exact build.
+    work = [(artifacts / folder / name, name, "linux" if "linux" in folder else ("macos" if "macos" in folder else "windows"), None)
+            for folder, name in platform_assets(v).items()]
+    work += [(pack_root / name, name, "pack", role) for role, name in roles.items()]
+    for source, name, kind, role in work:
+        if not source.is_file() or source.is_symlink() or source.stat().st_size == 0:
             raise ValueError(f"missing or empty build artifact: {source}")
-        if name.endswith(".tar.gz"):
+        if kind == "linux":
             check_tar(source, v)
         else:
-            kind = "pack" if folder.startswith(PACK) else ("macos" if "macos" in folder else "windows")
-            check_zip(source, kind, v)
+            check_zip(source, kind, v, role)
         shutil.copyfile(source, out / name)
         lines.append(f"{digest(out / name)}  {name}\n")
+    if {p.name for p in pack_root.iterdir()} != set(roles.values()):
+        raise ValueError("unexpected or missing character release artifacts")
     (out / "SHA256SUMS.txt").write_text("".join(sorted(lines)), encoding="ascii")
     print((out / "SHA256SUMS.txt").read_text(), end="")
 
 def main():
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("version")
     pack = sub.add_parser("pack")
     pack.add_argument("out", type=Path)
+    pack.add_argument("--role", help="build a single registered role; default: all")
     bundle = sub.add_parser("collect")
     bundle.add_argument("artifacts", type=Path)
     bundle.add_argument("out", type=Path)
     bundle.add_argument("--tag")
     args = parser.parse_args()
-    if args.cmd == "pack":
-        make_pack(args.out)
+    if args.cmd == "version":
+        print(version())
+    elif args.cmd == "pack":
+        if args.role:
+            make_pack(args.out, args.role)
+        else:
+            make_packs(args.out)
     else:
         collect(args.artifacts, args.out, args.tag)
 

@@ -5,6 +5,15 @@ let packs = [p.pack!] + (try paths.map { try PetPack(rootURL: URL(fileURLWithPat
 for (actor, cm) in zip(packs, [140.0,156.0,167.0]) {
     p.installPack(actor, persist:false)
     check(actor.bodyScale.heightCm == cm, "expected body stature")
+    if actor.characterId == "remielle-shadow-pool" {
+        check(!actor.hasClip("nuzzle") && actor.hasClip("swing"), "no misleading nuzzle alias")
+        check(PetTouch.head.tapAction(seated:false,hasClip:{actor.hasClip($0)},allowHeadFallback:true)=="look", "head fallback")
+        for n in 0..<100 {
+            var life = BehaviorScheduler()
+            let action = life.pick(rnd01:Double(n)/100,hour:12,contacts:8,stretch:true,poses:true,idleAway:0,available:{actor.hasClip($0)})
+            check(actor.hasClip(action),"autonomous action has an actual clip")
+        }
+    }
     p.setMode(.stay)
     p.position = CGPoint(x:area.midX-p.panelSize.width*p.soleXFrac,y:p.floorOrigin(in:area))
     p.panel.setFrame(NSRect(origin:p.position,size:p.panelSize),display:true)
@@ -17,6 +26,10 @@ for (actor, cm) in zip(packs, [140.0,156.0,167.0]) {
         let b = actor.bodyScale, m = actor.manifest
         let target = cm*145/140*Double(pt)/144
         let height = frame.height*(b.soleY-b.crownY)/Double(m.frameHeight)
+        if actor.walkSourceSpeedPxPerSecond > 0 {
+            check(abs(p.strideSpeed-actor.walkSourceSpeedPxPerSecond*frame.width/Double(m.frameWidth))<0.0001,"source walking cadence")
+            if pt == 144 { check(abs(p.strideSpeed-94.52)<0.03,"measured Remi planted gait speed") }
+        }
         check(abs(height-target)<=0.51, "actual panel stature")
         check(abs(frame.width/Double(m.frameWidth)-frame.height/Double(m.frameHeight))<0.006,"equal scale")
         let foot = frame.minY + frame.height*m.footYFrac

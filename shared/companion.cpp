@@ -52,6 +52,8 @@ Companion::Playback Companion::playbackFor(const std::string& id) const {
 double Companion::strideSpeed() const {
     const auto* profile = contactClock();
     if (profile) return profile->speed * panelW() / pack.manifest.frameWidth;
+    if (const double measured = petWalkSpeed(pack.manifest.walkSourceSpeedPxPerSecond, panelW(), pack.manifest.frameWidth); measured > 0)
+        return measured;
     return pack.manifest.body.heightCm > 0 ? Gait::defaultSpeed * .5 * bodyScale()
                                          : Gait::defaultSpeed * panelW() / 288.;
 }

@@ -8,9 +8,20 @@
 2. 記錄應用程式版號、提交 SHA、CI 執行紀錄、三平台產物和 SHA-256。角色包內部版號與應用程式版號分開記錄。記下資料遷移與回退限制。
 3. 核對授權、乾淨安裝、保留偏好升級與實機操作。推送、打標籤及公開發行分別按授權執行。保留各版完整產物。
 
-三平台同版。標籤說明放在 `.github/releases/vX.Y.Z.md`，選用角色包的隨附說明在 `.github/releases/phoenix-fantasy.txt`。標籤 CI 只建立草稿，公開前須再驗證三平台壓縮檔、選用角色包與校驗碼，並記錄實機驗收的提交。保留[0.10.5 驗收表](https://github.com/lamb-liver/desktop-pet/blob/v0.10.5/docs/releases/v0.10.5-acceptance.md)與[發行說明](../.github/releases/v0.10.5.md)。
+三平台程式與所有配套角色 ZIP 使用同一應用程式發行版號；角色 ID、角色包內部版本與應用程式發行版號各自記錄。標籤說明放在 `.github/releases/vX.Y.Z.md`，每個配布角色的隨附說明為 `.github/releases/<角色 ID>.txt`。要配布的新角色放入 `packs/<角色 ID>/`，在 `.github/releases/characters.json` 登錄角色 ID 和必要檔案，未登錄資料一律不打包。標籤 CI 只建立草稿，公開前須再驗證全部壓縮檔、配套角色包與校驗碼，並記錄實機驗收的提交。保留[0.10.5 驗收表](https://github.com/lamb-liver/desktop-pet/blob/v0.10.5/docs/releases/v0.10.5-acceptance.md)與[發行說明](../.github/releases/v0.10.5.md)。
 
-每次更新同步維護 README。首頁的下載、指南、截圖、選單及台詞事件一律依最新正式版核對。開發版用法先更新對應平台文件。發行包含 0.10.6 的版本時，補上 `face` 點臉事件。
+每次更新同步維護 README、平台指南、更新紀錄與權利聲明。候選文件可按目標版號寫，下載仍以公開發行頁為準；確認公開的 Assets 再更新發行狀態。
+
+### v1.0.0 候選成果清單
+
+- `DesktopPet-macOS-arm64-1.0.0.zip`
+- `DesktopPet-windows-1.0.0.zip`
+- `desktop-pet-linux-1.0.0.tar.gz`
+- `phoenix-fantasy-1.0.0.zip`
+- `remielle-shadow-pool-1.0.0.zip`
+- `SHA256SUMS.txt`（以上五個同提交、同版本成品的 SHA-256）
+
+德蕾琪娜已內建，不另發 ZIP。從倉庫根目錄執行 `python3 .github/scripts/release_bundle.py pack <輸出目錄>` 會打包所有登錄角色，可用 `--role <角色 ID>` 單獨建立已登錄角色 ZIP；應用程式發行版號取自 `shared/version.hpp`，不需改每個角色的 CI 命令。角色 ZIP 只含渲染影格、遮罩、必要 metadata 與 README/NOTICE，不包含來源模型／貼圖／動作工程。以實際成品跑匯入、同 ID 更新、取消、失敗回退及跨角色切換。新角色應提供自身校準與配布說明，不在發行流程寫死角色專屬命令。
 
 ## 0.11.0 提醒相容性
 
@@ -29,6 +40,8 @@
 無發行檔需要自行建置時，按目標標籤內的各平台指南操作。早期 0.7.6 的提交為 `c03b043`，更早的原始碼為 `2a601de`。重開後確認角色、台詞、提醒、登入項目和連動狀態。已解除的帳號必須保持解除，不從備份回填憑證。
 
 ## 相容性
+
+- v1.0.0 使用 `character.json/bodyScale` 選填本體校準。未提供的舊包保持歷史畫布寬度設定；有校準的角色把原大小設定解釋為相對比例。降版不應混用新的角色 ZIP，先保留原包備份並換回舊版配套素材。
 
 - 從 0.10.5 回退可用 [0.10.2 完整發行檔](https://github.com/lamb-liver/desktop-pet/releases/tag/v0.10.2)。較舊版本可能無法讀取新的複合憑證，詳見[該版連動注意事項](https://github.com/lamb-liver/desktop-pet/blob/v0.10.5/docs/release.md)。需要時在應用程式內重新驗證。
 - 0.9.8 回到 0.9.7 時 Windows 使用純英文路徑。0.9.7 與 0.9.5 回退要同時更換主包和 Extras。

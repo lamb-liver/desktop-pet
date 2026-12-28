@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <functional>
 #include "rules.hpp"
 #include <string>
 #include <vector>
@@ -232,7 +233,8 @@ struct BehaviorScheduler {
         return w;
     }
     std::string pick(double rnd01, int hour, int contacts, bool stretch, bool poses, double idleAway,
-                     bool tilt = false, bool twirl = false) {
+                     bool tilt = false, bool twirl = false,
+                     const std::function<bool(const std::string&)>& available = {}) {
         updateMood(hour, contacts, idleAway);
         std::vector<std::string> pool = {"look", "tuck", "stretch", "boot", "leftboot", "nuzzle", "greeting", "drowsy"};
         if (tilt) pool.push_back("tilt");
@@ -240,19 +242,21 @@ struct BehaviorScheduler {
         std::vector<double> weights(pool.size());
         double sum = 0;
         for (size_t i = 0; i < pool.size(); i++) {
-            weights[i] = weight(pool[i], contacts, stretch, poses, tilt, twirl);
+            weights[i] = (!available || available(pool[i])) ? weight(pool[i], contacts, stretch, poses, tilt, twirl) : 0;
             sum += weights[i];
         }
         if (sum <= 0) {
             std::string fallback = last == "tuck" ? "look" : "tuck";
             if (fallback == last || fallback == prev || fallback == older)
                 fallback = last == "look" ? "stretch" : "look";
+            if (available && !available(fallback)) fallback = "look";
             remember(fallback);
             return fallback;
         }
         double t = clampd(rnd01, 0, 0.999999) * sum;
         std::string chosen = "look";
         for (size_t i = 0; i < pool.size(); i++) {
+            if (available && !available(pool[i])) continue;
             t -= weights[i];
             if (t <= 0) { chosen = pool[i]; break; }
         }

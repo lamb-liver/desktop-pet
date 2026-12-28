@@ -48,3 +48,12 @@ static inline PetExtent petExtent(PetBodyScale b, int w, int h, double setting, 
     PetExtent result = {round(w*factor),round(h*factor)};
     return result;
 }
+
+// Optional measured walking speed, in the original source pixels per second.
+// Four source-canvas widths per second is the upper bound for a valid pack.
+static inline int petValidWalkSpeed(double speed, int frameWidth) {
+    return frameWidth>0 && isfinite(speed) && speed>0 && speed<=4.0*frameWidth;
+}
+static inline double petWalkSpeed(double speed, double panelWidth, int frameWidth) {
+    return petValidWalkSpeed(speed, frameWidth) ? speed*panelWidth/frameWidth : 0;
+}

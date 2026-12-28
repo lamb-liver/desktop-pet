@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 # Build in an empty staging directory. Publish just one signed artifact.
+version="$(python3 ../.github/scripts/release_bundle.py version)"
 dest="../桌寵.app"
 stage="$(mktemp -d ../.build-XXXXXX)"
 trap 'if [[ -d "$stage/previous.app" && ! -e "$dest" ]]; then mv "$stage/previous.app" "$dest"; fi; if [[ ! -d "$stage/previous.app" ]]; then rm -rf "$stage"; fi' EXIT
@@ -14,7 +15,7 @@ cp src/Info-pet.plist "$plist"
 if git ls-files --error-unmatch -- src/Info-pet.plist >/dev/null 2>&1 &&
    revision=$(git rev-parse --verify HEAD 2>/dev/null); then
   plutil -insert DereqinaSourceRevision -string "$revision" "$plist"
-  inputs=(../windows/res/DereqinaPet.ico ../shared/pack_import.cpp ../shared/pack_import.h ../shared/pack_zip.h ../shared/version.hpp build.sh src NOTICE.txt dialogue.inc Extras pack fonts)
+  inputs=(../windows/res/DereqinaPet.ico ../shared/pack_import.cpp ../shared/pack_import.h ../shared/pack_zip.h ../shared/body_scale.h ../shared/version.hpp build.sh src NOTICE.txt dialogue.inc Extras pack fonts)
   if ! git diff --quiet HEAD -- "${inputs[@]}" ||
      [[ -n "$(git ls-files --others --exclude-standard -- "${inputs[@]}")" ]]; then
     plutil -insert DereqinaSourceModified -bool YES "$plist"
@@ -33,7 +34,7 @@ swiftc -O -import-objc-header ../shared/pack_import.h "$stage/pack_import.o" -lc
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 if [[ -e "$dest" ]]; then
-  [[ ! -L "$dest" && "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$dest/Contents/Info.plist")" == "0.11.1" && "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$dest/Contents/Info.plist")" == "local.dereqina.pet3d.companion" ]] || { echo "保留既有其他版本，建置停止" >&2; exit 1; }
+  [[ ! -L "$dest" && "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$dest/Contents/Info.plist")" == "$version" && "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$dest/Contents/Info.plist")" == "local.dereqina.pet3d.companion" ]] || { echo "保留既有其他版本，建置停止" >&2; exit 1; }
   mv "$dest" "$stage/previous.app"
 fi
 mv "$app" "$dest"

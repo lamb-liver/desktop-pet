@@ -11,7 +11,7 @@ import zipfile
 
 def main(bin_dir):
     source = Path("packs/phoenix-fantasy")
-    draft = Path("tools/character-export/drafts/remielle-shadow-pool")
+    remielle = Path("packs/remielle-shadow-pool")
     version = re.search(r'#define DEREQINA_VERSION "([^"]+)"',
                         Path("shared/version.hpp").read_text(encoding="utf8"))[1]
 
@@ -22,9 +22,7 @@ def main(bin_dir):
     with tempfile.TemporaryDirectory(dir=bin_dir) as temp:
         root = bin_dir / Path(temp).name
         mock = root / "remielle-shadow-pool"
-        shutil.copytree(source, mock)
-        for file in ("character.json", "dialogue.json"):
-            shutil.copyfile(draft / file, mock / file)
+        shutil.copytree(remielle, mock)
         builtin = Path("macos/dialogue.inc").read_text(encoding="utf8")
         run("dialogue_rules", "builtin", str(sum("|" in line for line in builtin.splitlines())))
         archives = []

@@ -41,7 +41,7 @@ extension Companion3D {
         if maybeMorningGreet(now: PetRuntime.uptime()) { return "greeting" }
         var pick = life.pick(rnd01: PetRuntime.random(0...1), hour: hour, contacts: social.contacts,
                              stretch: pack.stretchEnabled, poses: pack.hasPoses, idleAway: social.away,
-                             tilt: pack.hasClip("tilt"), twirl: pack.hasClip("twirl"))
+                             tilt: pack.hasClip("tilt"), twirl: pack.hasClip("twirl"), available: { pack.hasClip($0) })
         if (pick == "tilt" && !pack.hasClip("tilt")) || (pick == "twirl" && !pack.hasClip("twirl")) { pick = "look" }
         return pick
     }

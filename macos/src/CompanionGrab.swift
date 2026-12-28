@@ -403,7 +403,8 @@ extension Companion3D {
     }
 
     var strideSpeed: CGFloat {
-        50.6 * (pack.bodyScale.heightCm > 0 ? bodyScale : panel.frame.width / 144.0)
+        let measured = petWalkSpeed(pack.walkSourceSpeedPxPerSecond, panel.frame.width, Int32(pack.manifest.frameWidth))
+        return measured > 0 ? measured : 50.6 * (pack.bodyScale.heightCm > 0 ? bodyScale : panel.frame.width / 144.0)
     }
 
     static func gaitTravel(_ clip: String, _ frame: Double) -> Double {

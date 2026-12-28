@@ -1,5 +1,5 @@
 #!/bin/sh
-# 桌寵 0.11.1 Windows x64：主機端測試 → 交叉編譯 → PE 相依檢查。
+# 桌寵 1.0.0 Windows x64：主機端測試 → 交叉編譯 → PE 相依檢查。
 set -eu
 cd "$(dirname "$0")"
 PACK="${PACK:-../macos/pack}"
@@ -28,7 +28,10 @@ g++ -std=c++17 -O2 -Wall -Wextra ../tests/release_pose.cpp ../shared/pack.cpp ..
 ./tests/release_pose ../macos/pack ../macos/Extras ../packs/phoenix-fantasy
 g++ -std=c++17 -O2 -fno-access-control -I../shared ../tests/release_phase.cpp $SRC -pthread -o tests/release_phase
 ./tests/release_phase ../macos/pack ../macos/Extras
-./tests/release_phase ../packs/phoenix-fantasy ../macos/Extras
+for pack in ../packs/*; do
+  [ -f "$pack/manifest.json" ] || continue
+  ./tests/release_phase "$pack" "$pack/Extras"
+done
 g++ -std=c++17 -O2 -Wall -Wextra -I../shared -o tests/host_tests tests/host_tests.cpp $SRC -lm -lpthread
 ./tests/host_tests "$PACK" "$EXTRAS"
 

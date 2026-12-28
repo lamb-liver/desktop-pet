@@ -294,7 +294,7 @@ extension Companion3D {
         else { return false }
         candidate = nil
         social.contact(now)
-        let reply: String
+        var reply: String
         let spoken: Bool
         switch result {
         case .head(let response):
@@ -312,6 +312,7 @@ extension Companion3D {
             if pack.hasClip("seatpat") { seatedReply(.head) }
             return true
         }
+        if reply == "nuzzle" && !pack.hasClip(reply) { reply = "look" }
         triggerAction(reply)
         if !spoken {
             switch reply {

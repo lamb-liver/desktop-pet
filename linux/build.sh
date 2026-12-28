@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build 桌寵 0.11.1 for Linux.
+# Build 桌寵 1.0.0 for Linux.
 # Debian/Ubuntu: sudo apt install g++ pkg-config libgtk-3-dev libx11-dev zlib1g-dev libcurl4-openssl-dev libsecret-1-dev
 set -e
 cd "$(dirname "$0")"
@@ -15,4 +15,8 @@ if [ "${RUN_TESTS:-1}" = 1 ]; then
   $CXX $FLAGS ../windows/tests/note_requests.cpp -o tests/note_requests -lpthread
   ./tests/note_requests
   ./desktop-pet --self-test --pack ../macos/pack --extras ../macos/Extras
+  for pack in ../packs/*; do
+    [ -f "$pack/manifest.json" ] || continue
+    ./desktop-pet --self-test --pack "$pack" --extras "$pack/Extras"
+  done
 fi

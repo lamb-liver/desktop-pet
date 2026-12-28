@@ -48,6 +48,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Resolve source version
+        id: version
+        run: echo "version=$(python3 .github/scripts/release_bundle.py version)" >> "$GITHUB_OUTPUT"
       - name: Build, test, and package
         run: cd macos && sh build_p0.sh
       - name: Run macOS controller regression tests with isolated preferences
@@ -56,12 +59,16 @@ jobs:
         run: |
           python3 macos/verification/test.py macos/pack --dialog
           python3 macos/verification/test.py macos/pack --recovery
+      - name: Actual three-character body scale and activity
+        run: |
+          export PET_BODY_SCALE_PACKS="$PWD/packs/phoenix-fantasy|$PWD/packs/remielle-shadow-pool"
+          python3 macos/verification/test.py macos/pack --body-scale
       - name: Replay companion behavior
         run: python3 macos/verification/test.py macos/pack --replay
       - uses: actions/upload-artifact@v4
         with:
-          name: desktop-pet-macos-0.11.1
-          path: macos/build/DesktopPet-macOS-arm64-0.11.1.zip
+          name: desktop-pet-macos-${{ steps.version.outputs.version }}
+          path: macos/build/DesktopPet-macOS-arm64-${{ steps.version.outputs.version }}.zip
           if-no-files-found: error
 
   linux:
@@ -70,6 +77,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Resolve source version
+        id: version
+        run: echo "version=$(python3 .github/scripts/release_bundle.py version)" >> "$GITHUB_OUTPUT"
       - name: Install build and X11 smoke dependencies
         run: |
           sudo apt-get update
@@ -116,7 +126,7 @@ jobs:
       - name: Package tarball
         run: |
           set -eu
-          stage=desktop-pet-linux-0.11.1
+          stage=desktop-pet-linux-${{ steps.version.outputs.version }}
           rm -rf "$stage"
           mkdir -p "$stage"
           cp linux/desktop-pet linux/install.sh linux/dereqina-pet.desktop linux/dereqina-pet.png linux/README.md "$stage/"
@@ -124,11 +134,11 @@ jobs:
           cp -a macos/fonts "$stage/fonts"
           cp -a macos/pack "$stage/pack"
           cp -a macos/Extras "$stage/Extras"
-          tar -czf desktop-pet-linux-0.11.1.tar.gz "$stage"
+          tar -czf "$stage.tar.gz" "$stage"
       - uses: actions/upload-artifact@v4
         with:
-          name: desktop-pet-linux-0.11.1
-          path: desktop-pet-linux-0.11.1.tar.gz
+          name: desktop-pet-linux-${{ steps.version.outputs.version }}
+          path: desktop-pet-linux-${{ steps.version.outputs.version }}.tar.gz
           if-no-files-found: error
 
   windows:
@@ -137,6 +147,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Resolve source version
+        id: version
+        run: echo "version=$(python3 .github/scripts/release_bundle.py version)" >> "$GITHUB_OUTPUT"
       - name: Install mingw-w64
         run: |
           sudo apt-get update
@@ -156,11 +169,11 @@ jobs:
       - name: Host tests, cross-compile, and PE import check
         run: cd windows && sh build_win.sh
       - name: Package zip
-        run: (cd windows/dist && zip -r ../../DesktopPet-windows-0.11.1.zip .)
+        run: (cd windows/dist && zip -r ../../DesktopPet-windows-${{ steps.version.outputs.version }}.zip .)
       - uses: actions/upload-artifact@v4
         with:
-          name: desktop-pet-windows-0.11.1
-          path: DesktopPet-windows-0.11.1.zip
+          name: desktop-pet-windows-${{ steps.version.outputs.version }}
+          path: DesktopPet-windows-${{ steps.version.outputs.version }}.zip
           if-no-files-found: error
 
   release-candidate:
@@ -170,13 +183,16 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: Resolve source version
+        id: version
+        run: echo "version=$(python3 .github/scripts/release_bundle.py version)" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
       - name: Regression tests for release validation
         run: python3 .github/scripts/test_release_bundle.py
-      - name: Package matching optional character
-        run: python3 .github/scripts/release_bundle.py pack artifacts/phoenix-fantasy-0.11.1
+      - name: Package all registered optional characters
+        run: python3 .github/scripts/release_bundle.py pack artifacts/desktop-pet-character-packs-${{ steps.version.outputs.version }}
       - name: Check all release payloads and compute SHA-256
         run: |
           set -eu
@@ -187,12 +203,12 @@ jobs:
           fi
       - uses: actions/upload-artifact@v4
         with:
-          name: phoenix-fantasy-0.11.1
-          path: release-stage/phoenix-fantasy-0.11.1.zip
+          name: desktop-pet-character-packs-${{ steps.version.outputs.version }}
+          path: artifacts/desktop-pet-character-packs-${{ steps.version.outputs.version }}/*.zip
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: desktop-pet-checksums-0.11.1
+          name: desktop-pet-checksums-${{ steps.version.outputs.version }}
           path: release-stage/SHA256SUMS.txt
           if-no-files-found: error
 

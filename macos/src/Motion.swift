@@ -221,7 +221,7 @@ struct BehaviorScheduler {
         }
     }
     mutating func pick(rnd01: Double, hour: Int, contacts: Int, stretch: Bool, poses: Bool, idleAway: Double,
-                       tilt: Bool = false, twirl: Bool = false) -> String {
+                       tilt: Bool = false, twirl: Bool = false, available: (String) -> Bool = {_ in true}) -> String {
         updateMood(hour: hour, contacts: contacts, idleAway: idleAway)
         var pool = ["look", "tuck", "stretch", "boot", "leftboot", "nuzzle", "greeting", "drowsy"]
         if tilt { pool.append("tilt") }
@@ -229,7 +229,7 @@ struct BehaviorScheduler {
         var weights = [Double](repeating: 0, count: pool.count)
         var sum = 0.0
         for i in 0..<pool.count {
-            weights[i] = weight(pool[i], contacts: contacts, stretch: stretch, poses: poses, tilt: tilt, twirl: twirl)
+            weights[i] = available(pool[i]) ? weight(pool[i], contacts: contacts, stretch: stretch, poses: poses, tilt: tilt, twirl: twirl) : 0
             sum += weights[i]
         }
         if sum <= 0 {
@@ -237,12 +237,14 @@ struct BehaviorScheduler {
             if fallback == last || fallback == prev || fallback == older {
                 fallback = last == "look" ? "stretch" : "look"
             }
+            if !available(fallback) { fallback = "look" }
             remember(fallback)
             return fallback
         }
         var t = min(0.999999, max(0, rnd01)) * sum
         var chosen = "look"
         for i in 0..<pool.count {
+            if !available(pool[i]) { continue }
             t -= weights[i]
             if t <= 0 { chosen = pool[i]; break }
         }

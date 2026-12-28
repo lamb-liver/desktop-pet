@@ -7,8 +7,8 @@
 | 選擇 | 理由與代價 |
 |---|---|
 | 離線預渲染透明 PNG，執行時播放影格與遮罩 | 讓常駐程式不必載入模型和骨架，三平台能播同一份動作。執行時只能選格、調整時序與銜接，無法直接求出新姿勢。大幅姿勢差不宜長時間混合，否則靴子和髮絲會出雙影。 |
-| 使用角色包資料描述角色 | 命中、步幅和落座由局部座標、遮罩與錨點決定。角色名、畫布中心和體型標籤都不能代替量測。背景驗證成功才切換，失敗保留目前角色與台詞。 |
-| macOS 用 Swift／AppKit，Windows 與 Linux 共用 C++ 規則 | 各平台保留透明視窗、焦點、系統選單及憑證庫的原生行為。Swift 不編譯 shared，因此雙擊、手勢和台詞要用同一組案例驗證兩套實作。 |
+| 使用角色包資料描述角色 | 命中、步幅和落座由局部座標、遮罩與錨點決定。角色名、畫布中心和體型標籤都不能代替量測。v1.0.0 選填 `bodyScale` 保存本體頭頂、腳底與站高，陰影、抓放與移動以本體大小為準，畫布則獨立保留翼展及裝飾。背景驗證成功才切換，失敗保留目前角色與台詞。 |
+| macOS 用 Swift／AppKit，Windows 與 Linux 共用 C++ 規則 | 各平台保留透明視窗、焦點、系統選單及憑證庫的原生行為。Swift 與 C++ 保留各自狀態機，因此雙擊、手勢和台詞要用同一組案例驗證兩套實作；身高校準使用三平台共用的 C header。 |
 | 本機偏好與憑證分開 | 讓帳號連動維持選用，保留既有識別碼及偏好鍵。持久憑證交給系統密鑰庫，回退不得復原已解除的連動。 |
 
 [角色行為](character-notes.md) · [角色包格式](character-pack.md) · [渲染規格](render-spec.md) · [驗收](acceptance.md) · [更新規劃](roadmap.md)
@@ -33,6 +33,7 @@
 | `shared/rules.hpp` | 純規則 |
 | `shared/dialogue_file.hpp` | 自訂台詞檔 |
 | `shared/pack.cpp`、`draw.cpp` | 影格包與軟體繪製 |
+| `shared/body_scale.h` | 驗證本體校準、依相對大小與 DPI 計算視窗尺寸，無校準時保留舊規格 |
 | `shared/companion.hpp` | `Host` 與 `Companion` 狀態 |
 | `shared/companion_pack.cpp` | 套用角色、重設動作、更新偏好與宿主通知 |
 | `shared/pack_loader.hpp`、`shared/companion_pack_loader.cpp` | 背景驗證、保留最新選擇、套用前複查路徑及角色 ID |
@@ -96,4 +97,4 @@
 
 ## 改動時要維持的契約
 
-純規則可獨立測試。視窗層負責作業系統事件，繪製層只呈現狀態。保留既有 `pet.*`、`dialogue.txt`、`character.json`、`manifest.json`、`--self-test` 和 `--version`。若格式變更，在[發行指南](release.md)記錄舊版讀取、遷移與回退方式。
+純規則可獨立測試。視窗層負責作業系統事件，繪製層只呈現狀態。新角色的能力依 manifest 有無片段及角色 metadata 決定，不新增角色專屬選單分支或共用動作的名稱特判。保留既有 `pet.*`、`dialogue.txt`、`character.json`、`manifest.json`、`--self-test` 和 `--version`。若格式變更，在[發行指南](release.md)記錄舊版讀取、遷移與回退方式。

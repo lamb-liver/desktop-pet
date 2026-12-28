@@ -26,6 +26,7 @@ struct PackClipSpec {
 
 struct PackManifest {
     PetBodyScale body{};
+    double walkSourceSpeedPxPerSecond = 0;
     PetExtent extent(int pt, double dpi = 1) const {
         return petExtent(body, frameWidth, frameHeight, pt, dpi);
     }
@@ -181,7 +182,9 @@ inline std::string tapAction(PetTouch zone, bool seated, const PetPack& pack) {
     }
     if (zone == PetTouch::Coat) return {};
     const char* id = touchReply(zone);
-    return pack.hasClip(id) ? id : "";
+    if (pack.hasClip(id)) return id;
+    if (std::string(id)=="nuzzle" && pack.hasPoses && pack.hasClip("look")) return "look";
+    return "";
 }
 
 inline const char* tapGlyph(PetTouch zone) {

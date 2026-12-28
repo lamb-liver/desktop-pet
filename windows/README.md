@@ -1,19 +1,21 @@
-# 桌寵 0.11.1 · Windows
+# 桌寵 1.0.0 · Windows
 
 適用於 Windows 10 1703 以上或 Windows 11（x64）。[從原始碼重建](#從原始碼重建) · [恢復控制](#恢復控制)
 
 ## 開啟已建置的資料夾
 
+由[發行頁](https://github.com/lamb-liver/desktop-pet/releases)取得同版 `DesktopPet-windows-1.0.0.zip` 與 `SHA256SUMS.txt`。若尚未公開，請以 Latest 及該版指南為準。可在 PowerShell 用 `Get-FileHash DesktopPet-windows-1.0.0.zip -Algorithm SHA256` 核對雜湊。
+
 1. 對 ZIP 按右鍵選「全部解壓縮」。保留所有資料夾，雙擊 DesktopPet.exe。
 2. 輕點頭或帽子看愛心，雙擊伸懶腰。按住拖到其他視窗上緣，等導引線出現再放手。
-3. 右鍵點她 →「角色」可換人。菲歐妮另行下載，解壓後請保留 phoenix-fantasy 資料夾。
+3. 在設定匯入同版角色 ZIP，或右鍵 →「角色」切換已安裝的角色。德蕾琪娜內建；菲歐妮與蕾米埃爾另行下載。
 4. 暫時不想被打擾可選「立即收起」。找不到或點不到她？重開 DesktopPet.exe，選「顯示角色」或「恢復互動」。要完全退出請選「結束桌寵」。
 
-Win32 x64 分層視窗、系統匣、認證管理員、WinHTTP。版本字串 `0.11.1`。資訊清單宣告 Per-Monitor V2 DPI。
+Win32 x64 分層視窗、系統匣、認證管理員、WinHTTP。版本字串 `1.0.0`。資訊清單宣告 Per-Monitor V2 DPI。
 
 與 macOS 共用 `macos/pack` 與 `macos/Extras`。`DesktopPet.exe` 必須與 `pack`、`Extras` 放在同一層。
 
-交叉編譯產物以 `-static` 連結，執行期只依賴系統 DLL。產物未做 Authenticode 簽章。SmartScreen 可能顯示「Windows 已保護您的電腦」；確認來源後選「其他資訊」再執行。
+交叉編譯產物以 `-static` 連結，執行期只依賴系統 DLL。產物未做 Authenticode 簽章。SmartScreen 可能顯示「Windows 已保護您的電腦」。核對來源與 SHA-256，若系統警告有害或檔案損毀，停止執行，不要停用安全保護。
 
 純桌面陪伴、完全離線、收起時停止同步目前只在 macOS。
 
@@ -57,6 +59,8 @@ HoYoLAB 連動入口在系統匣「提醒與電量」。需填 UID、伺服器�
 
 ## 新增角色
 
+下載同版 `phoenix-fantasy-1.0.0.zip`（菲歐妮）或 `remielle-shadow-pool-1.0.0.zip`（蕾米埃爾）。角色大小 108～216（標準 144）表示相對縮放設定；本體校準不受翅膀或透明留白影響。
+
 在「設定 → 陪伴設定…」按「匯入角色包 ZIP…」，或把同版 ZIP 拖進設定視窗。驗證成功會直接切換。同 ID 更新需確認，舊包會保留在角色包目錄下的隱藏備份。也可沿用資料夾安裝。
 
 「角色」選單的勾號表示正在使用的角色。選「德蕾琪娜（內建）」可永久切回預設角色。
@@ -73,7 +77,7 @@ HoYoLAB 連動入口在系統匣「提醒與電量」。需填 UID、伺服器�
 | 前景視窗、幾何、行程映像路徑 | 記憶體，用於避讓與窗沿 | 否 |
 | 視窗標題 | 記憶體，用於辨識部分遊戲 | 否 |
 | 偏好、互動次數、提醒 | `%APPDATA%\DereqinaPet\settings.json` | 否 |
-| 可選 HoYoLAB 憑證 | Windows 認證管理員，目標 `local.dereqina3d.hoyolab/ltuid_v2`、`local.dereqina3d.hoyolab/ltoken_v2` | 僅在設定檔已標示連動且認證管理員有憑證時，請求 HoYoLAB 便箋 API |
+| 可選 HoYoLAB 憑證 | Windows 認證管理員，合併目標 `local.dereqina3d.hoyolab/credentials.v1`（舊版另有 `ltuid_v2`、`ltoken_v2`） | 僅在設定檔已標示連動且認證管理員有憑證時，請求 HoYoLAB 便箋 API |
 
 沒有遙測、分析，也不會上傳截圖或視窗標題。
 
@@ -106,7 +110,7 @@ cmdkey /delete:local.dereqina3d.hoyolab/ltoken_v2
 ```
 
 3. 本版不會寫入開機啟動。若你曾自行把捷徑放到啟動資料夾，請一併刪除。
-4. 刪除程式資料夾，以及：
+4. 刪除程式資料夾；如確定不再需要個人偏好、自訂台詞或外部角色包，先備份需要的資料，再執行：
 
 ```bat
 rmdir /s /q "%APPDATA%\DereqinaPet"

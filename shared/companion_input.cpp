@@ -348,6 +348,7 @@ void Companion::release(int clicks, Pt p) {
         life.noteInteraction();
         std::string reply = *strokeReply;
         if (pack.hasClip("nuzzle") && social.contacts >= 3 && reply == "look") reply = "nuzzle";
+        if (reply == "nuzzle" && !pack.hasClip(reply)) reply = "look";
         speak("pat");
         trigger(reply);
         return;

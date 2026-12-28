@@ -288,6 +288,7 @@ final class PetPack {
     var rootURL: URL
     let manifest: PackManifest
     let bodyScale: PetBodyScale
+    let walkSourceSpeedPxPerSecond: Double
     let characterId: String
     let characterName: String
     let characterVersion: String
@@ -378,6 +379,7 @@ final class PetPack {
         guard m.clips.count <= 64 else { throw PackIssue("基礎清單超過 64 段動作") }
         manifest = m
         var calibration: PetBodyScale?
+        var measuredSpeed = 0.0
         var parsedZones: [CharacterZone] = []
         var parsedName = "德蕾琪娜"
         var parsedVersion = ""
@@ -390,6 +392,13 @@ final class PetPack {
                 }
                 calibration = PetBodyScale(heightCm: number("heightCm"), crownX: number("crownX"),
                                            crownY: number("crownY"), soleX: number("soleX"), soleY: number("soleY"))
+            }
+            if let value = object["walkSourceSpeedPxPerSecond"] {
+                guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
+                      petValidWalkSpeed(n.doubleValue, Int32(m.frameWidth)) != 0 else {
+                    throw PackIssue("walkSourceSpeedPxPerSecond 步速校準有誤")
+                }
+                measuredSpeed = n.doubleValue
             }
             let decodedId = object["id"] as? String ?? ""
             characterId = decodedId.isEmpty ? "dereqina" : decodedId
@@ -569,6 +578,7 @@ final class PetPack {
             guard valid != 0 else { throw PackIssue("bodyScale 身高或待機參考點有誤") }
         }
         bodyScale = calibration ?? PetBodyScale()
+        walkSourceSpeedPxPerSecond = measuredSpeed
         idle = first
         cache["idle"] = idle
         lruOrder = ["idle"]

@@ -221,6 +221,7 @@ void Companion::tick() {
                 std::string reply = *response;
                 if (canClick() && pack.hasClip("nuzzle") && social.contacts >= 3 && (*response == "look" || (social.contacts == 8 && *response == "drowsy")))
                     reply = "nuzzle";
+                if (reply == "nuzzle" && !pack.hasClip(reply)) reply = "look";
                 bool spoken = speak("pat");
                 trigger(reply);
                 if (!spoken && reply == "drowsy") respond("zZ");
@@ -427,10 +428,11 @@ bool Companion::handlePetting(Pt cursor, double now, bool buttonDown) {
     savePrefs();
     inactivity.note(now);
     life.noteInteraction();
-    life.remember(*reply);
+    const std::string action = *reply == "nuzzle" && !pack.hasClip(*reply) ? "look" : *reply;
+    life.remember(action);
     bool spoken = speak("pat");
-    trigger(*reply);
-    if (!spoken && *reply != "nuzzle") respond("♪");
+    trigger(action);
+    if (!spoken && action != "nuzzle") respond("♪");
     return true;
 }
 

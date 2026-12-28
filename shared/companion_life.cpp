@@ -125,7 +125,8 @@ void Companion::speakHeld(double now) {
 
 std::string Companion::nextLifeAction() {
     return life.pick(companionRnd(0, 1), localHour(), social.contacts, pack.stretchEnabled(),
-                     pack.hasPoses, social.away, pack.hasClip("tilt"), pack.hasClip("twirl"));
+                     pack.hasPoses, social.away, pack.hasClip("tilt"), pack.hasClip("twirl"),
+                     [&](const std::string& clip) { return pack.hasClip(clip); });
 }
 
 std::string Companion::Reminder::summary() const {

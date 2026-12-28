@@ -282,6 +282,13 @@ bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
                     manifest.body = {b->num("heightCm",-1),b->num("crownX",-1),b->num("crownY",-1),
                                      b->num("soleX",-1),b->num("soleY",-1)};
                 }
+                if (auto speed = j.get("walkSourceSpeedPxPerSecond")) {
+                    if (speed->type != Json::NUM || !petValidWalkSpeed(speed->n, manifest.frameWidth)) {
+                        error = "walkSourceSpeedPxPerSecond 步速校準有誤";
+                        return false;
+                    }
+                    manifest.walkSourceSpeedPxPerSecond = speed->n;
+                }
                 std::string id = j.str("id");
                 if (!id.empty()) characterId = id;
                 std::string name = j.str("name");

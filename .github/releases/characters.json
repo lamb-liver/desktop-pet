@@ -1,0 +1,18 @@
+[
+  {
+    "id": "phoenix-fantasy",
+    "required": [
+      "dialogue.json",
+      "Extras/manifest.json",
+      "Extras/release-pose.json"
+    ]
+  },
+  {
+    "id": "remielle-shadow-pool",
+    "required": [
+      "dialogue.json",
+      "Extras/manifest.json",
+      "Extras/release-pose.json"
+    ]
+  }
+]

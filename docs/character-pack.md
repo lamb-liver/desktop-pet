@@ -4,7 +4,7 @@
 
 支援標準 ZIP32 的儲存與 Deflate，最多 8192 項，壓縮檔 128 MiB、單檔 32 MiB、總解壓量 256 MiB。路徑只用英數、點、底線、連字號與目錄分隔符號，不接受隱藏檔、連結、加密或分卷。檔案可用 png、deflate、json、txt。匯入前會驗證資料，確認同 ID 更新後舊包保存在 `packs/.backup-*`。自訂台詞仍依 ID 獨立保存。非標準 ZIP 可沿用手動資料夾流程。
 
-單視窗一次只載入一個角色包。把資料夾放進角色包目錄後，從選單「角色包」切換即可。
+v1.0.0 內建德蕾琪娜，另配布菲歐妮（`phoenix-fantasy`）與蕾米埃爾（`remielle-shadow-pool`）兩個 ZIP。單視窗一次只載入一個角色包。把資料夾放進角色包目錄後，從選單「角色包」切換即可。
 
 先看[同版發行說明](https://github.com/lamb-liver/desktop-pet/releases)。程式與角色包應配套使用。若已有同 ID 舊包，退出程式後先將舊資料夾完整備份至掃描目錄外，避免混用不同版本的影格和遮罩。
 
@@ -32,9 +32,13 @@ packs/my-character/
   Extras/             （可選，額外交互動畫）
 ```
 
+手動載入資料夾時可缺少角色 metadata；ZIP 匯入則必須提供 `character.json` 與明確 ID。
+
 必要動作：`idle`、`walk`、`start`、`stop`、`sit`、`perch`、`rise`、`greeting`、`tuck`、`drowsy`、`look`、`stretch`。
 
-右行動作 `rightstart`、`rightwalk`、`rightstop` 齊全才使用原生右行。少任何一段就整組鏡像左行，與有無 `wriggle` 或 `nuzzle` 無關。
+右行動作 `rightstart`、`rightwalk`、`rightstop` 齊全才使用原生右行。少任何一段就整組鏡像左行，與有無 `wriggle` 或 `nuzzle` 無關。其他互動動作如 `wind`、`swing`、`nuzzle`、`seatpat`、`gaze`／`breath` 依實際提供的片段啟用，不因為某個角色 ID 或一段動作存在就假設其他片段也存在。
+
+外部角色包內的 `Extras/manifest.json` 只補充基礎 manifest 未定義的片段，同名時基礎清單優先。程式自帶的內建 sibling Extras 則只在基礎清單位元完全相符時套用既有覆寫。需要釋放姿勢校準時放在所屬 Extras 下；校準與來源影格及遮罩綁定，不得混用舊資料。
 
 ## manifest.json
 
@@ -101,16 +105,20 @@ packs/my-character/
 
 ### 本體身高（選填 `bodyScale`）
 
-新角色在 `character.json` 加入下列物件即可使用本體身高縮放，不需要修改程式或重畫翅膀：
+v1.0.0 新角色在 `character.json` 加入下列欄位即可使用本體身高縮放，不需要修改程式或重畫翅膀：
 
 ```json
 "bodyScale": { "heightCm": 167, "crownX": 238, "crownY": 96, "soleX": 220, "soleY": 402 }
 ```
 
-- `heightCm` 為本體站高（20–350 cm）；`crownX/Y`、`soleX/Y` 為 `idle` 第 0 格原圖左上原點的像素座標，頭頂不含裝飾或翅膀，腳底與清單的 `footYFrac` 一致。需有對應非透明遮罩。
+- `heightCm` 為本體站高（20–350 cm）；`crownX/Y`、`soleX/Y` 為 `idle` 第 0 格原圖左上原點的像素座標，頭頂不含裝飾或翅膀，腳底與清單的 `footYFrac` 一致。需有對應非透明遮罩；頭到鞋底垂直距離至少為原圖高度 15%，鞋底與 `footYFrac` 的換算誤差不得超過 2 px；標準大小校準後的畫布寬高都應介於 16～512 邏輯 pt。
 - 一般大小 144 時，以 140 cm 對應約 145 pt 本體站高，按身高比例及使用者大小設定縮放；畫布寬高從相同倍率計算，翅膀、尾巴及透明留白不再決定本體高度。DPI 僅改實體像素；動畫全程沿用同一倍率。
 - 未配置 `bodyScale` 的既有角色包保持原本的畫布寬度縮放。配置不合法則拒絕載入，保留原角色；不是悄悄縮放錯誤。
 - 實際畫布必須在匯入容量及像素預算內；原版、Extras 及釋放姿勢校準的資料完整性檢查均保留。若為了留白而重新輸出影格，須同時調整 manifest 錨點、點擊區及遮罩，而不是僅改畫布尺寸。
+
+### 走路校準（選填 `walkSourceSpeedPxPerSecond`）
+
+已量測接地步態的新角色可在 `character.json` 的頂層宣告原圖水平方向步速（px/s），例如 `"walkSourceSpeedPxPerSecond": 167.26125`。必須是有限正數，且不大於 `4 × frameWidth`。播放時按實際視窗寬與來源畫布寬換算位移，避免寬翼、留白或大小設定造成步態滑移。未設定沿用原走路規則，不能用角色 ID 代替量測。
 
 ## dialogue.json
 
@@ -137,13 +145,13 @@ packs/my-character/
 
 `period` 可為 `*`、`morning`、`day`、`evening`、`night`。單句最長 96 位元組。為了三平台與自訂文字檔可往返，事件及台詞不得含分隔符 `|`、控制字元或換行（含 Unicode 分行字元）；不合法的預設句會略過。
 
-開發候選支援選填 `_delivery` 規則（`version: 1`）：`chance` 為各事件 0–100 的發言機率，`specialPercent` 控制符合時段及冷卻的特殊句，`oncePerPhase` 讓同一次抓取的掙動及長抓各只嘗試一次。句子在物件寫法中可用 `special: true` 標記。未配置時沿用舊規則；自訂文字檔優先，不附帶預設的發言抽選設定。功能提醒仍按其獨立事件處理。此為開發中的格式，正式版能力以對應標籤為準。
+v1.0.0 支援選填 `_delivery` 規則（`version: 1`）：`chance` 為各事件 0–100 的發言機率，`specialPercent` 控制符合時段及冷卻的特殊句，`oncePerPhase` 讓同一次抓取的掙動及長抓各只嘗試一次。句子在物件寫法中可用 `special: true` 標記。未配置時沿用舊規則；自訂文字檔優先，不附帶預設的發言抽選設定。功能提醒仍按其獨立事件處理。既有角色不指定時沿用原規則，請以所安裝版本的標籤為準。
 
 ## 自訂台詞
 
 每行依序為 `事件|時段|台詞`（UTF-8），行首 `#` 為註解。台詞每句最多 96 位元組、整份檔案 64 KiB；不能含半形直線、控制字元或換行。
 
-- 部位與動作：`beret`、`face`（點臉）、`head`、`shoulder`、`coat`、`leftShoe`、`rightShoe`、`shoe`、`pat`、`lift`、`struggle`、`hold`、`drop`、`perch`、`repeat`。
+- 部位與動作：`beret`、`face`（點臉）、`head`、`shoulder`、`coat`、`leftShoe`、`rightShoe`、`shoe`、`wing`（蕾米埃爾翼部）、`pat`、`lift`、`struggle`、`hold`、`drop`、`perch`、`repeat`。
 - 問候與提醒：`morning`、`return`、`rest`、`water`、`zzzBattery`、`full`。一般備用句 `general`，左右靴共用 `shoe`。角色實際事件以同版內建或包內資訊為準。
 - 時段：`*` 不限、`morning` 06:00–10:59、`day` 11:00–17:59、`evening` 18:00–22:59、`night` 23:00–05:59。
 

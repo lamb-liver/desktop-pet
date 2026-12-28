@@ -1,0 +1,119 @@
+{
+  "bodyScale": {
+    "heightCm": 167,
+    "crownX": 238,
+    "crownY": 96,
+    "soleX": 220,
+    "soleY": 402
+  },
+  "id": "remielle-shadow-pool",
+  "name": "蕾米埃爾・影池獨舞",
+  "zones": [
+    {
+      "name": "face",
+      "action": "headPat",
+      "dialogue": "face",
+      "standMinY": 0.6666666666666667,
+      "standMaxY": 0.7350427350427351,
+      "seatMinY": 0.5235042735042735,
+      "seatMaxY": 0.594017094017094,
+      "minX": 0.4552238805970149,
+      "maxX": 0.5466417910447762,
+      "seatMinX": 0.3880597014925373,
+      "seatMaxX": 0.47388059701492535
+    },
+    {
+      "name": "head",
+      "action": "headPat",
+      "dialogue": "head",
+      "standMinY": 0.6517094017094017,
+      "standMaxY": 0.7948717948717949,
+      "seatMinY": 0.5085470085470085,
+      "seatMaxY": 0.6517094017094017,
+      "minX": 0.4197761194029851,
+      "maxX": 0.5802238805970149,
+      "seatMinX": 0.3376865671641791,
+      "seatMaxX": 0.4869402985074627
+    },
+    {
+      "name": "leftShoe",
+      "action": "click",
+      "dialogue": "leftShoe",
+      "standMinY": 0.0,
+      "standMaxY": 0.1431623931623932,
+      "seatMinY": 0.0,
+      "seatMaxY": 0.19658119658119655,
+      "minX": 0.3805970149253731,
+      "maxX": 0.5,
+      "seatMinX": 0.3582089552238806,
+      "seatMaxX": 0.4925373134328358
+    },
+    {
+      "name": "rightShoe",
+      "action": "click",
+      "dialogue": "rightShoe",
+      "standMinY": 0.0,
+      "standMaxY": 0.1431623931623932,
+      "seatMinY": 0.0,
+      "seatMaxY": 0.19658119658119655,
+      "minX": 0.5,
+      "maxX": 0.6138059701492538,
+      "seatMinX": 0.4925373134328358,
+      "seatMaxX": 0.6305970149253731
+    },
+    {
+      "name": "shoulder",
+      "action": "click",
+      "dialogue": "shoulder",
+      "standMinY": 0.594017094017094,
+      "standMaxY": 0.6666666666666667,
+      "seatMinY": 0.46794871794871795,
+      "seatMaxY": 0.5213675213675213,
+      "minX": 0.4216417910447761,
+      "maxX": 0.5783582089552238,
+      "seatMinX": 0.35634328358208955,
+      "seatMaxX": 0.4869402985074627
+    },
+    {
+      "name": "wing",
+      "action": "click",
+      "dialogue": "wing",
+      "minX": 0.02,
+      "maxX": 0.42,
+      "standMinY": 0.44,
+      "standMaxY": 0.64,
+      "seatMinX": 0.02,
+      "seatMaxX": 0.35,
+      "seatMinY": 0.31,
+      "seatMaxY": 0.52
+    },
+    {
+      "name": "wing",
+      "action": "click",
+      "dialogue": "wing",
+      "minX": 0.58,
+      "maxX": 0.96,
+      "standMinY": 0.44,
+      "standMaxY": 0.64,
+      "seatMinX": 0.48,
+      "seatMaxX": 0.78,
+      "seatMinY": 0.33,
+      "seatMaxY": 0.53
+    },
+    {
+      "name": "coat",
+      "action": "click",
+      "dialogue": "coat",
+      "standMinY": 0.0,
+      "standMaxY": 1.0,
+      "seatMinY": 0.0,
+      "seatMaxY": 1.0,
+      "minX": 0.0,
+      "maxX": 1.0,
+      "seatMinX": 0.0,
+      "seatMaxX": 1.0
+    }
+  ],
+  "version": "1.0.0",
+  "walkSourceSpeedPxPerSecond": 167.26125
+}

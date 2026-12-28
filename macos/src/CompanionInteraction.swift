@@ -141,10 +141,11 @@ enum PetTouch: String {
         case .rightShoe: return "leftboot"
         }
     }
-    func tapAction(seated: Bool, hasClip: (String) -> Bool) -> String? {
+    func tapAction(seated: Bool, hasClip: (String) -> Bool, allowHeadFallback: Bool = false) -> String? {
         if !seated && self == .coat { return nil }
         let id = seated ? ((self == .leftShoe || self == .rightShoe) ? "swing" : "seatpat") : reply
-        return hasClip(id) ? id : nil
+        if hasClip(id) { return id }
+        return !seated && allowHeadFallback && id == "nuzzle" && hasClip("look") ? "look" : nil
     }
     var name: String {
         switch self {

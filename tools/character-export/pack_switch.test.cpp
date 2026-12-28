@@ -11,6 +11,10 @@ int main(int argc,char** argv) {
     std::string previous;
     for (int index : {1,3,4,3,1}) {
         if (!app.loadPack(argv[index],index==1 ? argv[2] : std::string(argv[index])+"/Extras")) return 3;
+        if(index==4 && app.pack.manifest.walkSourceSpeedPxPerSecond>0) {
+            const auto extent=app.pack.manifest.extent(144);
+            if(std::abs(petWalkSpeed(app.pack.manifest.walkSourceSpeedPxPerSecond,extent.width,app.pack.manifest.frameWidth)-94.52)>.03) return 9;
+        }
         auto key=app.dialoguePreferenceKey();
         if (key==previous || app.dialogue.speech.oncePerPhase!=(index==4) ||
             app.dialogue.useBuiltin!=(index==1) || !app.dialogue.custom.empty() ||

@@ -3,8 +3,10 @@
 #include <windows.h>
 #include "../../windows/src/win_decide.hpp"
 #include "../../shared/rules.hpp"
+#include "../../shared/body_scale.h"
 #include "../../shared/json.hpp"
 #include <fstream>
+#include <filesystem>
 #include <iostream>
 #include <map>
 #include <stdexcept>
@@ -39,8 +41,19 @@ int main() {
         {"zzzBattery","絕區零電量已回滿（240/240）"},
         {"full","絕區零電量已回滿（240/240） · 已同步 (23:59)"}};
     int overflow=0;
-    for (std::string file : {"builtin","packs/phoenix-fantasy/dialogue.json",
-                             "tools/character-export/drafts/remielle-shadow-pool/dialogue.json"}) {
+    std::vector<std::string> files{"builtin"};
+    for (auto& pack : std::filesystem::directory_iterator("packs"))
+        if (std::filesystem::is_regular_file(pack.path()/"dialogue.json"))
+            files.push_back((pack.path()/"dialogue.json").u8string());
+    for (const std::string& file : files) {
+        const auto dir = file=="builtin" ? std::filesystem::path("macos/pack") : std::filesystem::u8path(file).parent_path();
+        auto loadJson = [&](const char* name) {
+            std::ifstream f(dir/name);
+            return parseJson(std::string(std::istreambuf_iterator<char>(f),{}));
+        };
+        auto manifest = loadJson("manifest.json"), meta = loadJson("character.json");
+        PetBodyScale body{};
+        if (auto scale=meta.get("bodyScale")) body={scale->num("heightCm"), scale->num("crownX"), scale->num("crownY"), scale->num("soleX"), scale->num("soleY")};
         int count=0, widest=0, checked=0, noSpace=0;
         std::istringstream input(rows(file));
         for (std::string line; std::getline(input,line); ) {
@@ -60,15 +73,16 @@ int main() {
             ++count;
             widest=std::max(widest,width);
             for (int pt : {108,144,216}) for (Rect screen : {Rect{0,0,1920,1040},Rect{-1280,-360,1280,720}}) {
-                double h=panelHeight(pt,288,file=="builtin"?312:346);
-                for (double x : {screen.x,screen.midX()-pt/2.,screen.maxX()-pt})
+                const auto extent = petExtent(body,manifest.integer("frameWidth"),manifest.integer("frameHeight"),pt,1);
+                const double w=extent.width, h=extent.height;
+                for (double x : {screen.x,screen.midX()-w/2.,screen.maxX()-w})
                     for (double y : {screen.y,screen.maxY()-h}) {
-                        Rect pet{x,y,double(pt),h};
+                        Rect pet{x,y,w,h};
                         auto box=Rules::bubble(pet,screen,width,32);
                         if (!box) {
                             if (std::max(x-screen.x,screen.maxX()-pet.maxX())>=width+6) return 5;
                             if (prefix==notices.end()) return 10; // only notices have fallback
-                            auto left=std::clamp(x+(pt-width)/2.,screen.x,screen.maxX()-width);
+                            auto left=std::clamp(x+(w-width)/2.,screen.x,screen.maxX()-width);
                             if (left<screen.x || left+width>screen.maxX()) return 11;
                             ++noSpace;
                         } else if (!screen.contains(*box) || box->intersects(pet)) return 6;

@@ -35,7 +35,7 @@ extension Companion3D {
             view.displayFeedback()
         }
         if seat != nil { standAt = max(standAt,now+6) }
-        if canRespond, let reply = zone.tapAction(seated:seat != nil, hasClip:{ pack.hasClip($0) }) {
+        if canRespond, let reply = zone.tapAction(seated:seat != nil, hasClip:{ pack.hasClip($0) }, allowHeadFallback:pack.hasPoses) {
             if seat != nil && state == .perched && activeClipID != reply {
                 enterState(.perched, clip:reply, now:now)
             } else if seat == nil && state == .idle {
