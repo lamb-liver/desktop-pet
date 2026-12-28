@@ -1,0 +1,35 @@
+// Real rendered packs are supplied externally, without installing them into the user's account.
+let paths = ProcessInfo.processInfo.environment["PET_BODY_SCALE_PACKS"]?.components(separatedBy: "|") ?? []
+check(paths.count == 2, "provide Fio and Remielle rendered-only pack paths")
+let packs = [p.pack!] + (try paths.map { try PetPack(rootURL: URL(fileURLWithPath:$0)) })
+for (actor, cm) in zip(packs, [140.0,156.0,167.0]) {
+    p.installPack(actor, persist:false)
+    check(actor.bodyScale.heightCm == cm, "expected body stature")
+    for pt in [108,144,180,216] {
+        p.widthPt = pt
+        let size = p.panelSize
+        p.panel.setFrame(NSRect(origin:CGPoint(x:area.midX-size.width/2,y:p.floorOrigin(in:area)),size:size),display:true)
+        let frame = p.panel.frame
+        let b = actor.bodyScale, m = actor.manifest
+        let target = cm*145/140*Double(pt)/144
+        let height = frame.height*(b.soleY-b.crownY)/Double(m.frameHeight)
+        check(abs(height-target)<=0.51, "actual panel stature")
+        check(abs(frame.width/Double(m.frameWidth)-frame.height/Double(m.frameHeight))<0.006,"equal scale")
+        let foot = frame.minY + frame.height*m.footYFrac
+        check(abs(foot-area.minY-9)<=0.51,"same logical sole baseline")
+        let idle = actor.clip("idle")
+        for (x,y) in [(b.crownX,b.crownY),(b.soleX,b.soleY)] {
+            let support = (-1...1).contains { dy in (-1...1).contains { dx in
+                idle.opaque(frame:0,normX:x/Double(m.frameWidth)+Double(dx)/Double(m.maskWidth),normYFromBottom:1-y/Double(m.frameHeight)+Double(dy)/Double(m.maskHeight),flippedX:false,threshold:m.alphaThreshold)
+            } }
+            check(support,"validated body landmark")
+        }
+        print(String(format:"BODY %@ %dpt panel=%.1fx%.1f stature=%.2f target=%.2f sole=%.2f",actor.characterId,pt,frame.width,frame.height,height,target,foot-area.minY))
+    }
+    for id in ["idle","sit","perch","rise","wriggle","wind","settle"] {
+        let clip=actor.clip(id)
+        check(clip.spec.id==id,"real clip loaded: \(id)")
+        check(clip.spec.width==actor.manifest.frameWidth && clip.spec.height==actor.manifest.frameHeight,"same canvas for all clips")
+    }
+}
+print("PASS actual three-character AppKit panel body scale and clip loading")

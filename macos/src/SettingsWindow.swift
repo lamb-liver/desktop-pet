@@ -294,7 +294,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     private func fillAppearance(_ view: NSView) {
         guard let pet = companion else { return }
         let stack = stack(in: view)
-        let title = NSTextField(labelWithString: "角色寬度")
+        let title = NSTextField(labelWithString: "角色大小")
         sizeTitle = title
         stack.addArrangedSubview(title)
         sizeButtons.removeAll()
@@ -314,7 +314,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         let field = NSTextField(string: "\(pet.selectedWidth)")
         field.delegate = self
         field.widthAnchor.constraint(equalToConstant: 72).isActive = true
-        field.setAccessibilityLabel("角色寬度，單位為點")
+        field.setAccessibilityLabel("角色大小，單位為點")
         sizeField = field
         displayedWidth = pet.selectedWidth
         let stepper = NSStepper()
@@ -323,7 +323,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         stepper.increment = 1
         sizeStepper = stepper
         stepper.valueWraps = false
-        stepper.setAccessibilityLabel("微調角色寬度，單位為點")
+        stepper.setAccessibilityLabel("微調角色大小，單位為點")
         stepper.integerValue = pet.selectedWidth
         stepper.target = self
         stepper.action = #selector(stepSize(_:))
@@ -556,8 +556,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         guard let pet = companion else { return }
         let enabled = pet.canAdjustWidth
         let value = pet.selectedWidth
-        let title = !enabled ? "角色寬度（\(pet.status.title)，暫時無法調整）" :
-            (value == pet.widthPt ? "角色寬度" : "角色寬度（目前 \(pet.widthPt) pt，停穩後套用）")
+        let title = !enabled ? "角色大小（\(pet.status.title)，暫時無法調整）" :
+            (value == pet.widthPt ? "角色大小" : "角色大小（目前 \(pet.widthPt) pt，停穩後套用）")
         if sizeTitle?.stringValue != title { sizeTitle?.stringValue = title }
         if sizeField?.isEnabled != enabled {
             sizeField?.isEnabled = enabled

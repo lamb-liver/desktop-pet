@@ -75,7 +75,7 @@ extension Companion3D {
         if pack.hasPoses && ["wriggle","wind"].contains(source?.clip.spec.id ?? "") {
             if next == .sitDown { releaseBridge = "settle" }
             if next == .falling, let plan=drop, plan.cause == .release {
-                let curve = Polish.landingCurve(height: Double(plan.height), impactSpeed: plan.topSpeed, scale: Double(panelSize.width)/144)
+                let curve = Polish.landingCurve(height: Double(plan.height), impactSpeed: plan.topSpeed, scale: Double(bodyScale))
                 if curve.flightBlend >= 0.55 { releaseBridge = "flight" }
             }
         }
@@ -232,7 +232,7 @@ extension Companion3D {
         facingLeft = false
         checkedLaunch = false
         checkedCrest = false
-        let path = SillHop(from:position,to:goal,scale:panel.frame.width/144,
+        let path = SillHop(from:position,to:goal,scale:bodyScale,
                            ceiling:area.maxY-panel.frame.height)
         hop = path
         enterState(.hopping,clip:"rise",now:now,firstFrame:path.index(0,frames:rise.spec.frames))
@@ -378,7 +378,7 @@ extension Companion3D {
         view.dragTiltDeg = CGFloat(sway.angle)
         if let area = screen?.visibleFrame {
             let clearance = max(0, position.y - floorOrigin(in: area))
-            let pose = contactShadowPose(clearance: Double(clearance), panelH: Double(panel.frame.height),
+            let pose = contactShadowPose(clearance: Double(clearance), panelH: Double(anatomyHeight),
                                          motion: walkSpeed, squashY: squash.scaleY,
                                          seated: seat != nil)
             view.shadowWidthScale = CGFloat(pose.width)
@@ -484,13 +484,13 @@ extension Companion3D {
         if let lastUserCursor {
             lastCursorSpeed = hypot(cursor.x - lastUserCursor.x, cursor.y - lastUserCursor.y) / max(0.008, dt)
         }
-        if singleTap == nil && state == .idle && !quiet && canRespond && pack.hasPoses && view.prevImage == nil && !effectiveLowPower && !reduceMotionEnabled {
+        if singleTap == nil && state == .idle && !quiet && canRespond && pack.hasClip("gaze") && pack.hasClip("breath") && view.prevImage == nil && !effectiveLowPower && !reduceMotionEnabled {
             let box = panel.frame
-            let dx = cursor.x-box.midX, dy = cursor.y-(box.minY+box.height*0.87)
-            let range = box.width * (social.contacts >= 3 ? 2.2 : 1.65)
+            let dx = cursor.x-(box.minX+box.width*headXFrac), dy = cursor.y-(box.minY+box.height*headYFrac)
+            let range = anatomyWidth * (social.contacts >= 3 ? 2.2 : 1.65)
             let near = hypot(dx,dy) <= range
             let moved = lastUserCursor.map { hypot(cursor.x-$0.x, cursor.y-$0.y) > 2 } ?? false
-            let side = gazeGate.observe(Double(dx / max(1, box.width)))
+            let side = gazeGate.observe(Double(dx / max(1, anatomyWidth)))
             let follow = glance.allowFollow(near: near, cursorMoved: moved, dt: dt) && side != 0
             if near || abs(social.gazeX)+abs(social.gazeY)>0.08 {
                 if near { pack.prefetch("breath") }
@@ -500,7 +500,7 @@ extension Companion3D {
                 }
                 social.watching += dt
                 if follow || abs(social.gazeX)+abs(social.gazeY)>0.08 {
-                    let index = social.lookIndex(dx:follow ? dx/(box.width*0.85) : 0,dy:follow ? dy/box.width : 0,dt:dt,phase:clipTime)
+                    let index = social.lookIndex(dx:follow ? dx/(anatomyWidth*0.85) : 0,dy:follow ? dy/anatomyWidth : 0,dt:dt,phase:clipTime)
                     // The same 45 head directions have two additional breathing poses.
                     let breath = 1-cos(clipTime*2*Double.pi/3.35)
                     let inhale = index<45 && breath>=0.5

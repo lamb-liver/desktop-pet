@@ -282,21 +282,27 @@ struct Companion {
     bool canAutonomous() const;
     bool motionReduced() const;
     bool lowPower() const;
-    double panelW() const {
+    static double panelUnit(const ScreenInfo& display) {
 #ifdef _WIN32
-        double s = screen.scale > 0.01 ? screen.scale : 1;
-        return widthPt * s;
+        return display.scale >= .25 && display.scale <= 8 ? display.scale : 1;
 #else
-        return widthPt;
+        (void)display;
+        return 1;
 #endif
     }
-    double panelH() const {
-#ifdef _WIN32
-        return panelHeight(int(std::lround(panelW())), pack.manifest.frameWidth, pack.manifest.frameHeight);
-#else
-        return panelHeight(widthPt, pack.manifest.frameWidth, pack.manifest.frameHeight);
-#endif
+    PetExtent panelSize(const ScreenInfo& display) const {
+        return pack.manifest.extent(widthPt, panelUnit(display));
     }
+    double panelW() const { return panelSize(screen).width; }
+    double panelH() const { return panelSize(screen).height; }
+    double bodyScale() const {
+        const double cm = pack.manifest.body.heightCm;
+        return widthPt / 144.0 * panelUnit(screen) * (cm > 0 ? cm/140.0 : 1);
+    }
+    double anatomyWidth() const { return pack.manifest.body.heightCm > 0 ? 144 * bodyScale() : panelW(); }
+    double anatomyHeight() const { return pack.manifest.body.heightCm > 0 ? 156 * bodyScale() : panelH(); }
+    double headXFrac() const { return pack.manifest.body.heightCm > 0 ? pack.manifest.body.crownX/pack.manifest.frameWidth : .5; }
+    double headYFrac() const { return pack.manifest.body.heightCm > 0 ? 1-pack.manifest.body.crownY/pack.manifest.frameHeight : .87; }
     double floorOrigin(const Rect& area) const;
     Pt sitPoint() const;
     std::string selfTest();

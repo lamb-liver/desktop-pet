@@ -14,6 +14,8 @@
 #include "companion_rng.hpp"
 
 double Companion::floorOrigin(const Rect& area) const {
+    if (pack.manifest.body.heightCm > 0)
+        return area.minY() + std::round(9 * panelUnit(screen) - panelH()*pack.manifest.footYFrac);
     double canonicalH = panelHeight(pack.manifest.canonicalPt > 0 ? pack.manifest.canonicalPt : 144,
                                     pack.manifest.frameWidth, pack.manifest.frameHeight);
     double inset = 4 + (canonicalH - panelH()) * pack.manifest.footYFrac;
@@ -49,7 +51,9 @@ Companion::Playback Companion::playbackFor(const std::string& id) const {
 
 double Companion::strideSpeed() const {
     const auto* profile = contactClock();
-    return (profile ? profile->speed : Gait::defaultSpeed) * panelW() / 288.;
+    if (profile) return profile->speed * panelW() / pack.manifest.frameWidth;
+    return pack.manifest.body.heightCm > 0 ? Gait::defaultSpeed * .5 * bodyScale()
+                                         : Gait::defaultSpeed * panelW() / 288.;
 }
 
 void Companion::setSample(const ClipHandle& clip, int index, bool flip) {
@@ -154,7 +158,7 @@ void Companion::enterState(PetState next, const std::string& clip, double now, i
     if (pack.hasPoses && shown && (shown->spec.id == "wriggle" || shown->spec.id == "wind")) {
         if (next == PetState::SitDown) releaseBridge = "settle";
         if (next == PetState::Falling && drop && drop->cause == DropCause::Release) {
-            auto curve = Polish::landingCurve(drop->height, drop->topSpeed, panelW() / 144.0);
+            auto curve = Polish::landingCurve(drop->height, drop->topSpeed, bodyScale());
             if (curve.flightBlend >= 0.55) releaseBridge = "flight";
         }
     }

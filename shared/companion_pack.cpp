@@ -248,10 +248,11 @@ bool Companion::commitPack(const PackRequest& request, PetPack& next, bool start
     auto problem = PackLoader::recheck(request, next, catalog);
     if (!problem.empty()) return rejectPack(problem);
 
+    const double center = position.x + position.w * pack.manifest.soleXFrac();
     activatePack(next, item.path, item.id, next.extrasURL);
     if (!startup && host) {
         if (!screen.visible.empty() && !refuge) {
-            position.x = clampd(position.x, screen.visible.minX(), std::max(screen.visible.minX(),screen.visible.maxX()-position.w));
+            position.x = clampd(center - position.w * pack.manifest.soleXFrac(), screen.visible.minX(), std::max(screen.visible.minX(),screen.visible.maxX()-position.w));
             position.y = floorOrigin(screen.visible);
         }
         host->hideChrome();

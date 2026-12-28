@@ -419,7 +419,7 @@ func frameCacheChecks() throws {
     check(native(first) === original, "all 210 frames fit without evicting idle")
     var renders = 0
     func reduced(_ sample: DisplaySample, _ owner: PetPack) -> CGImage? {
-        store.frame(sample, pack: owner, pixels: FrameCanvas.nativeSize) {
+        store.frame(sample, pack: owner, pixels: CGSize(width: sample.clip.spec.width / 2, height: sample.clip.spec.height / 2)) {
             renders += 1
             let image = original.cropping(to: CGRect(x: 0, y: 0, width: 16, height: 16))!
             return FrameStore.Frame(image: image, x: 0, y: 0)

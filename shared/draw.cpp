@@ -270,13 +270,13 @@ void Canvas::blitSprite(const RgbaImage& img, bool flipX, double alpha, bool plu
     }
 }
 
-void drawContactShadow(Canvas& c, double yFrac, double alpha, double widthScale, double heightScale) {
+void drawContactShadow(Canvas& c, double yFrac, double alpha, double widthScale, double heightScale, double centerX, double bodyW, double bodyH) {
     double a = std::max(0.0, std::min(1.0, alpha));
     if (a <= 0.02) return;
-    double cx = c.w * 0.5;
+    double cx = c.w * centerX;
     double cy = c.h * (1.0 - yFrac); // canvas y-down; frac is from bottom
-    double baseW = c.w * 0.34 * std::max(0.55, widthScale);
-    double baseH = std::max(4.0, c.h * 0.026) * std::max(0.55, heightScale);
+    double baseW = c.w * bodyW * 0.34 * std::max(0.55, widthScale);
+    double baseH = std::max(4.0, c.h * bodyH * 0.026) * std::max(0.55, heightScale);
     const double layers[3][3] = {{1.32, 1.35, 0.08}, {1.00, 1.00, 0.14}, {0.64, 0.65, 0.16}};
     for (auto& L : layers) {
         c.fillEllipse(cx, cy, baseW * L[0] * 0.5, baseH * L[1] * 0.5, 0, 0, 0, sat(int(255 * L[2] * a)));

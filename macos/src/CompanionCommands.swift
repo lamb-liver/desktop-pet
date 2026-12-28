@@ -412,14 +412,15 @@ extension Companion3D {
         guard widthPt != pt else { settingsWindow?.updatePlacement(); return }
         let area = display.visibleFrame
         let size = PetSizes.size(pt)
-        let oldCenter = position.x + panel.frame.width/2
+        let oldCenter = position.x + panel.frame.width * soleXFrac
         let anchor = sitPoint
         widthPt = pt
         let seated = seat != nil
-        let x = seated ? anchor.x - size.width*CGFloat(pack.manifest.sitXFrac) : oldCenter-size.width/2
-        let y = seated ? anchor.y - size.height*CGFloat(pack.manifest.seatYFrac) : (freeRoamDesktop ? position.y : floorOrigin(in:area))
+        let x = seated ? anchor.x - size.width*CGFloat(pack.manifest.sitXFrac) : oldCenter-size.width * soleXFrac
+        let y = seated ? anchor.y - size.height*CGFloat(pack.manifest.seatYFrac) : (freeRoamDesktop ? position.y + (panel.frame.height-size.height)*CGFloat(pack.manifest.footYFrac) : floorOrigin(in:area))
+        let bottom = !seated && !freeRoamDesktop ? min(area.minY, y) : area.minY
         position = CGPoint(x:max(area.minX,min(area.maxX-size.width,x)),
-                           y:max(area.minY,min(area.maxY-size.height,y)))
+                           y:max(bottom,min(area.maxY-size.height,y)))
         panel.setFrame(NSRect(origin:alignedOrigin(position,on:display),size:size),display:true)
         if pt <= 144 { view.clearDetail() }
         if seated {
@@ -449,6 +450,9 @@ extension Companion3D {
     }
 
     func floorOrigin(in area:CGRect) -> CGFloat {
+        if pack.bodyScale.heightCm > 0 {
+            return area.minY + (9 - panelSize.height * CGFloat(pack.manifest.footYFrac)).rounded()
+        }
         // All sizes share the visible sole line of the 144 pt pose.
         let canonicalH = PetSizes.size(max(1, pack.manifest.canonicalPt)).height
         let inset = 4 + (canonicalH-panelSize.height)*CGFloat(pack.manifest.footYFrac)

@@ -550,6 +550,17 @@ final class Companion3D: NSObject, NSApplicationDelegate {
 
     // Game & Fullscreen Avoidance
 
+    var bodyScale: CGFloat {
+        let cm = pack.bodyScale.heightCm
+        return CGFloat(widthPt)/144 * (cm > 0 ? cm/140 : 1)
+    }
+    var soleXFrac: CGFloat {
+        pack.bodyScale.heightCm > 0 ? CGFloat(pack.bodyScale.soleX)/CGFloat(pack.manifest.frameWidth) : 0.5
+    }
+    var anatomyWidth: CGFloat { pack.bodyScale.heightCm > 0 ? 144 * bodyScale : panelSize.width }
+    var anatomyHeight: CGFloat { pack.bodyScale.heightCm > 0 ? 156 * bodyScale : panelSize.height }
+    var headXFrac: CGFloat { pack.bodyScale.heightCm > 0 ? CGFloat(pack.bodyScale.crownX)/CGFloat(pack.manifest.frameWidth) : 0.5 }
+    var headYFrac: CGFloat { pack.bodyScale.heightCm > 0 ? 1-CGFloat(pack.bodyScale.crownY)/CGFloat(pack.manifest.frameHeight) : 0.87 }
     var panelSize: NSSize { PetSizes.size(widthPt) }
 
     var sitPoint: CGPoint {

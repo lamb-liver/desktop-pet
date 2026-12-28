@@ -165,7 +165,8 @@ inline Rect resize(Rect old, const Rect& area, double width, double height,
     const double x = old.x + (old.w - width) * xAnchor;
     const double y = floor.value_or(old.y + (old.h - height) * yAnchor);
     return {clampd(x, area.minX(), std::max(area.minX(), area.maxX() - width)),
-            clampd(y, area.minY(), std::max(area.minY(), area.maxY() - height)), width, height};
+            clampd(y, floor ? std::min(area.minY(), *floor) : area.minY(),
+                   std::max(floor ? std::min(area.minY(), *floor) : area.minY(), area.maxY() - height)), width, height};
 }
 
 struct DragPlacement { Rect frame; Polish::GrabAnchor anchor; };

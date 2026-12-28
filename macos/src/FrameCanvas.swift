@@ -3,7 +3,6 @@ import QuartzCore
 
 // This child only draws. Mouse events and accessibility stay on the pet view.
 final class FrameCanvas: NSView {
-    static let nativeSize = CGSize(width: 144, height: 156)
     let store = FrameStore()
     private let sprite = makeLayer()
     private let shadeLayer = makeLayer()
@@ -74,7 +73,7 @@ final class FrameCanvas: NSView {
         }
         autoreleasepool {
             if let frame = directFrame(view, scale: scale) {
-                let key = [view.shadowYFrac, view.shadowAlpha, view.shadowWidthScale, view.shadowHeightScale]
+                let key = [view.shadowYFrac, view.shadowAlpha, view.shadowWidthScale, view.shadowHeightScale, view.shadowXFrac, view.shadowBodyWidth, view.shadowBodyHeight]
                 if key != shadowKey {
                     shadeLayer.contents = bitmap(bounds, scale: scale) { view.drawContactShadow() }?.makeImage()
                     shadowKey = key
@@ -104,10 +103,10 @@ final class FrameCanvas: NSView {
     private func directFrame(_ view: Pet3DView, scale: CGFloat) -> FrameStore.Frame? {
         guard scale == 1 || scale == 2, let (sample, pack) = view.uprightSample else { return nil }
         let spec = sample.clip.spec
-        let native = bounds.size == Self.nativeSize
+        let native = bounds.width*2 == CGFloat(spec.width) && bounds.height*2 == CGFloat(spec.height)
         if !PetPack.gaitSet.contains(spec.id) {
             // One-shot poses do not compete with the recurring frames.
-            guard native, scale == 2, spec.width == 288, spec.height == 312,
+            guard native, scale == 2,
                   let image = FrameStore.nativeFrame(sample, pack: pack) else { return nil }
             return FrameStore.Frame(image: image, x: 0, y: 0)
         }
@@ -116,7 +115,7 @@ final class FrameCanvas: NSView {
             let image = sample.clip.images[sample.index]
             if native && scale == 2 {
                 guard let decoded = FrameStore.nativeFrame(sample, pack: pack, compact: true) else { return nil }
-                return FrameStore.Frame(image: decoded, x: (288 - decoded.width) / 2, y: 0)
+                return FrameStore.Frame(image: decoded, x: (spec.width - decoded.width) / 2, y: 0)
             }
             guard let surface = bitmap(bounds, scale: scale, {
                 if native {

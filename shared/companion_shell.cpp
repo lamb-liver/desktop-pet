@@ -59,7 +59,7 @@ void Companion::setWidth(int pt) {
     widthPt = pt;
     auto area = screen.visible;
     position = DesktopLayout::resize(old, area, panelW(), panelH(),
-        seat ? pack.manifest.sitXFrac : .5, seat ? pack.manifest.seatYFrac : 0,
+        seat ? pack.manifest.sitXFrac : pack.manifest.soleXFrac(), seat ? pack.manifest.seatYFrac : pack.manifest.footYFrac,
         !seat && !freeRoamDesktop ? std::optional<double>{floorOrigin(area)} : std::nullopt);
     if (host) {
         host->place(position);

@@ -182,7 +182,7 @@ void Companion::drag(Pt p) {
             // Match the macOS distinction: small horizontal return strokes pet;
             // a firm outward/vertical movement still picks up the character.
             const double distance = hypot2(dx, dy);
-            const double headLimit = clampd(22 * panelW() / 144, 16.5, 26);
+            const double headLimit = clampd(22 * bodyScale(), 16.5 * panelUnit(screen), 26 * panelUnit(screen));
             const double nx = (p.x - position.x) / panelW(), ny = (p.y - position.y) / panelH();
             if (distance > headLimit || (distance > 6 && std::abs(dy) > std::abs(dx) + 2) ||
                 !headPatPack(nx, ny, false, pack) || !hitTest(p)) {
@@ -236,7 +236,7 @@ void Companion::drag(Pt p) {
     insideShelf = false;
     auto screens = host->screens();
     const auto* next = DesktopLayout::screenAt(screens, p);
-    bool crossed = next && next->key != screen.key;
+    bool crossed = next && (next->key != screen.key || panelUnit(*next) != panelUnit(screen));
     if (crossed) screen = *next;
     const auto placement = DesktopLayout::drag(p, {held->x, held->y, grabPanelW, grabPanelH},
                                                crossed, screen.visible, panelW(), panelH());
@@ -265,7 +265,7 @@ void Companion::updateHeldPose(double now) {
     speakHeld(now);
     double t = now - liftTime - Rules::kHeldPoseDelay;
     Vec v = dragMotion.velocity(now);
-    int level = lowPower() ? -1 : motion.sample(v, now, panelW() / 144.0).value_or(-1);
+    int level = lowPower() ? -1 : motion.sample(v, now, bodyScale()).value_or(-1);
     if (t >= 0 && canClick() && pack.hasPoses) {
         ClipHandle cHandle;
         if (level >= 0 && pack.hasDragWind()) cHandle = pack.requestClip("wind");

@@ -63,7 +63,7 @@ void refreshSettingsStatus(LinuxApp* app) {
     if (!app->pet.packProgress.empty()) pack += "\n" + app->pet.packProgress;
     if (!app->pet.packError.empty()) pack += "\n未切換角色：" + app->pet.packError;
     gtk_label_set_text(GTK_LABEL(app->settingsPackStatus), pack.c_str());
-    std::string size = "目前畫布寬度：" + std::to_string(app->pet.widthPt) + " px";
+    std::string size = "目前角色大小：" + std::to_string(app->pet.widthPt) + " pt";
     if (app->pet.deferredWidth) size += " · 待套用 " + std::to_string(*app->pet.deferredWidth) + " px";
     gtk_label_set_text(GTK_LABEL(app->settingsSizeStatus), size.c_str());
     if (app->settingsSizeSpin && !gtk_widget_has_focus(app->settingsSizeSpin)) {
@@ -168,7 +168,7 @@ void showSettings(LinuxApp* app) {
     }), app);
     gtk_box_pack_start(GTK_BOX(general), replay, FALSE, FALSE, 0);
     GtkWidget* appear = page("外觀");
-    GtkWidget* sizeLabel = gtk_label_new_with_mnemonic("角色畫布寬度（px，108–216；標準 144）");
+    GtkWidget* sizeLabel = gtk_label_new_with_mnemonic("角色大小（pt，108–216；標準 144）");
     gtk_label_set_xalign(GTK_LABEL(sizeLabel), 0);
     gtk_box_pack_start(GTK_BOX(appear), sizeLabel, FALSE, FALSE, 0);
     GtkWidget* size = gtk_spin_button_new_with_range(108, 216, 1);

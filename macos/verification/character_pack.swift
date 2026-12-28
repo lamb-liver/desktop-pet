@@ -31,8 +31,8 @@ func characterPackChecks() throws {
     check(builtin.clip("tilt").images.count == 36 && builtin.clip("seattilt").images.count == 36 &&
           builtin.clip("twirl").images.count == 48, "builtin idle extras frames")
     check(PetTouch.zone(x: 0.5, y: 0.90, seated: false, pack: builtin).0 == .beret, "builtin beret hit")
-    PetSizes.adopt(builtin.manifest)
-    check(PetSizes.size(144).height == 156, "builtin panel stays 12:13")
+    PetSizes.adopt(builtin)
+    check(abs(PetSizes.size(144).height * 280/312 - 145) <= 0.5, "builtin crown to sole height")
 
     func crc32(_ data: Data) -> UInt32 {
         var crc: UInt32 = 0xffffffff
@@ -62,13 +62,14 @@ func characterPackChecks() throws {
         } while offset < data.count
         return out
     }
-    func writePNG(_ url: URL, w: Int, h: Int) throws {
+    func writePNG(_ url: URL, w: Int, h: Int, wings: Bool) throws {
         var raw = Data()
         for y in 0..<h {
             raw.append(0)
             for x in 0..<w {
                 let body = x > w / 4 && x < 3 * w / 4 && y > h / 8 && y < 7 * h / 8
-                raw.append(contentsOf: body ? [200, 80, 90, 255] : [0, 0, 0, 0])
+                let wing = wings && x >= 4 && x < w-4 && y >= 4 && y < 40
+                raw.append(contentsOf: (body || wing) ? [200, 80, 90, 255] : [0, 0, 0, 0])
             }
         }
         var zlib = Data([0x78, 0x01])
@@ -95,7 +96,7 @@ func characterPackChecks() throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try png.write(to: url)
     }
-    func writePack(_ dir: URL, w: Int, h: Int, character: String?, dialogue: String?) throws {
+    func writePack(_ dir: URL, w: Int, h: Int, character: String?, dialogue: String?, wings: Bool = false) throws {
         let clips: [(String, Bool, Bool)] = [
             ("idle", true, false), ("walk", true, false), ("start", false, false), ("stop", false, false),
             ("sit", false, true), ("perch", true, true), ("rise", false, true), ("greeting", false, false),
@@ -104,17 +105,22 @@ func characterPackChecks() throws {
         let mw = max(1, w / 2), mh = max(1, h / 2)
         var clipJSON: [String] = []
         for (id, loop, seated) in clips {
-            try writePNG(dir.appendingPathComponent("frames/\(id)/000.png"), w: w, h: h)
+            try writePNG(dir.appendingPathComponent("frames/\(id)/000.png"), w: w, h: h, wings: wings)
             var mask = Data(count: mw * mh)
             for y in (mh / 8)..<(7 * mh / 8) {
                 for x in (mw / 4)..<(3 * mw / 4) { mask[y * mw + x] = 255 }
+            }
+            if wings {
+                for y in 2..<20 {
+                    for x in 2..<(mw-2) { mask[y * mw + x] = 255 }
+                }
             }
             try FileManager.default.createDirectory(at: dir.appendingPathComponent("masks"), withIntermediateDirectories: true)
             try rawDeflate(mask).write(to: dir.appendingPathComponent("masks/\(id).deflate"))
             clipJSON.append("{\"id\":\"\(id)\",\"file\":\"\(id).vmd\",\"frames\":1,\"fps\":15,\"loop\":\(loop),\"seated\":\(seated),\"angle\":0,\"width\":\(w),\"height\":\(h),\"maskWidth\":\(mw),\"maskHeight\":\(mh),\"maskFile\":\"masks/\(id).deflate\",\"frameFiles\":[\"frames/\(id)/000.png\"]}")
         }
         let manifest = """
-        {"schema":"dereqina-3d-pack-v1","label":"測試包","physicsMode":"both","fps":15,"canonicalPt":144,"sizesPt":[108,144,216],"frameWidth":\(w),"frameHeight":\(h),"maskWidth":\(mw),"maskHeight":\(mh),"alphaThreshold":24,"footYFrac":0.03,"seatYFrac":0.32,"sitXFrac":0.48,"clips":[\(clipJSON.joined(separator: ","))]}
+        {"schema":"dereqina-3d-pack-v1","label":"測試包","physicsMode":"both","fps":15,"canonicalPt":144,"sizesPt":[108,144,216],"frameWidth":\(w),"frameHeight":\(h),"maskWidth":\(mw),"maskHeight":\(mh),"alphaThreshold":24,"footYFrac":\(wings ? 0.125 : 0.03),"seatYFrac":0.32,"sitXFrac":0.48,"clips":[\(clipJSON.joined(separator: ","))]}
         """
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try manifest.write(to: dir.appendingPathComponent("manifest.json"), atomically: true, encoding: .utf8)
@@ -139,9 +145,40 @@ func characterPackChecks() throws {
     check(loaded.packDialogue.contains("帽子專用句"), "pack dialogue loaded")
     check(loaded.specCount == 12 && !loaded.hasClip("tilt") && !loaded.hasClip("twirl"),
           "custom pack stays independent of builtin extras")
-    PetSizes.adopt(loaded.manifest)
+    PetSizes.adopt(loaded)
     check(PetSizes.size(144).height == 192, "dynamic panel height")
-    PetSizes.adopt(builtin.manifest)
+    // An unknown ID, wings above the crown, wide canvas and independent hit mask.
+    let wide = root.appendingPathComponent("wide")
+    let calibration = """
+    {"id":"test-wide","bodyScale":{"heightCm":152,"crownX":128,"crownY":18,"soleX":128,"soleY":112}}
+    """
+    try writePack(wide, w:256, h:128, character:calibration, dialogue:nil, wings:true)
+    let winged = try PetPack(rootURL:wide)
+    for actor in [builtin, fio, winged, loaded, builtin] {
+        PetSizes.adopt(actor)
+        for setting in [108,144,180,216] {
+            let size = PetSizes.size(setting)
+            let b = actor.bodyScale
+            if b.heightCm == 0 {
+                check(size.width == CGFloat(setting), "legacy geometry preserved")
+                continue
+            }
+            let body = size.height * (b.soleY-b.crownY)/Double(actor.manifest.frameHeight)
+            check(abs(body-b.heightCm*145/140*Double(setting)/144) <= 0.51, "body height independent of decorations")
+        }
+    }
+    let sample = winged.clip("idle")
+    for flip in [true,false] {
+        check(sample.opaque(frame:0,normX:0.04,normYFromBottom:0.85,flippedX:flip,threshold:24) &&
+              !sample.opaque(frame:0,normX:0.04,normYFromBottom:0.3,flippedX:flip,threshold:24),
+              "wing alpha and transparent margin")
+    }
+    for (from,to) in [("152","true"),("152","0"),("152","360"),("112","18"),("128","260"),("112","90")] {
+        try calibration.replacingOccurrences(of:from,with:to).write(to:wide.appendingPathComponent("character.json"),atomically:true,encoding:.utf8)
+        check((try? PetPack(rootURL:wide)) == nil,"invalid bodyScale")
+    }
+    try FileManager.default.removeItem(at:wide)
+    PetSizes.adopt(builtin)
 
     let legacy = root.appendingPathComponent("legacy")
     try FileManager.default.copyItem(at: packRoot, to: legacy)
@@ -149,6 +186,14 @@ func characterPackChecks() throws {
     {"id":"dereqina","hitZones":{"standHeadY":0.765,"seatHeadY":0.57,"standBeretY":0.80,"seatBeretY":0.63,"standShoeY":0.28,"seatShoeY":0.30,"shoulderY":0.42,"shoulderX":0.089}}
     """.write(to: legacy.appendingPathComponent("character.json"), atomically: true, encoding: .utf8)
     let old = try PetPack(rootURL: legacy)
+    check(old.bodyScale.heightCm == 0, "legacy scale is not inferred from canvas")
+    for id in ["stretch", "greeting", "wind", "settle"] {
+        let a = builtin.clip(id), b = old.clip(id)
+        check(a.spec.frames == b.spec.frames && a.mask == b.mask, "effective Extras clip unchanged: \(id)")
+        for i in [0,a.spec.frames/2,a.spec.frames-1] {
+            check(a.images[i].tiffRepresentation == b.images[i].tiffRepresentation, "effective Extras image unchanged: \(id) \(i)")
+        }
+    }
     check(old.hitZones.hasBeret && old.characterZones.isEmpty, "legacy zones stay compatible")
     check(old.specCount == 29 && old.hasClip("tilt") && old.hasClip("seattilt") && old.hasClip("twirl"),
           "legacy character.json still loads 29 clips")

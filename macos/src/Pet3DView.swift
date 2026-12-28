@@ -62,24 +62,30 @@ final class Pet3DView: NSView {
     var squashY: CGFloat = 1
     var shadowWidthScale: CGFloat = 1
     var shadowHeightScale: CGFloat = 1
+    var shadowXFrac: CGFloat {
+        guard let p = companion, p.pack.bodyScale.heightCm > 0 else { return 0.5 }
+        return p.seat != nil ? CGFloat(p.pack.manifest.sitXFrac) : (flipX ? 1-p.headXFrac : p.headXFrac)
+    }
+    var shadowBodyWidth: CGFloat { companion?.anatomyWidth ?? bounds.width }
+    var shadowBodyHeight: CGFloat { companion?.anatomyHeight ?? bounds.height }
     var shadowAlpha: CGFloat {
         guard let p = companion else { return 0 }
         guard let area = p.screen?.visibleFrame else { return 0.82 }
         let clearance = max(0, p.position.y - p.floorOrigin(in: area))
-        let pose = contactShadowPose(clearance: Double(clearance), panelH: Double(bounds.height),
+        let pose = contactShadowPose(clearance: Double(clearance), panelH: Double(shadowBodyHeight),
                                      motion: p.walkSpeed, squashY: Double(squashY),
                                      seated: p.seat != nil)
-        if p.dragged { return CGFloat(pose.alpha) * max(0, 1 - clearance / 36.0) / max(0.05, 1 - min(1, clearance / max(40, bounds.height * 0.65))) }
+        if p.dragged { return CGFloat(pose.alpha) * max(0, 1 - clearance / 36.0) / max(0.05, 1 - min(1, clearance / max(40, shadowBodyHeight * 0.65))) }
         return CGFloat(pose.alpha)
     }
 
     func drawContactShadow() {
         let a = max(0.0, min(1.0, shadowAlpha))
         guard a > 0.02 else { return }
-        let cx = bounds.midX
+        let cx = bounds.width * shadowXFrac
         let cy = bounds.height * shadowYFrac
-        let baseW = bounds.width * 0.34 * max(0.55, shadowWidthScale)
-        let baseH = max(4.0, bounds.height * 0.026) * max(0.55, shadowHeightScale)
+        let baseW = shadowBodyWidth * 0.34 * max(0.55, shadowWidthScale)
+        let baseH = max(4.0, shadowBodyHeight * 0.026) * max(0.55, shadowHeightScale)
         let layers: [(CGFloat, CGFloat, CGFloat)] = [
             (1.32, 1.35, 0.08),
             (1.00, 1.00, 0.14),
@@ -306,9 +312,9 @@ final class Pet3DView: NSView {
 
     private func imageForDisplay(_ input: NSImage) -> FrameStore.FilteredImage {
         // Preserve the original 1× idle downsampling before cropping.
-        if bounds.width <= 144, companion?.pack?.hasPoses == true,
+        if companion?.pack?.hasPoses == true,
            let spec = sample?.clip.spec, spec.id == "idle",
-           spec.frames <= 96, spec.width == 288, spec.height == 312,
+           spec.frames <= 96, bounds.width * 2 <= CGFloat(spec.width),
            window?.backingScaleFactor == 1, prevImage == nil {
             let w = Int(bounds.width), h = Int(bounds.height)
             guard w > 0, h > 0 else { return (input, 0) }
@@ -322,9 +328,10 @@ final class Pet3DView: NSView {
             let output = NSImage(cgImage: scaled, size: bounds.size)
             return (output, 0)
         }
-        guard bounds.width > 144, let spec = sample?.clip.spec,
-              spec.width < 432, spec.width >= 144 else { return (input, 0) }
-        let divisor:Int32 = bounds.width < 168 ? 14 : (bounds.width < 204 ? 9 : 7)
+        guard let spec = sample?.clip.spec, spec.width > 0 else { return (input, 0) }
+        let ratio = bounds.width * 2 / CGFloat(spec.width)
+        guard ratio > 1 else { return (input, 0) }
+        let divisor:Int32 = ratio < 7.0/6 ? 14 : (ratio < 17.0/12 ? 9 : 7)
         let blendStore = prevImage != nil && !hasPoseTransform ? canvas?.store : nil
         if let ready = blendStore?.filtered(input) { return ready }
         if canvas == nil {
@@ -377,8 +384,8 @@ final class Pet3DView: NSView {
         // At 1.25× and 1.5×, eight native columns map to whole pixels
         // on Retina. Keep the full source for high-quality downsampling.
         let output: FrameStore.FilteredImage
-        if canvas != nil, w == 288, h == 312, window?.backingScaleFactor == 2, !hasPoseTransform,
-           bounds.width == 180 || bounds.width == 216,
+        if canvas != nil, w == spec.width, h == spec.height, window?.backingScaleFactor == 2, !hasPoseTransform,
+           ratio >= 1.25,
            let cropped = FrameStore.insetImage(b) {
             let inset = CGFloat(w - cropped.width) * bounds.width / CGFloat(2 * w)
             output = (NSImage(cgImage: cropped, size: .zero), inset)

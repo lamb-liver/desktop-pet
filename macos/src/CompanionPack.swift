@@ -10,8 +10,9 @@ extension Companion3D {
             talking = false
         }
         if persist { rememberPack(loaded.rootURL) }
+        let center = position.x + panelSize.width * soleXFrac
         pack = loaded
-        PetSizes.adopt(loaded.manifest)
+        PetSizes.adopt(loaded)
         applyPackDialogue()
         panel.colorSpace = loaded.hasPoses ? .sRGB : nil
         let now = PetRuntime.uptime()
@@ -25,7 +26,7 @@ extension Companion3D {
         previousTime = now; nextVisitAt = now + 18; nextLifeAt = now + 14
         if let area = screen?.visibleFrame, refuge == nil {
             panel.setFrame(NSRect(origin: position, size: panelSize), display: true)
-            position.x = max(area.minX, min(area.maxX - panel.frame.width, position.x))
+            position.x = max(area.minX, min(area.maxX - panel.frame.width, center - panel.frame.width * soleXFrac))
             position.y = floorOrigin(in:area)
             panel.setFrame(NSRect(origin: position, size: panelSize), display: true)
             stateTimeLeft = PetRuntime.random(2.2...5.2)
@@ -278,7 +279,7 @@ extension Companion3D {
             PetRuntime.defaults.set(actual, forKey: "pet.activePackId")
         } catch {
             packMessage = packProblem(error)
-            if let builtin = startupBuiltInPack() { self.pack = builtin; PetSizes.adopt(builtin.manifest) }
+            if let builtin = startupBuiltInPack() { self.pack = builtin; PetSizes.adopt(builtin) }
         }
     }
 

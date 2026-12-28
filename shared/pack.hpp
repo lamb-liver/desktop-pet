@@ -1,5 +1,6 @@
 #pragma once
 #include "physics.hpp"
+#include "body_scale.h"
 #include "clip_cache.hpp"
 #include "speech_policy.hpp"
 #include "release_pose.hpp"
@@ -24,6 +25,11 @@ struct PackClipSpec {
 };
 
 struct PackManifest {
+    PetBodyScale body{};
+    PetExtent extent(int pt, double dpi = 1) const {
+        return petExtent(body, frameWidth, frameHeight, pt, dpi);
+    }
+    double soleXFrac() const { return body.heightCm > 0 ? body.soleX/frameWidth : .5; }
     std::string schema, label, physicsMode;
     double fps = 15;
     int canonicalPt = 144;

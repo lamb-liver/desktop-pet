@@ -75,7 +75,7 @@ extension Companion3D {
         curiosity.reset(5)
         motionResponse=FollowThrough()
         social.rest()
-        if canRespond && pack.hasPoses { pack.prefetch("wriggle") }
+        if canRespond && pack.hasClip("wriggle") { pack.prefetch("wriggle") }
         if state != .action || activeClipID != "stretch" || now >= stretchGuardUntil {
             view.emote = nil
         }
@@ -109,7 +109,7 @@ extension Companion3D {
             let head = hoverBar?.tracking != true && strokesEnabled && !quiet && !reduceMotionEnabled && canRespond &&
                 candidate?.zone.isHeadPat == true && pointerOverHead(point) && canPatHead()
             guard interaction.startsDrag(dx:point.x-grabStart.x, dy:point.y-grabStart.y,
-                                         width:panel.frame.width, allowHead:head) else {
+                                         width:144*bodyScale, allowHead:head) else {
                 lastPointer = point
                 _ = handleStroke(at:point, now:PetRuntime.uptime())
                 return
@@ -134,7 +134,7 @@ extension Companion3D {
                 phaseOffset = 0
             }
             pack.prefetch("rise")
-            if pack.hasPoses && canRespond && !effectiveLowPower {pack.prefetch("wind")}
+            if pack.hasDragWind && canRespond && !effectiveLowPower {pack.prefetch("wind")}
             let fromSeat = seat != nil || ["perch","swing","seatpat","seattilt","sit"].contains(view.sample?.clip.spec.id ?? "")
             // A seated pose cannot stay in the air. Start the held pose at once.
             if pack.externalGrab || sway.grip != nil { sway = DragSway() }
@@ -185,7 +185,7 @@ extension Companion3D {
         // capture radius, the preview position or the release impulse.
         let t = now-liftTime-Rules.heldPoseDelay
         let v=dragMotion.velocity(at:now)
-        let level=effectiveLowPower ? nil : motionResponse.sample(v,time:now,scale:panel.frame.width/144)
+        let level=effectiveLowPower ? nil : motionResponse.sample(v,time:now,scale:bodyScale)
         if t >= 0 && canRespond && pack.hasPoses {
             let wind = level != nil && pack.hasDragWind
             let name = wind ? "wind" : "wriggle"
@@ -305,7 +305,7 @@ extension Companion3D {
             default: break
             }
         }
-        let plan = DropPlan(cause:cause,height:height,scale:Double(panel.frame.width) / 144,
+        let plan = DropPlan(cause:cause,height:height,scale:Double(bodyScale),
                             downward:downward,start:start,x:position.x,horizontal:horizontal,
                             bounds:area.minX...max(area.minX,area.maxX-panel.frame.width))
         drop = plan
@@ -328,8 +328,8 @@ extension Companion3D {
             panel.setFrameOrigin(screen.map { alignedOrigin(position,on:$0) } ?? position)
             if clipTime >= plan.contactTime {
                 state = .landing
-                let curve = Polish.landingCurve(height: Double(plan.height), impactSpeed: plan.topSpeed, scale: Double(panel.frame.width/144))
-                squash.impact(fallSpeed: plan.topSpeed * max(0.15, curve.impact), scale: Double(panel.frame.width/144))
+                let curve = Polish.landingCurve(height: Double(plan.height), impactSpeed: plan.topSpeed, scale: Double(bodyScale))
+                squash.impact(fallSpeed: plan.topSpeed * max(0.15, curve.impact), scale: Double(bodyScale))
                 view.endBlend()
                 view.invalidateFrame()
             }
@@ -402,7 +402,9 @@ extension Companion3D {
         !facingLeft && (clip == "start" || clip == "walk" || clip == "stop")
     }
 
-    var strideSpeed: CGFloat { 50.6 * panel.frame.width / 144.0 }
+    var strideSpeed: CGFloat {
+        50.6 * (pack.bodyScale.heightCm > 0 ? bodyScale : panel.frame.width / 144.0)
+    }
 
     static func gaitTravel(_ clip: String, _ frame: Double) -> Double {
         let v = 0.19

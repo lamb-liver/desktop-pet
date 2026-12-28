@@ -1,6 +1,8 @@
 #include "win_app.hpp"
 #include <filesystem>
 
+static constexpr int firstPackCommand = 0x1000;
+
 void showMenu(HWND hwnd) {
     gApp->pet.singleTapUntil = 0;
     HMENU m = CreatePopupMenu();
@@ -78,26 +80,28 @@ void showMenu(HWND hwnd) {
     gApp->menuPacks = {gApp->pet.builtinListing()};
     for (const auto& note : {gApp->pet.packProgress, gApp->pet.packError, gApp->pet.dialogueError})
         if (!note.empty()) AppendMenuW(packs, MF_STRING | MF_GRAYED, 0, W(note).c_str());
-    int packCmd = 101;
+    int packCmd = firstPackCommand;
     auto installed = gApp->pet.listCharacterPacks();
     auto hasId = [&](const std::string& id) {
         return std::any_of(installed.begin(), installed.end(), [&](const PackListing& p) {
             return packIdKey(p.id) == packIdKey(id);
         });
     };
-    auto bundled = std::filesystem::path(exeDir()) / "phoenix-fantasy";
-    if (!hasId("phoenix-fantasy") && packFolderReady(bundled))
-        AppendMenuW(packs, MF_STRING | (currentId == "phoenix-fantasy" ? MF_CHECKED : 0),
-                    182, L"菲歐妮・空想症候群");
-    if (currentId != "dereqina" && !hasId(currentId) &&
-        !(currentId == "phoenix-fantasy" && packFolderReady(bundled)))
+    // Portable installations may put more than one pack beside the executable.
+    // Installed packs take precedence. The built-in folder is handled above.
+    for (const auto& item : scanCharacterPacks(U(exeDir()))) {
+        if (std::filesystem::u8path(item.path).lexically_normal() ==
+            std::filesystem::u8path(gApp->pet.builtinPackDir).lexically_normal()) continue;
+        if (item.problem.empty() && !hasId(item.id)) installed.push_back(item);
+    }
+    if (currentId != "dereqina" && !hasId(currentId))
         AppendMenuW(packs, MF_STRING | MF_CHECKED | MF_GRAYED, 0, W("目前使用 · " + gApp->pet.pack.characterName).c_str());
     for (auto& pack : installed) {
         if (!pack.problem.empty()) {
             AppendMenuW(packs, MF_STRING | MF_GRAYED, 0, W(pack.problem).c_str());
             continue;
         }
-        if (packCmd > 180) break;
+        if (packCmd > 0xefff) break;
         gApp->menuPacks.push_back(pack);
         AppendMenuW(packs, MF_STRING | (currentId == pack.id ? MF_CHECKED : 0), packCmd++, W(pack.name).c_str());
     }
@@ -170,7 +174,6 @@ void showMenu(HWND hwnd) {
     case 81: unlinkHoYoLABFromUI(hwnd); break;
     case 82: pet.cancelHoYoLABLink(); break;
     case 38: chooseExternalPack(hwnd); break;
-    case 182: pet.requestExternalPack(U(exeDir() + L"\\phoenix-fantasy")); break;
     case 183:
         MessageBoxW(hwnd, L"角色包可包含專屬動作、觸摸區和台詞。影格包主要提供動作。即使只有影格包，也可以從同一入口載入。\n\n"
                           L"先解壓 ZIP，再選擇含 manifest.json 的資料夾。程式會記住路徑，請保留原資料夾。\n\n"
@@ -226,10 +229,15 @@ void showMenu(HWND hwnd) {
         break;
     case 99: PostQuitMessage(0); break;
     default:
-        if (cmd >= 101 && cmd <= 180) {
-            int index = cmd - 100;
-            if (index >= 0 && index < int(gApp->menuPacks.size()))
-                pet.requestPack(gApp->menuPacks[size_t(index)]);
+        if (cmd >= firstPackCommand && cmd <= 0xefff) {
+            int index = 1 + cmd - firstPackCommand;
+            if (index > 0 && index < int(gApp->menuPacks.size())) {
+                const auto& item = gApp->menuPacks[size_t(index)];
+                if (std::filesystem::u8path(item.path).parent_path() == std::filesystem::path(exeDir()))
+                    pet.requestExternalPack(item.path);
+                else
+                    pet.requestPack(item);
+            }
         }
         break;
     }

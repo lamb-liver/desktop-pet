@@ -262,7 +262,7 @@ final class WidthControl: NSView {
         label.alignment = .right
         label.frame = NSRect(x:132,y:35,width:105,height:18)
         slider.frame = NSRect(x:14,y:7,width:226,height:24)
-        slider.setAccessibilityLabel("角色寬度，單位為點")
+        slider.setAccessibilityLabel("角色大小，單位為點")
         slider.setAccessibilityHelp(deferred ? "停穩後套用，亦可從下方選單逐點調整。" : "可從下方選單逐點調整。")
         slider.isContinuous = true
         slider.target = self

@@ -41,7 +41,7 @@ void Companion::dropToFloor(double now, DropCause cause, double downward, double
         else if (shown->spec.id == "rise") start = progress * 35;
         else if (shown->spec.id == "sit") start = (1 - progress) * 35;
     }
-    DropPlan plan(cause, height, panelW() / 144.0, downward, start, position.x, horizontal, area.minX(),
+    DropPlan plan(cause, height, bodyScale(), downward, start, position.x, horizontal, area.minX(),
                   std::max(area.minX(), area.maxX() - panelW()));
     drop = plan;
     facingLeft = false;
@@ -59,8 +59,8 @@ void Companion::advanceDrop(const Rect& area, double now) {
         host->place(position);
         if (step.contact) {
             state = PetState::Landing;
-            auto curve = Polish::landingCurve(drop->height, drop->topSpeed, panelW() / 144.0);
-            squash.impact(drop->topSpeed * std::max(0.15, curve.impact), panelW() / 144.0);
+            auto curve = Polish::landingCurve(drop->height, drop->topSpeed, bodyScale());
+            squash.impact(drop->topSpeed * std::max(0.15, curve.impact), bodyScale());
             prevShown = nullptr;
             crossfade = 1;
         }
@@ -168,7 +168,7 @@ void Companion::launch(const Rect& area, double now) {
     if (rise.spec.id != "rise") { rest(now); return; }
     facingLeft = false;
     checkedLaunch = checkedCrest = false;
-    hop = SillHop({position.x, position.y}, *goal, panelW() / 144.0, area.maxY() - panelH());
+    hop = SillHop({position.x, position.y}, *goal, bodyScale(), area.maxY() - panelH());
     enterState(PetState::Hopping, "rise", now, hop->index(0, rise.spec.frames));
 }
 

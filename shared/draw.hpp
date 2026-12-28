@@ -23,7 +23,7 @@ struct Canvas {
                     const ReleasePoseOffset* release = nullptr, double strength = 0);
 };
 
-void drawContactShadow(Canvas& c, double yFrac, double alpha, double widthScale = 1, double heightScale = 1);
+void drawContactShadow(Canvas& c, double yFrac, double alpha, double widthScale = 1, double heightScale = 1, double centerX = .5, double bodyW = 1, double bodyH = 1);
 void drawSillGuide(Canvas& c, double yFrac, bool preview);
 void drawEmoteBadge(Canvas& c, const std::string& glyph, double age, double duration, double startX, double startY, double driftX, double batteryFrac);
 void drawHoverBar(Canvas& c, int hoverIndex, bool passing);

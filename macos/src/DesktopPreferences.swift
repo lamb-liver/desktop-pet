@@ -199,14 +199,16 @@ struct PetSizes {
         prefs.set(fallback,forKey:Self.baseKey)
         prefs.set(widths,forKey:Self.key)
     }
+    static var body = PetBodyScale()
     static var frameWidth = 288
     static var frameHeight = 312
     static func size(_ width:Int) -> NSSize {
-        let w = CGFloat(width)
-        let fw = CGFloat(max(1, frameWidth)), fh = CGFloat(max(1, frameHeight))
-        return NSSize(width:w,height:(w*fh/fw).rounded())
+        let size = petExtent(body, Int32(frameWidth), Int32(frameHeight), Double(width), 1)
+        return NSSize(width:size.width,height:size.height)
     }
-    static func adopt(_ manifest: PackManifest) {
+    static func adopt(_ pack: PetPack) {
+        body = pack.bodyScale
+        let manifest = pack.manifest
         frameWidth = manifest.frameWidth
         frameHeight = manifest.frameHeight
     }

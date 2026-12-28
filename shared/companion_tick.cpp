@@ -136,17 +136,17 @@ void Companion::tick() {
     }
     Pt cursor = host->cursor();
     if (lastUserCursor) lastCursorSpeed = hypot2(cursor.x - lastUserCursor->x, cursor.y - lastUserCursor->y) / std::max(0.008, dt);
-    if (state == PetState::Idle && canClick() && pack.hasPoses && !prevShown && !lowPower() && !motionReduced()) {
-        double dx = cursor.x - position.midX();
-        double dy = cursor.y - (position.y + panelH() * 0.87);
-        double range = panelW() * (social.contacts >= 3 ? 2.2 : 1.65);
+    if (state == PetState::Idle && canClick() && pack.hasClip("gaze") && pack.hasClip("breath") && !prevShown && !lowPower() && !motionReduced()) {
+        double dx = cursor.x - (position.x + panelW() * headXFrac());
+        double dy = cursor.y - (position.y + panelH() * headYFrac());
+        double range = anatomyWidth() * (social.contacts >= 3 ? 2.2 : 1.65);
         bool nearby = hypot2(dx, dy) <= range;
         bool moved = social.lastCursor && hypot2(cursor.x - social.lastCursor->x, cursor.y - social.lastCursor->y) > 2;
-        int side = gazeGate.observe(dx / std::max(1.0, panelW()));
+        int side = gazeGate.observe(dx / std::max(1.0, anatomyWidth()));
         bool follow = glance.allowFollow(nearby, moved, dt) && side != 0;
         if (nearby || std::abs(social.gazeX) + std::abs(social.gazeY) > 0.08) {
             social.watching += dt;
-            int index = social.lookIndex(follow ? dx / (panelW() * 0.85) : 0, follow ? dy / panelW() : 0, dt, clipTime);
+            int index = social.lookIndex(follow ? dx / (anatomyWidth() * 0.85) : 0, follow ? dy / anatomyWidth() : 0, dt, clipTime);
             double breath = 1 - std::cos(clipTime * 2 * 3.141592653589793 / 3.35);
             bool inhale = index < 45 && breath >= 0.5;
             std::string name = inhale ? "breath" : "gaze";

@@ -1,4 +1,5 @@
 #include "companion.hpp"
+#include "desktop_layout.hpp"
 #include "motion.hpp"
 #include "rules.hpp"
 #include "version.hpp"
@@ -85,8 +86,22 @@ void Companion::refreshActivity(bool immediate) {
     if (snoozeUntil) snoozeUntil.reset();
     auto screens = host->screens();
     if (screens.empty()) { applyProtection(true, now); checkReminders(now); return; }
-    screen = screens.front();
-    for (auto& s : screens) if (s.visible.contains(position.midX(), position.minY() + 4) || s.frame.contains(position.midX(), position.midY())) screen = s;
+    const double priorUnit = panelUnit(screen);
+    // Pointer-driven migration rescales the grab offset in drag().
+    if (!held) {
+        screen = screens.front();
+        for (auto& s : screens)
+            if (s.visible.contains(position.midX(), position.minY() + 4) ||
+                s.frame.contains(position.midX(), position.midY())) screen = s;
+    }
+    if (panelUnit(screen) != priorUnit && !held && !screen.visible.empty()) {
+        position = DesktopLayout::resize(position, screen.visible, panelW(), panelH(),
+            seat ? pack.manifest.sitXFrac : pack.manifest.soleXFrac(),
+            seat ? pack.manifest.seatYFrac : pack.manifest.footYFrac,
+            !seat && !freeRoamDesktop && !drop && !hop ? std::optional<double>{floorOrigin(screen.visible)} : std::nullopt);
+        host->place(position);
+        host->requestRedraw();
+    }
     auto wins = host->windows();
     auto front = host->frontPid();
     bool frontIsSystem = host->frontIsSystem();
@@ -106,7 +121,8 @@ void Companion::refreshActivity(bool immediate) {
     }();
     std::vector<bool> fits;
     for (auto& s : screens) {
-        fits.push_back(s.visible.w >= panelW() + 24 && s.visible.h >= panelH() + 24);
+        const auto size = panelSize(s);
+        fits.push_back(s.visible.w >= size.width + 24 && s.visible.h >= size.height + 24);
     }
     auto route = playSession.destination(front, activeGame, classified, displays, fits, 0, now, avoidFullscreen);
     if (route.kind == GameShield::Destination::Normal) applyProtection(false, now, immediate);

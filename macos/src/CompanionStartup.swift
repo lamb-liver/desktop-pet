@@ -34,7 +34,7 @@ extension Companion3D {
             exit(testing ? 1 : 0)
         }
         pack = loaded
-        PetSizes.adopt(loaded.manifest)
+        PetSizes.adopt(loaded)
 
         if testing {
             runSelfTest()

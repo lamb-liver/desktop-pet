@@ -165,7 +165,7 @@ final class FrameStore {
     static func nativeFrame(_ sample: DisplaySample, pack: PetPack, compact: Bool = false) -> CGImage? {
         return autoreleasepool {
             guard let input = sourceImage(sample, pack: pack),
-                  input.width == 288, input.height == 312,
+                  input.width == sample.clip.spec.width, input.height == sample.clip.spec.height,
                   let space = CGColorSpace(name: CGColorSpace.sRGB),
                   let context = CGContext(data: nil, width: input.width, height: input.height,
                     bitsPerComponent: 8, bytesPerRow: 0, space: space,

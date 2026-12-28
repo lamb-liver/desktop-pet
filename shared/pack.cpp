@@ -263,6 +263,8 @@ bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
         error = "找不到影格包資料夾";
         return false;
     }
+    manifest = {};
+    bool calibrated = false;
     std::vector<uint8_t> manBytes;
     if (!readFile(joinPath(packDir, "manifest.json"), manBytes, 2000000)) {
         error = "缺少檔案、無法讀取或超出容量 · manifest.json";
@@ -275,6 +277,11 @@ bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
         if (readFile(joinPath(packDir, "character.json"), characterBytes, 20000)) {
             try {
                 Json j = parseJson(std::string(characterBytes.begin(), characterBytes.end()));
+                if (auto b = j.get("bodyScale")) {
+                    calibrated = true;
+                    manifest.body = {b->num("heightCm",-1),b->num("crownX",-1),b->num("crownY",-1),
+                                     b->num("soleX",-1),b->num("soleY",-1)};
+                }
                 std::string id = j.str("id");
                 if (!id.empty()) characterId = id;
                 std::string name = j.str("name");
@@ -549,6 +556,12 @@ bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
     croppedFrames = snapshots.at("stretch")->cropped;
     LoadedClip idle;
     if (!decodeInto("idle", idle)) { error = "無法解碼 idle"; return false; }
+    if (calibrated && !petValidBody(manifest.body, manifest.frameWidth, manifest.frameHeight,
+                                    manifest.footYFrac, idle.mask.data(), idle.mask.size(),
+                                    manifest.maskWidth, manifest.maskHeight, manifest.alphaThreshold)) {
+        error = "bodyScale 身高或待機參考點有誤";
+        return false;
+    }
     cache.insert("idle", std::make_shared<LoadedClip>(std::move(idle)));
     return true;
 }

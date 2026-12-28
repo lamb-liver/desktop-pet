@@ -1,4 +1,5 @@
 {
+  "bodyScale": {"heightCm": 156, "crownX": 146, "crownY": 51, "soleX": 132, "soleY": 336},
   "id": "phoenix-fantasy",
   "name": "菲歐妮・空想症候群",
   "version": "0.10.1",

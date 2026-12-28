@@ -287,6 +287,7 @@ private final class PackReader {
 final class PetPack {
     var rootURL: URL
     let manifest: PackManifest
+    let bodyScale: PetBodyScale
     let characterId: String
     let characterName: String
     let characterVersion: String
@@ -376,10 +377,20 @@ final class PetPack {
             else { throw PackIssue("manifest.json 格式、版本、尺寸、錨點或播放速率有誤") }
         guard m.clips.count <= 64 else { throw PackIssue("基礎清單超過 64 段動作") }
         manifest = m
+        var calibration: PetBodyScale?
         var parsedZones: [CharacterZone] = []
         var parsedName = "德蕾琪娜"
         var parsedVersion = ""
         if let object = Self.characterMetadata(at: rootURL) {
+            if let value = object["bodyScale"] {
+                let fields = value as? [String: Any]
+                func number(_ key: String) -> Double {
+                    guard let n = fields?[key] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return -1 }
+                    return n.doubleValue
+                }
+                calibration = PetBodyScale(heightCm: number("heightCm"), crownX: number("crownX"),
+                                           crownY: number("crownY"), soleX: number("soleX"), soleY: number("soleY"))
+            }
             let decodedId = object["id"] as? String ?? ""
             characterId = decodedId.isEmpty ? "dereqina" : decodedId
             var zones = HitZones()
@@ -548,7 +559,17 @@ final class PetPack {
             if exact && digest.finalize().map({String(format:"%02x",$0)}).joined()==profile.sourceDigest { releaseProfile=profile }
         }
         snapshots = checked
-        idle = try checked["idle"]!.decode()
+        let first = try checked["idle"]!.decode()
+        if let body = calibration {
+            let valid = first.mask.withUnsafeBytes { bytes in
+                petValidBody(body, Int32(m.frameWidth), Int32(m.frameHeight), m.footYFrac,
+                             bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count,
+                             Int32(m.maskWidth), Int32(m.maskHeight), Int32(m.alphaThreshold))
+            }
+            guard valid != 0 else { throw PackIssue("bodyScale 身高或待機參考點有誤") }
+        }
+        bodyScale = calibration ?? PetBodyScale()
+        idle = first
         cache["idle"] = idle
         lruOrder = ["idle"]
     }

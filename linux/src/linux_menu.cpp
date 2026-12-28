@@ -310,7 +310,7 @@ void choosePackPath(LinuxApp* app) {
     gtk_label_set_line_wrap(GTK_LABEL(tip), TRUE);
     gtk_label_set_xalign(GTK_LABEL(tip), 0);
     GtkWidget* entry = gtk_entry_new();
-    gtk_entry_set_placeholder_text(GTK_ENTRY(entry), "/home/…/phoenix-fantasy");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(entry), "/home/…/character-pack");
     gtk_entry_set_activates_default(GTK_ENTRY(entry), TRUE);
     gtk_dialog_set_default_response(GTK_DIALOG(dialog), GTK_RESPONSE_ACCEPT);
     gtk_box_pack_start(GTK_BOX(box), tip, FALSE, FALSE, 5);

@@ -59,7 +59,7 @@ const char *extract(const fs::path& file, const fs::path& dest) {
     while (z.count) {
         PetZipFile entry{};
         if (!petZipNext(&z, zip.data(), &entry)) return looksLikeApp
-            ? "此 ZIP 不是可匯入的角色包，請選擇菲歐妮（phoenix-fantasy）角色包 ZIP"
+            ? "此 ZIP 不是可匯入的角色包，請選擇含有角色資料的獨立角色包 ZIP"
             : "ZIP 含不安全路徑、連結、超出限制或不支援的格式";
         std::string path(entry.name), key(path);
         for (char& c : key) if (c >= 'A' && c <= 'Z') c += 32;

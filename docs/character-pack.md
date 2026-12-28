@@ -47,7 +47,7 @@ packs/my-character/
 - 遮罩是無 zlib 檔頭的 deflate，長度必須是 `frames × maskWidth × maskHeight`，且每格不可全透明。
 - `fps` 1–120。`footYFrac`、`sitXFrac` 在 0–1，`seatYFrac` 在 0–0.88。
 
-德蕾琪娜內建包仍是 288×312，行為不變。
+德蕾琪娜內建包仍是 288×312。縮放與角色本體校準使用下方的獨立 `character.json`，不需改動畫清單。
 
 ## character.json
 
@@ -98,6 +98,19 @@ packs/my-character/
 ```
 
 座標是相對角色視窗的比例，原點在左下。橫向範圍用 `minX`、`maxX`，預設為 0 到 1。自 0.10.6 起，坐姿可另設 `seatMinX`、`seatMaxX`，省略的欄位沿用原橫向範圍。重疊區域依陣列順序取第一個命中項。`action` 用 `headPat` 或 `click`。`dialogue` 是台詞鍵，對應 `dialogue.json` 或使用者台詞檔的事件名。
+
+### 本體身高（選填 `bodyScale`）
+
+新角色在 `character.json` 加入下列物件即可使用本體身高縮放，不需要修改程式或重畫翅膀：
+
+```json
+"bodyScale": { "heightCm": 167, "crownX": 238, "crownY": 96, "soleX": 220, "soleY": 402 }
+```
+
+- `heightCm` 為本體站高（20–350 cm）；`crownX/Y`、`soleX/Y` 為 `idle` 第 0 格原圖左上原點的像素座標，頭頂不含裝飾或翅膀，腳底與清單的 `footYFrac` 一致。需有對應非透明遮罩。
+- 一般大小 144 時，以 140 cm 對應約 145 pt 本體站高，按身高比例及使用者大小設定縮放；畫布寬高從相同倍率計算，翅膀、尾巴及透明留白不再決定本體高度。DPI 僅改實體像素；動畫全程沿用同一倍率。
+- 未配置 `bodyScale` 的既有角色包保持原本的畫布寬度縮放。配置不合法則拒絕載入，保留原角色；不是悄悄縮放錯誤。
+- 實際畫布必須在匯入容量及像素預算內；原版、Extras 及釋放姿勢校準的資料完整性檢查均保留。若為了留白而重新輸出影格，須同時調整 manifest 錨點、點擊區及遮罩，而不是僅改畫布尺寸。
 
 ## dialogue.json
 

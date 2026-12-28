@@ -34,6 +34,8 @@ elif '--replay' in sys.argv:
     suite = read('helpers') + read('replay')
 elif '--dialog' in sys.argv:
     suite = read('helpers') + read('dialog')
+elif '--body-scale' in sys.argv:
+    suite = read('helpers') + read('body_scale')
 main = head + '''
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)

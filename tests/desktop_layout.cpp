@@ -1,10 +1,55 @@
 #include "../shared/desktop_layout.hpp"
 #include "../shared/panel_frame.hpp"
 #include <cassert>
+#include "../shared/body_scale.h"
 #include <cstdio>
 
 int main() {
     using namespace DesktopLayout;
+    // Synthetic idle silhouette. The wings rise above the head and fill
+    // most of the width, while only crown-to-sole distance drives size.
+    uint8_t mask[64][128] = {};
+    for (int y=2; y<56; ++y)
+        for (int x=2; x<126; ++x)
+            if (y<20 || (x>=32 && x<96)) mask[y][x] = 255;
+    const PetBodyScale winged{152,128,18,128,112};
+    auto valid = [&](PetBodyScale b) {
+        return petValidBody(b,256,128,.125,&mask[0][0],sizeof mask,128,64,24);
+    };
+    assert(valid(winged));
+    for (double y : {0.,112.,120.,NAN*1.0}) {
+        auto bad = winged; bad.crownY = y;
+        assert(!valid(bad));
+    }
+    auto missing = winged;
+    missing.soleX = 12;
+    assert(!valid(missing));
+    for (int pt : {108,144,180,216}) for (double dpi : {1.,1.25,1.5,2.}) {
+        const auto size = petExtent(winged,256,128,pt,dpi);
+        const PetBodyScale padded{152,140,38,140,132};
+        const auto tallerCanvas = petExtent(padded,280,180,pt,dpi);
+        // 20 rows of top padding and 32 at the bottom: same anatomical length.
+        const auto foot = tallerCanvas.height * (180-padded.soleY)/180;
+        const double floor = std::round(9*dpi-foot);
+        const Rect work{0,0,5000,3200};
+        const auto ground = resize({1000,0,size.width,size.height},work,tallerCanvas.width,tallerCanvas.height,.5,0,floor);
+        assert(std::abs(ground.y+foot-9*dpi)<=.5);
+        const double target = 152.*145/140*pt/144*dpi;
+        assert(std::abs(94*size.height/128-target)<=.5);
+        assert(std::abs(94*tallerCanvas.height/180-target)<=.5);
+        assert(std::abs(size.width-2*size.height)<=1);
+        const Rect area{0,0,5000,3200};
+        const Rect old{1750,1250,200,180};
+        auto placed = resize(old,area,size.width,size.height,.44,.31,std::nullopt);
+        assert(std::abs(placed.x+placed.w*.44-1838)<1e-8);
+        assert(std::abs(placed.y+placed.h*.31-1305.8)<1e-8);
+        auto carried = drag({2000,1800},{80,108,200,180},true,area,size.width,size.height);
+        assert(std::abs((2000-carried.frame.x)/size.width-.4)<1e-8);
+        assert(std::abs((1800-carried.frame.y)/size.height-.6)<1e-8);
+        const auto legacy = petExtent({},288,346,pt,dpi);
+        assert(legacy.width == pt*dpi && legacy.height == std::round(std::round(pt*dpi)*346/288));
+    }
+
     Rect area{-1200, 0, 1200, 900};
     Layout layout{area, 160, 200, .5, .3, .05, Safety::Platform::Windows};
     std::vector<ScreenInfo> screens{{"left","",area,area,1.5}};

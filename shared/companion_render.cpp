@@ -59,12 +59,14 @@ PanelFrame Companion::panelFrame() const {
     const double scale = screen.scale;
 #endif
     double clearance = std::max(0.0, position.y - floorOrigin(screen.visible));
-    ShadowPose shadow = contactShadowPose(clearance, panelH(), std::abs(walkSpeed), squash.scaleY, seat.has_value());
-    if (dragged) shadow.alpha *= std::max(0.0, 1 - clearance / 36.0) / std::max(0.05, 1 - clampd(clearance / std::max(40.0, panelH() * 0.65), 0, 1));
+    ShadowPose shadow = contactShadowPose(clearance, anatomyHeight(), std::abs(walkSpeed), squash.scaleY, seat.has_value());
+    if (dragged) shadow.alpha *= std::max(0.0, 1 - clearance / 36.0) / std::max(0.05, 1 - clampd(clearance / std::max(40.0, anatomyHeight() * 0.65), 0, 1));
     double yFrac = seat ? pack.manifest.seatYFrac : pack.manifest.footYFrac;
     return {spritePose(), int(std::lround(panelW()*scale)), int(std::lround(panelH()*scale)),
             held.has_value() && dragged && sillGuide.has_value(), insideShelf, yFrac, shadow, emoteGlyph,
-            emoteAge, emoteDuration, emoteX, emoteY, emoteDrift, batteryFrac};
+            emoteAge, emoteDuration, emoteX, emoteY, emoteDrift, batteryFrac,
+            pack.manifest.body.heightCm > 0 ? (seat ? pack.manifest.sitXFrac : (shownFlip ? 1-headXFrac() : headXFrac())) : .5,
+            anatomyWidth()/std::max(1.0,panelW()), anatomyHeight()/std::max(1.0,panelH())};
 }
 
 void Companion::render(Canvas& canvas) {

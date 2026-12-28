@@ -1,4 +1,5 @@
 #pragma once
+#include "body_scale.h"
 #ifdef __cplusplus
 extern "C" {
 #endif

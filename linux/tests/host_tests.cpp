@@ -1207,8 +1207,9 @@ int main(int argc, char** argv) {
             turn.position.x = turn.walkOrigin = 700;
             turn.facingLeft = false;
             turn.walkCycles = 1;
-            turn.walkSpan = 50.6 * .6;
-            turn.walkGoal = 700 + turn.walkSpan + 50.6 / 3;
+            const double speed = 50.6 * turn.panelW() / 144.;
+            turn.walkSpan = speed * .6;
+            turn.walkGoal = 700 + turn.walkSpan + speed / 3;
             turn.walkElapsed = turn.clipTime = 0;
             turn.phaseOffset = 0;
             turn.state = PetState::Walk;
@@ -1221,7 +1222,7 @@ int main(int argc, char** argv) {
                 turn.tick();
                 if (i < 18 && (turn.frameIndex != i/2 || std::abs(turn.walkElapsed - time) > 1e-7))
                     return fail("uneven walk cadence");
-                if (i < 18 && !locked && std::abs(turn.position.x - 700 - 50.6*time) > 1e-6)
+                if (i < 18 && !locked && std::abs(turn.position.x - 700 - speed*time) > 1e-6)
                     return fail("pose and travel clocks differ");
             }
             if (turn.state != PetState::StopWalk || turn.frameIndex != 0 ||
