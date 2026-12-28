@@ -136,6 +136,14 @@ func characterPackChecks() throws {
     let packFolder = packRoot.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("packs")
     let remi = try PetPack(rootURL:packFolder.appendingPathComponent("remielle-shadow-pool"))
     verifyWalkClock(remi,strictCruise:false)
+    let remiOffsets = ["wriggle","wind"].reduce(0) { n,id in
+        n + (0..<(id=="wind" ? 240:24)).filter { remi.releasePose(id,$0) != nil }.count
+    }
+    check(remiOffsets==240,"Remielle new hand and arm assets use exact updated release calibration")
+    check(remi.releasePose("wind",148)==nil,"reject the one unsafe larger-display fit")
+    if let pose=remi.releasePose("wind",0) {
+        check(pose.warped(remi.clip("settle").images[0],strength:1) != nil,"updated Remielle warp renders")
+    } else { check(false,"updated Remielle release warp exists") }
     let varied = root.appendingPathComponent("variable-cadence")
     try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
     try FileManager.default.copyItem(at:packFolder.appendingPathComponent("phoenix-fantasy"),to:varied)
