@@ -95,6 +95,11 @@ void LinuxHost::startNote(NoteLane lane, const std::string& role, const std::str
         }
         std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(hdr, curl_slist_free_all);
         curl_easy_setopt(c.get(), CURLOPT_URL, url.c_str());
+        // Never follow a redirect with a manually supplied Cookie; keep TLS verification enabled.
+        if (curl_easy_setopt(c.get(), CURLOPT_FOLLOWLOCATION, 0L) != CURLE_OK ||
+            curl_easy_setopt(c.get(), CURLOPT_SSL_VERIFYPEER, 1L) != CURLE_OK ||
+            curl_easy_setopt(c.get(), CURLOPT_SSL_VERIFYHOST, 2L) != CURLE_OK)
+            return R{false, {}, "網路連線失敗"};
         curl_easy_setopt(c.get(), CURLOPT_HTTPHEADER, headers.get());
         curl_easy_setopt(c.get(), CURLOPT_WRITEFUNCTION, write);
         curl_easy_setopt(c.get(), CURLOPT_WRITEDATA, &body);
@@ -105,8 +110,12 @@ void LinuxHost::startNote(NoteLane lane, const std::string& role, const std::str
         curl_easy_setopt(c.get(), CURLOPT_XFERINFODATA, &cancelled);
         CURLcode rc = curl_easy_perform(c.get());
         R result;
-        if (rc == CURLE_OK && !cancelled) result.ok = parseZZZNote(body, result.note, result.error);
-        else result.error = "網路連線失敗";
+        long status = 0;
+        if (rc == CURLE_OK && !cancelled &&
+            curl_easy_getinfo(c.get(), CURLINFO_RESPONSE_CODE, &status) == CURLE_OK) {
+            result.error = hoyolabHttpError(status);
+            if (result.error.empty()) result.ok = parseZZZNote(body, result.note, result.error);
+        } else result.error = "網路連線失敗";
         return result;
     }, {}, std::move(done)); // the always-on activity timer drains both lanes
 }

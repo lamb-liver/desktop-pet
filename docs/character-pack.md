@@ -128,6 +128,15 @@ packs/my-character/
 
 ## 自訂台詞
 
+每行依序為 `事件|時段|台詞`（UTF-8），行首 `#` 為註解。台詞每句最多 96 位元組、整份檔案 64 KiB；不能含半形直線、控制字元或換行。
+
+- 部位與動作：`beret`、`face`（點臉）、`head`、`shoulder`、`coat`、`leftShoe`、`rightShoe`、`shoe`、`pat`、`lift`、`struggle`、`hold`、`drop`、`perch`、`repeat`。
+- 問候與提醒：`morning`、`return`、`rest`、`water`、`zzzBattery`、`full`。一般備用句 `general`，左右靴共用 `shoe`。角色實際事件以同版內建或包內資訊為準。
+- 時段：`*` 不限、`morning` 06:00–10:59、`day` 11:00–17:59、`evening` 18:00–22:59、`night` 23:00–05:59。
+
+內建角色台詞檔沿用原路徑：macOS `~/Library/Application Support/Dereqina3D/dialogue.txt`、Windows `%APPDATA%\DereqinaPet\dialogue.txt`、Linux `~/.config/dereqina-pet/dialogue.txt`（可用 XDG_CONFIG_HOME）。
+
+
 第一次開啟自訂台詞時，若角色包未提供預設台詞，範本會依序列出 `general` 和各區域事件。保留所有註解即可保持安靜。開啟已有的檔案不會覆寫內容。
 
 有效的自訂檔會整份取代角色預設。若檔案停用、遺失或格式錯誤，會使用該角色包的預設台詞。格式錯誤時可在角色包選單查看原因，例如「dialogue.txt 第 3 行 · 無效時段」。修正後選「重新載入台詞」。若看到 `dialogue.json` 警告，請檢查包內預設檔並重新選包。

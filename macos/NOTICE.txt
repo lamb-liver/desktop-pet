@@ -12,6 +12,7 @@ MIT 僅適用於本專案有權授權的原創程式碼（含建置腳本與測�
 • macos/pack/、macos/Extras/、packs/phoenix-fantasy/ 中的全部內容，其他路徑及歷史版本中的上述素材亦同。先前路徑 assets/ 的舊 2D 素材已從目前樹移除，歷史副本仍排除於 MIT 之外。
 
 原作及素材權利歸 miHoYo／HoYoverse 及各自權利人。模型編輯署名為杏子酱Kyouko。
+本專案為免費非商業同人創作，提供桌寵預渲染影格、遮罩及必要的角色資訊，不附原始模型、貼圖、骨架、動作檔或模型壓縮包。
 本專案不授予上述素材的使用或再散布權。第三方程式碼沿用各自條款。
 權利人如不同意公開，請至 https://github.com/lamb-liver/desktop-pet/issues 聯絡下架。
 

@@ -61,6 +61,47 @@ class ReleaseBundleTests(unittest.TestCase):
                 self.assertNotIn(root + "Info.plist", z.namelist())
             bundle.check_zip(path, "macos", v)
 
+    def test_public_payload_rejects_models_paths_and_raw_texture(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "role"
+            src.mkdir()
+            render = src / "frames" / "idle" / "000.png"
+            render.parent.mkdir(parents=True)
+            render.write_bytes(b"frame")
+            self.assertEqual(len(bundle.pack_files(src)), 1)
+            for filename in ("source.PMX", "original.rar", "texture.png"):
+                illegal = src / filename
+                illegal.write_bytes(b"fixture")
+                with self.assertRaises(ValueError):
+                    bundle.pack_files(src)
+                illegal.unlink()
+            for entry in ("pack/../model.pmx", "pack/texture.png", "source/model.PMX", "model.rar", "/absolute"):
+                path = Path(tmp) / "archive.zip"
+                with zipfile.ZipFile(path, "w") as z:
+                    z.writestr(entry, b"fixture")
+                with zipfile.ZipFile(path) as z:
+                    with self.assertRaises(ValueError):
+                        bundle.zip_entries(z, "windows")
+            path = Path(tmp) / "link.zip"
+            with zipfile.ZipFile(path, "w") as z:
+                info = zipfile.ZipInfo("pack/frames/idle/000.png")
+                info.create_system = 3
+                info.external_attr = 0o120777 << 16
+                z.writestr(info, b"target")
+            with zipfile.ZipFile(path) as z:
+                with self.assertRaisesRegex(ValueError, "non-regular ZIP"):
+                    bundle.zip_entries(z, "windows")
+            for name, type_ in (("source.pmx", tarfile.REGTYPE), ("pack/texture.png", tarfile.REGTYPE),
+                                ("pack/link", tarfile.SYMTYPE), ("../escaped", tarfile.REGTYPE)):
+                v = bundle.version()
+                path = Path(tmp) / "linux.tar.gz"
+                with tarfile.open(path, "w:gz") as t:
+                    info = tarfile.TarInfo("desktop-pet-linux-" + v + "/" + name)
+                    info.type = type_
+                    t.addfile(info)
+                with self.assertRaises(ValueError):
+                    bundle.check_tar(path, v)
+
     def test_full_fixture_and_hashes(self):
         v = bundle.version()
         notice = (bundle.ROOT / "macos/NOTICE.txt").read_bytes()

@@ -6,6 +6,7 @@ import json
 import plistlib
 import re
 import shutil
+import stat
 import tarfile
 import unicodedata
 import zipfile
@@ -58,6 +59,45 @@ def require(names, required, archive):
         if entry not in names:
             raise ValueError(f"{archive}: missing {entry}")
 
+# Source-model archives, 3D rigs and material formats are never release assets.
+SOURCE_SUFFIXES = {".pmx", ".pmd", ".vmd", ".vpd", ".blend", ".fbx", ".obj",
+                   ".mtl", ".gltf", ".glb", ".vrm", ".dae", ".mqo", ".dds", ".tga",
+                   ".psd", ".sph", ".spa", ".rar", ".7z", ".zip", ".tar", ".gz"}
+
+def check_public_path(name):
+    parts = name.rstrip("/").split("/")
+    if not name or any(p in ("", ".", "..") for p in parts) or any(c in name for c in ("\\", ":", "\x00")):
+        raise ValueError("unsafe archive path")
+    if Path(parts[-1]).suffix.casefold() in SOURCE_SUFFIXES:
+        raise ValueError("source model, texture or nested archive in public payload")
+
+def check_character_file(relative):
+    parts = relative.split("/")
+    if parts[0] == "Extras":
+        parts = parts[1:]
+    if len(parts) == 1 and parts[0] in ("manifest.json", "character.json", "dialogue.json", "release-pose.json"):
+        return
+    if len(parts) == 3 and parts[0] == "frames" and parts[2].endswith(".png"):
+        return
+    if len(parts) == 2 and parts[0] == "masks" and parts[1].endswith(".deflate"):
+        return
+    raise ValueError("unexpected character payload; only rendered frames, masks and metadata are allowed")
+
+def check_runtime_character(name, kind):
+    # AppleDouble records emitted by ditto are metadata, never runtime source files.
+    if kind == "macos" and name.startswith("__MACOSX/"):
+        return
+    roots = {
+        "macos": ("桌寵.app/Contents/Resources/pack/", "桌寵.app/Contents/Resources/Extras/"),
+        "windows": ("pack/", "Extras/"),
+        "pack": (PACK + "/",),
+        "linux": ("pack/", "Extras/"),
+    }[kind]
+    for root in roots:
+        if name.startswith(root):
+            check_character_file(name[len(root):])
+            return
+
 def pack_files(source):
     files = []
     for path in sorted(source.rglob("*")):
@@ -68,6 +108,8 @@ def pack_files(source):
         relative = path.relative_to(source)
         if any(part.startswith(".") for part in relative.parts):
             continue
+        check_public_path(relative.as_posix())
+        check_character_file(relative.as_posix())
         files.append((path, f"{PACK}/{relative.as_posix()}"))
     return files
 
@@ -98,6 +140,12 @@ def zip_entries(z, kind):
                 except (UnicodeEncodeError, UnicodeDecodeError):
                     pass
             name = unicodedata.normalize("NFC", name)
+        check_public_path(name)
+        kind_bits = stat.S_IFMT(info.external_attr >> 16)
+        if kind_bits not in (0, stat.S_IFREG, stat.S_IFDIR):
+            raise ValueError("non-regular ZIP entry")
+        if not info.is_dir():
+            check_runtime_character(name, kind)
         if name in entries:
             raise ValueError(f"duplicate archive entry: {name}")
         entries[name] = info
@@ -154,7 +202,17 @@ def check_zip(path, kind, v):
 def check_tar(path, v):
     prefix = f"desktop-pet-linux-{v}/"
     with tarfile.open(path, "r:gz") as t:
-        names = t.getnames()
+        names = set()
+        for member in t.getmembers():
+            name = member.name
+            check_public_path(name)
+            if name in names or not (member.isfile() or member.isdir()):
+                raise ValueError("duplicate or non-regular tar entry")
+            names.add(name)
+            if not name.startswith(prefix) and not (member.isdir() and name == prefix.rstrip("/")):
+                raise ValueError("unexpected Linux archive root")
+            if member.isfile():
+                check_runtime_character(name[len(prefix):], "linux")
         require(names, [prefix + name for name in ("desktop-pet", "install.sh",
                 "pack/manifest.json", "Extras/manifest.json", "Extras/release-pose.json",
                 "fonts/OFL.txt", "NOTICE.txt", "README.md")], path.name)
