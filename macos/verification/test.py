@@ -76,19 +76,23 @@ with tempfile.TemporaryDirectory() as d:
                     struct.pack_into('<I',blob,offset-4,33*1024*1024)
                 path.write_bytes(blob)
     replay = '--replay' in sys.argv
+    resources = root
     if replay:
         # Keep the historic replay a true uncalibrated legacy-pack regression.
         # Calibrated geometry has its own actual-panel/body-scale test; no old
         # positional expectations are silently rewritten for the new sizes.
-        legacy = Path(d)/'legacy-replay-pack'
+        resources = Path(d)/'legacy-replay-resources'
+        resources.mkdir()
+        legacy = resources/'pack'
         shutil.copytree(pack, legacy)
+        shutil.copytree(root/'Extras', resources/'Extras')
         character = legacy/'character.json'
         if character.exists():
             metadata = json.loads(character.read_text())
             metadata.pop('bodyScale', None)
             character.write_text(json.dumps(metadata, ensure_ascii=False))
         pack = legacy
-    result = subprocess.run([str(exe),str(pack),str(root)], cwd=d, timeout=120,
+    result = subprocess.run([str(exe),str(pack),str(resources)], cwd=d, timeout=120,
                             stdout=subprocess.PIPE if replay else None, text=True)
     if result.returncode and result.stdout:
         print(result.stdout)
