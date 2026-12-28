@@ -289,6 +289,9 @@ int main(int argc, char** argv) {
     if (!idle.observe(902, true)) return fail("welcome back");
 
     BehaviorScheduler life;
+    if (BehaviorScheduler{}.pick(0, 12, 0, false, false, 0, false, false,
+            [](const std::string& id) { return id == "boot"; }) != "boot")
+        return fail("shoe action without held or nuzzle");
     std::string a = life.pick(0.1, 14, 4, true, true, 0);
     std::string b = life.pick(0.1, 14, 4, true, true, 0);
     std::string c = life.pick(0.1, 14, 4, true, true, 0);
@@ -2062,7 +2065,7 @@ int main(int argc, char** argv) {
         auto first = raw.find("{\"id\":\"idle\"");
         auto end = raw.find("]}", first);
         auto one = raw.substr(first,end+2-first);
-        for (int bits = 0; bits < 8; ++bits) for (std::string other : {"", "wriggle", "nuzzle"}) {
+        for (int bits = 0; bits < 8; ++bits) for (std::string other : {"", "wriggle", "nuzzle", "wind"}) {
             std::string clips;
             auto add = [&](const std::string& name) {
                 if (!clips.empty()) clips += ",";
@@ -2073,13 +2076,46 @@ int main(int argc, char** argv) {
             if (bits & 2) add("rightwalk");
             if (bits & 4) add("rightstop");
             std::ofstream(ext / "manifest.json") << raw.substr(0,first) << clips << "]}";
+            pet2.squash.impact(720, 1);
+            pet2.walkSpeed = 42;
+            pet2.facingLeft = true;
             if (!pet2.switchCharacterPack("squarecat") || pet2.pack.hasRightGait() != (bits == 7))
                 return fail("right gait matrix");
+            if (pet2.squash.scaleY != 1 || pet2.walkSpeed || pet2.facingLeft || pet2.prevShown)
+                return fail("pose leaked into next character");
+            if (pet2.pack.hasDragWind() != (other == "wind") ||
+                pet2.pack.externalGrab != (other == "wind" || other == "wriggle"))
+                return fail("independent held clips");
+            if (other == "wind" && bits == 7) {
+                pet2.pack.acquire("wind");
+                pet2.held = Pt{10, 10};
+                pet2.dragged = true;
+                pet2.liftTime = host2.now - 1;
+                pet2.dragMotion.begin({}, host2.now);
+                bool sawWind = false;
+                for (int tick = 1; tick <= 60; ++tick) {
+                    host2.now += 1./30;
+                    if (tick <= 16) pet2.dragMotion.sample({tick * 32., 0}, host2.now);
+                    pet2.tick();
+                    if (pet2.shown && pet2.shown->spec.id == "wind" && pet2.shownIndex == 0) sawWind = true;
+                }
+                if (!sawWind || !pet2.shown || pet2.shown->spec.id != "idle" || pet2.prevShown)
+                    return fail("wind without wriggle must return to idle");
+                pet2.held.reset();
+                pet2.dragged = false;
+            }
             pet2.facingLeft = false;
             pet2.trigger("walk");
             if (pet2.shownFlip != (bits != 7) || !pet2.shown || pet2.shown->spec.id != (bits == 7 ? "rightwalk" : "walk"))
                 return fail("right gait playback");
         }
+        pet2.squash.impact(720, 1);
+        const auto priorScale = pet2.squash.scaleY;
+        auto badWind = std::string(one).replace(7,4,"wind");
+        badWind.insert(1, "\"windGroups\":10,");
+        std::ofstream(ext / "manifest.json") << raw.substr(0,first) << badWind << "]}";
+        if (pet2.switchCharacterPack("squarecat") || pet2.squash.scaleY != priorScale || !pet2.pack.hasDragWind())
+            return fail("invalid wind layout must preserve active pose");
         one.replace(7,4,"wriggle");
         std::ofstream(ext / "manifest.json") << raw.substr(0,first) << one << "]}";
         mf.close();

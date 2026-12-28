@@ -191,7 +191,7 @@ struct BehaviorScheduler {
     func weight(_ clip: String, contacts: Int, stretch: Bool, poses: Bool, tilt: Bool = false, twirl: Bool = false) -> Double {
         if clip == last || clip == prev || clip == older { return 0 }
         if clip == "stretch" && (!stretch || coolStretch > 0) { return 0 }
-        if (clip == "boot" || clip == "leftboot") && (!poses || coolBoot > 0) { return 0 }
+        if (clip == "boot" || clip == "leftboot") && coolBoot > 0 { return 0 }
         if (clip == "nuzzle" || clip == "greeting") && (!poses || contacts < 3) { return 0 }
         if clip == "nuzzle" && coolNuzzle > 0 { return 0 }
         if clip == "greeting" && coolGreet > 0 { return 0 }

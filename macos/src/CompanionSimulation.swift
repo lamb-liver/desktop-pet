@@ -27,7 +27,7 @@ extension Companion3D {
             var change = targetFrame.difference(from: source, threshold: pack.manifest.alphaThreshold)
             // A manual interruption need not coincide with double support.
             // Find the closest part of the deceleration, including a partial turn.
-            if pack.hasPoses && next == .stopWalk && !plannedStop && firstFrame == 0 && c.spec.frames >= 18 {
+            if next == .stopWalk && !plannedStop && firstFrame == 0 && c.spec.frames >= 18 {
                 let early = state == .startWalk && source.index < 8
                 let indices = early ? 10...17 : 0...9
                 var score = Double.infinity
@@ -72,7 +72,7 @@ extension Companion3D {
         releaseBridge = nil
         view.releasePose=nil
         view.releaseStrength=0
-        if pack.hasPoses && ["wriggle","wind"].contains(source?.clip.spec.id ?? "") {
+        if CompanionSchedule.isHeldClip(source?.clip.spec.id ?? "") {
             if next == .sitDown && pack.hasClip("settle") { releaseBridge = "settle" }
             if next == .falling, let plan=drop, plan.cause == .release {
                 let curve = Polish.landingCurve(height: Double(plan.height), impactSpeed: plan.topSpeed, scale: Double(bodyScale))
@@ -482,19 +482,18 @@ extension Companion3D {
     private func displayFrame(clip: LoadedClip, cursor: CGPoint, dt: Double) {
         var sample = DisplaySample(clip:clip,index:frameIndex,flipped:!pack.hasRightGait && Self.walkFlip(facingLeft:facingLeft,clip:activeClipID))
         if let bridge=releaseBridge {
-            let progress = bridge=="settle" ? clipTime*15/9 : clipTime/max(0.01,drop?.contactTime ?? 0)
-            if progress < 1 {
-                let c=pack.clip(bridge)
-                if c.spec.id==bridge {
-                    sample=DisplaySample(clip:c,index:min(c.spec.frames-1,Int(progress*Double(c.spec.frames))),flipped:false)
-                }
-            } else { releaseBridge=nil }
+            let c = pack.clip(bridge)
+            let frame = bridge == "settle" ? clipTime * c.spec.fps :
+                clipTime / max(0.01, drop?.contactTime ?? 0) * Double(c.spec.frames)
+            if c.spec.id == bridge && frame < Double(c.spec.frames) {
+                sample = DisplaySample(clip:c, index:Int(frame), flipped:false)
+            } else { releaseBridge = nil }
         }
         if state != .idle || quiet || !canRespond { gazeReference=nil; social.gazeX=0; social.gazeY=0 }
         if let lastUserCursor {
             lastCursorSpeed = hypot(cursor.x - lastUserCursor.x, cursor.y - lastUserCursor.y) / max(0.008, dt)
         }
-        if singleTap == nil && state == .idle && !quiet && canRespond && pack.hasClip("gaze") && pack.hasClip("breath") && view.prevImage == nil && !effectiveLowPower && !reduceMotionEnabled {
+        if singleTap == nil && state == .idle && !quiet && canRespond && pack.hasClip("gaze") && view.prevImage == nil && !effectiveLowPower && !reduceMotionEnabled {
             let box = panel.frame
             let dx = cursor.x-(box.minX+box.width*headXFrac), dy = cursor.y-(box.minY+box.height*headYFrac)
             let range = anatomyWidth * (social.contacts >= 3 ? 2.2 : 1.65)
@@ -503,7 +502,7 @@ extension Companion3D {
             let side = gazeGate.observe(Double(dx / max(1, anatomyWidth)))
             let follow = glance.allowFollow(near: near, cursorMoved: moved, dt: dt) && side != 0
             if near || abs(social.gazeX)+abs(social.gazeY)>0.08 {
-                if near { pack.prefetch("breath") }
+                if near && pack.hasClip("breath") { pack.prefetch("breath") }
                 if near && (gazeReference.map { hypot(cursor.x-$0.x,cursor.y-$0.y)>2 } ?? true) {
                     social.watching=0
                     gazeReference=cursor
@@ -513,11 +512,13 @@ extension Companion3D {
                     let index = social.lookIndex(dx:follow ? dx/(anatomyWidth*0.85) : 0,dy:follow ? dy/anatomyWidth : 0,dt:dt,phase:clipTime)
                     // The same 45 head directions have two additional breathing poses.
                     let breath = 1-cos(clipTime*2*Double.pi/3.35)
-                    let inhale = index<45 && breath>=0.5
+                    let inhale = index<45 && breath>=0.5 && pack.hasClip("breath")
                     let name = inhale ? "breath" : "gaze"
                     let pose = inhale && breath>1.5 ? index+45 : index
                     let gaze = pack.clip(name)
-                    if gaze.spec.id == name { sample = DisplaySample(clip:gaze,index:pose,flipped:false) }
+                    if gaze.spec.id == name && gaze.images.indices.contains(pose) {
+                        sample = DisplaySample(clip:gaze,index:pose,flipped:false)
+                    }
                 }
             } else { gazeReference=nil; social.watching=0 }
             // Keep clipTime so leaving gaze does not restart idle breathing.

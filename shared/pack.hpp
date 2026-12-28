@@ -22,6 +22,8 @@ struct PackClipSpec {
     double angle = 0;
     int width = 0, height = 0, maskWidth = 0, maskHeight = 0;
     std::vector<std::string> frameFiles;
+    int windGroups = 1;
+    int windPeriod() const { return frames / windGroups; }
 };
 
 struct PackManifest {
@@ -79,10 +81,8 @@ public:
     static constexpr int maxCachedClips = ClipCache::capacity;
     bool hasPoses = false;
     bool externalGrab = false;
-    bool hasDragWind() const {
-        auto it = snapshots.find("wind");
-        return it != snapshots.end() && it->second->spec.frames == 240;
-    }
+    bool hasDragWind() const { return hasClip("wind"); }
+    bool hasHeldClips() const { return hasDragWind() || hasClip("wriggle"); }
     std::string error;
     std::vector<int> croppedFrames;
     int specCount() const { return int(snapshots.size()); }

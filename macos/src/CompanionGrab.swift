@@ -66,8 +66,11 @@ extension Companion3D {
         let matching = nearTapAnchor(point) && (clicks == nil || clicks == 2)
         let hit = PetTouch.zone(x:(point.x-f.minX)/f.width, y:(point.y-f.minY)/f.height,
                                 seated:seat != nil, pack:pack, size:f.size)
-        let zone: PetTouch = matching ? (pendingTap ?? hit.0) :
-            (canRespond && (pack.hasPoses || !pack.characterZones.isEmpty) ? hit.0 : .coat)
+        let shoe = hit.0 == .leftShoe || hit.0 == .rightShoe
+        let optionalReply = seat != nil ? pack.hasClip(shoe ? "swing" : "seatpat") :
+            (shoe && pack.hasClip(hit.0.reply))
+        let useZone = canRespond && (pack.hasPoses || !pack.characterZones.isEmpty || optionalReply)
+        let zone: PetTouch = matching ? (pendingTap ?? hit.0) : (useZone ? hit.0 : .coat)
         let interrupt = matching ? tapActionID : nil
         if !matching { confirmTap() }
         cancelTap()
@@ -189,7 +192,9 @@ extension Companion3D {
         // capture radius, the preview position or the release impulse.
         let t = now-liftTime-Rules.heldPoseDelay
         let v=dragMotion.velocity(at:now)
-        let rawLevel=effectiveLowPower ? nil : motionResponse.sample(v,time:now,scale:bodyScale)
+        let windSpec = pack.clipSpec("wind")
+        let rawLevel = effectiveLowPower || windSpec == nil ? nil :
+            motionResponse.sample(v,time:now,scale:bodyScale).map { windSpec?.windGroupCount == 1 ? 0 : $0 }
         // Do not change the legacy unscaled replay. Every modern role shares the
         // same stable variant selection, while sway still uses raw input.
         let modern = pack.usesPoseGaitClock
@@ -199,17 +204,22 @@ extension Companion3D {
             let ready = view.prevImage == nil || heldBlendStart.map { now-$0 >= heldBlendDuration-1e-8 } != false
             level = modern ? heldVariantClock.select(rawLevel,at:now,ready:ready) : rawLevel
         }
-        if t >= 0 && canRespond && pack.hasPoses {
-            let wind = level != nil && pack.hasDragWind
-            let name = wind ? "wind" : "wriggle"
+        if t >= 0 && canRespond && pack.hasHeldClips {
+            let wind = level != nil && windSpec != nil
+            let name = wind ? "wind" : (pack.hasClip("wriggle") ? "wriggle" : "idle")
             let c = pack.clip(name)
             if c.spec.id == name {
+                let group = wind && c.spec.windGroupCount == 10 ? level : nil
                 let index = CompanionSchedule.heldFrame(time: t, fps: c.spec.fps,
-                    frames: c.spec.frames, level: wind ? level : nil, external: pack.externalGrab)
+                    frames: c.spec.frames, level: group, external: pack.externalGrab)
                 let old = view.sample
-                let switching = !CompanionSchedule.isHeldClip(old?.clip.spec.id ?? "")
+                let switching = old?.clip.spec.id != name &&
+                    (!CompanionSchedule.isHeldClip(old?.clip.spec.id ?? "") || name == "idle")
                 let fromSeat = switching && ["perch","swing","seatpat","seattilt","sit"].contains(old?.clip.spec.id ?? "")
-                let variant = (pack.externalGrab || modern) && old.map { CompanionSchedule.heldVariantChanged($0.clip.spec.id,$0.index,name,index) } == true
+                let variant = (pack.externalGrab || modern) && old.map {
+                    CompanionSchedule.heldVariantChanged($0.clip.spec.id, $0.index, name, index,
+                        windPeriod: windSpec?.windPeriod ?? 1)
+                } == true
                 if switching || variant {
                     if fromSeat {
                         // Seat to held is a large pose change. Cut, do not blend two bodies.

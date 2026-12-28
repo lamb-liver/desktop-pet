@@ -19,6 +19,18 @@ extension Companion3D {
         clearTravel()
         held = nil; dragged = false; grabSpeech.end(); queuedAction = nil
         interaction = CompanionInteraction(); facingLeft = false
+        // Clear pose state only after the candidate has been accepted.
+        squash = LandingSquash()
+        view.squashX = 1; view.squashY = 1
+        dragMotion = DragMotion(); motionResponse = FollowThrough(); sway = DragSway()
+        heldBlendStart = nil; heldVariantClock = HeldVariantClock()
+        liftTime = 0; lastGrabUpdate = 0; stretchGuardUntil = 0
+        walkSpeed = 0; walkElapsed = 0; walkSpan = 0; walkCycles = 0; gaitClipTime = 0
+        perch = PerchObservation(); view.sillGuide = nil
+        life = BehaviorScheduler(); curiosity = Curiosity(); glance = GlanceWatch()
+        gazeGate = GazeHysteresis(); gazeReference = nil
+        lastUserCursor = nil; lastCursorSpeed = 0
+        social.gazeX = 0; social.gazeY = 0; social.watching = 0
         view.emote = nil
         view.clearDetail()
         view.dragTiltDeg = 0; view.currentImage = nil; view.sample = nil; view.endBlend()
@@ -31,8 +43,7 @@ extension Companion3D {
             panel.setFrame(NSRect(origin: position, size: panelSize), display: true)
             stateTimeLeft = PetRuntime.random(2.2...5.2)
         }
-        if refuge != nil { enterState(.idle, clip: "idle", now: now) }
-        else { enterState(.idle, clip: "idle", now: now) }
+        enterState(.idle, clip: "idle", now: now)
         panel.ignoresMouseEvents = true
         syncMenu()
     }

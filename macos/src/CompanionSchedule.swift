@@ -49,16 +49,19 @@ enum CompanionSchedule {
     private static let frameTolerance = 0.003
 
     static func isHeldClip(_ id: String) -> Bool { id == "wriggle" || id == "wind" }
-    static func heldVariantChanged(_ old: String, _ oldIndex: Int, _ next: String, _ nextIndex: Int) -> Bool {
-        isHeldClip(old) && isHeldClip(next) && (old != next || (old == "wind" && oldIndex/24 != nextIndex/24))
+    static func heldVariantChanged(_ old: String, _ oldIndex: Int, _ next: String, _ nextIndex: Int, windPeriod: Int) -> Bool {
+        isHeldClip(old) && isHeldClip(next) && (old != next || (old == "wind" && oldIndex/windPeriod != nextIndex/windPeriod))
     }
 
     // An external pack authors its held loop at the declared rate. Only the
     // bundled loop has a second, slower performance after the initial reaction.
     static func heldFrame(time: Double, fps: Double, frames: Int, level: Int?, external: Bool) -> Int {
         let seconds = external ? time + frameTolerance : min(time, 2.4) + max(0, time - 2.4) * 0.36
-        let count = level == nil ? frames : 24
-        return (level ?? 0) * 24 + Int(seconds * fps) % count
+        // A nil group plays the complete strip, even for single-group wind.
+        let grouped = level != nil && frames % 10 == 0
+        let period = grouped ? frames / 10 : frames
+        let start = grouped ? (level ?? 0) * period : 0
+        return start + Int(seconds * fps) % period
     }
 
     // When a 30 Hz blend ends halfway through a pose, starting a full 15 Hz

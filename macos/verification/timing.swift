@@ -79,9 +79,17 @@ do {
         check(s.grip == nil && s.angle == 0, "release resets grip")
     }
 }
-check(CompanionSchedule.heldVariantChanged("wind",20,"wind",7*24+20),"wind direction transition")
-check(!CompanionSchedule.heldVariantChanged("wind",20,"wind",21),"same direction phase does not restart blend")
-check(CompanionSchedule.heldVariantChanged("wind",20,"wriggle",20),"wind to wriggle transition")
+check(CompanionSchedule.heldFrame(time:1, fps:12, frames:120, level:9, external:true) == 108, "short wind group")
+check(CompanionSchedule.heldFrame(time:1, fps:12, frames:7, level:nil, external:true) == 5, "single wind loop")
+check(CompanionSchedule.heldVariantChanged("wind",11,"wind",12,windPeriod:12), "short wind variant")
+check(CompanionSchedule.heldVariantChanged("wind",20,"wind",7*24+20,windPeriod:24),"wind direction transition")
+check(!CompanionSchedule.heldVariantChanged("wind",20,"wind",21,windPeriod:24),"same direction phase does not restart blend")
+check(CompanionSchedule.heldVariantChanged("wind",20,"wriggle",20,windPeriod:24),"wind to wriggle transition")
+do {
+    var scheduler = BehaviorScheduler()
+    check(scheduler.pick(rnd01:0, hour:12, contacts:0, stretch:false, poses:false, idleAway:0,
+                         available:{ $0 == "boot" }) == "boot", "shoe action without held or nuzzle")
+}
 print("PASS suspended grip, reversal, timing, inverse mask and release")
 // Modern held variants must not switch on alternating noisy input, and a
 // stable direction must become visible promptly without resetting phase.
@@ -137,7 +145,15 @@ func verifyWalkClock(_ pack: PetPack, strictCruise: Bool = true) {
         p.setMode(mode)
         resetPose()
     }
+    p.squash.impact(fallSpeed:720, scale:1)
+    p.view.squashX = CGFloat(p.squash.scaleX)
+    p.view.squashY = CGFloat(p.squash.scaleY)
+    p.heldBlendStart = uptime()
+    p.walkSpeed = 42
     p.installPack(pack,persist:false)
+    check(p.squash.scaleY == 1 && p.view.squashX == 1 && p.view.squashY == 1 &&
+          p.heldBlendStart == nil && p.view.prevImage == nil && p.walkSpeed == 0,
+          "accepted pack starts with neutral motion")
     p.setMode(.free)
     var now = uptime()
     PetRuntime.uptime = { now }

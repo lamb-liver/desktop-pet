@@ -18,6 +18,10 @@ struct PackClipSpec: Codable {
     let maskHeight: Int
     let maskFile: String
     let frameFiles: [String]
+    var windGroups: Int? = nil
+    // Existing packs store all ten directions/intensities in one strip.
+    var windGroupCount: Int { windGroups ?? (frames == 240 ? 10 : 1) }
+    var windPeriod: Int { frames / windGroupCount }
 }
 
 struct HitZones: Codable {
@@ -232,6 +236,9 @@ private final class PackReader {
     }
 
     func validate(_ s: PackClipSpec, manifest m: PackManifest) throws -> ClipSnapshot {
+        if s.id == "wind", s.windGroupCount != 1 && !(s.windGroupCount == 10 && s.frames % 10 == 0) {
+            throw PackIssue("wind 需為單組或十組等長影格")
+        }
         guard (1...600).contains(s.frames), s.frames == s.frameFiles.count,
               (1...120).contains(s.fps), s.width == m.frameWidth, s.height == m.frameHeight,
               s.maskWidth == m.maskWidth, s.maskHeight == m.maskHeight else {
@@ -329,7 +336,8 @@ final class PetPack {
     // New actors opt in from their own metadata, never from a name or clip count.
     var usesPoseGaitClock: Bool { bodyScale.heightCm > 0 || walkSourceSpeedPxPerSecond > 0 }
     var hasRightGait: Bool { hasClip("rightstart") && hasClip("rightwalk") && hasClip("rightstop") }
-    var hasDragWind: Bool { snapshots["wind"]?.spec.frames == 240 }
+    var hasDragWind: Bool { hasClip("wind") }
+    var hasHeldClips: Bool { hasDragWind || hasClip("wriggle") }
     func hasClip(_ id: String) -> Bool { snapshots[id] != nil }
     var croppedFrames: [Int] { snapshots["stretch"]?.cropped ?? [] }
     // Only the existing clip is played. Keep one frame of clearance before contact.
@@ -542,7 +550,7 @@ final class PetPack {
         }
         hasPoses = checked["wriggle"] != nil || checked["nuzzle"] != nil
         builtInPoses = stock && hasPoses
-        externalGrab = !stock && checked["wriggle"] != nil
+        externalGrab = !stock && (checked["wriggle"] != nil || checked["wind"] != nil)
         let calibrationURL = releaseRoot.appendingPathComponent("release-pose.json")
         if present(calibrationURL) {
             if let bytes=try? PackReader(root:releaseRoot.resolvingSymlinksInPath().standardizedFileURL).read("release-pose.json",as:.extras),
@@ -550,7 +558,8 @@ final class PetPack {
                 var digest=SHA256()
                 var exact=true
                 for (id,count) in [("wriggle",24),("wind",240),("settle",9)] {
-                    guard let clip=checked[id],clip.spec.frames==count,clip.spec.fps==15 else { exact=false;break }
+                    guard let clip=checked[id],clip.spec.frames==count,clip.spec.fps==15,
+                          id != "wind" || clip.spec.windGroupCount == 10 else { exact=false;break }
                     for data in clip.frames { digest.update(data:data) }
                     digest.update(data:clip.compressedMask)
                 }

@@ -26,11 +26,24 @@ inline const Profile* resolve(const PetPack& pack, bool builtin) {
     if (!pack.matchesGait("start",24,false) || !pack.matchesGait("rightstart",24,false) ||
         !pack.matchesGait("walk",18,true) || !pack.matchesGait("rightwalk",18,true) ||
         !pack.matchesGait("stop",18,false) || !pack.matchesGait("rightstop",18,false)) return nullptr;
-    const auto digest=pack.clipSourceDigest({"start","rightstart","walk","rightwalk","stop","rightstop"});
-    if (builtin) return m.frameHeight == 312 && pack.characterId == "dereqina" &&
-        digest=="29a38367b534457f54693048d1f9ad98b7a62b1683cab8b33232263d40959fa0" ? &dereqina : nullptr;
-    if (pack.characterId == "phoenix-fantasy" && m.frameHeight == 346 &&
-        digest=="64d79faf5a158ec86525422d3841f77919114e6e7ac7a9fa0802cbad12235958") return &phoenix;
+    // ID and provenance constrain the scope of old measurements. They never
+    // grant a profile by themselves or decide whether a pack may be loaded.
+    struct Calibration {
+        bool bundled;
+        const char* owner;
+        int height;
+        const char* digest;
+        const Profile* profile;
+    };
+    static constexpr Calibration legacy[] = {
+        {true, "dereqina", 312, "29a38367b534457f54693048d1f9ad98b7a62b1683cab8b33232263d40959fa0", &dereqina},
+        {false, "phoenix-fantasy", 346, "64d79faf5a158ec86525422d3841f77919114e6e7ac7a9fa0802cbad12235958", &phoenix}
+    };
+    for (const auto& entry : legacy) {
+        if (builtin != entry.bundled || pack.characterId != entry.owner || m.frameHeight != entry.height) continue;
+        if (pack.clipSourceDigest({"start","rightstart","walk","rightwalk","stop","rightstop"}) == entry.digest)
+            return entry.profile;
+    }
     return nullptr;
 }
 } // namespace Gait

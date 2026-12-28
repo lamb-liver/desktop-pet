@@ -124,19 +124,18 @@ void Companion::tick() {
     setSample(clipHandle, frameIndex, flip);
     if (releaseBridge) {
         const bool settle = *releaseBridge == "settle";
-        // The nine settle poses replace sit[0..8]. Switch both on the same tick.
-        const double progress = settle ? Gait::frame(clipTime) / 9. :
-            clipTime / std::max(0.01, drop ? drop->contactTime() : 0.01);
-        if (progress < 1) {
-            auto bHandle = pack.acquire(*releaseBridge);
-            const auto& b = *bHandle;
-            if (b.spec.id == *releaseBridge)
-                setSample(bHandle, int(progress * b.spec.frames), false);
-        } else releaseBridge.reset();
+        auto bridge = pack.acquire(*releaseBridge);
+        const auto& spec = bridge->spec;
+        // Settle follows the authored clock. Flight ends at ground contact.
+        const double frame = settle ? Gait::frame(clipTime, spec.fps) :
+            clipTime / std::max(0.01, drop ? drop->contactTime() : 0.01) * spec.frames;
+        if (spec.id == *releaseBridge && frame < spec.frames)
+            setSample(bridge, int(frame), false);
+        else releaseBridge.reset();
     }
     Pt cursor = host->cursor();
     if (lastUserCursor) lastCursorSpeed = hypot2(cursor.x - lastUserCursor->x, cursor.y - lastUserCursor->y) / std::max(0.008, dt);
-    if (state == PetState::Idle && canClick() && pack.hasClip("gaze") && pack.hasClip("breath") && !prevShown && !lowPower() && !motionReduced()) {
+    if (state == PetState::Idle && canClick() && pack.hasClip("gaze") && !prevShown && !lowPower() && !motionReduced()) {
         double dx = cursor.x - (position.x + panelW() * headXFrac());
         double dy = cursor.y - (position.y + panelH() * headYFrac());
         double range = anatomyWidth() * (social.contacts >= 3 ? 2.2 : 1.65);
@@ -148,12 +147,12 @@ void Companion::tick() {
             social.watching += dt;
             int index = social.lookIndex(follow ? dx / (anatomyWidth() * 0.85) : 0, follow ? dy / anatomyWidth() : 0, dt, clipTime);
             double breath = 1 - std::cos(clipTime * 2 * 3.141592653589793 / 3.35);
-            bool inhale = index < 45 && breath >= 0.5;
+            bool inhale = index < 45 && breath >= 0.5 && pack.hasClip("breath");
             std::string name = inhale ? "breath" : "gaze";
             int pose = inhale && breath > 1.5 ? index + 45 : index;
             auto gazeHandle = pack.acquire(name);
             const auto& gaze = *gazeHandle;
-            if (gaze.spec.id == name) setSample(gazeHandle, pose, false);
+            if (gaze.spec.id == name && pose >= 0 && pose < gaze.spec.frames) setSample(gazeHandle, pose, false);
         } else social.watching = 0;
         // Leaving gaze keeps clipTime so idle breathing does not restart.
     }
@@ -258,7 +257,7 @@ void Companion::tick() {
                 if (complete && activeClipID == "seattilt") nextSeattilt = now + 22;
                 int phase = 0;
                 const auto& perch = pack.clip("perch");
-                if (complete && activeClipID == "seatpat" && pack.hasPoses && perch.spec.frames > 24) phase = 24;
+                if (complete && activeClipID == "seatpat" && packDir == builtinPackDir && perch.spec.frames > 24) phase = 24;
                 enterState(PetState::Perched, "perch", now, phase);
             }
             return;

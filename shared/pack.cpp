@@ -100,6 +100,10 @@ static PackClipSpec parseClip(const Json& j) {
     s.id = j.str("id");
     s.file = j.str("file");
     s.frames = j.integer("frames");
+    if (s.id == "wind") {
+        const auto* groups = j.get("windGroups");
+        s.windGroups = groups && groups->type != Json::NUL ? groups->asInt(0) : (s.frames == 240 ? 10 : 1);
+    }
     s.fps = j.num("fps", 15);
     s.loop = j.flag("loop");
     s.seated = j.flag("seated");
@@ -154,6 +158,9 @@ struct Budget {
 
 static bool validateClip(const std::string& root, const PackClipSpec& s, const PackManifest& m, Budget& budget,
                          PetPack::Snapshot& snap, std::string& err) {
+    if (s.windGroups != 1 && !(s.windGroups == 10 && s.frames % 10 == 0)) {
+        err = "wind 需為單組或十組等長影格"; return false;
+    }
     if (s.frames < 1 || s.frames > 600 || int(s.frameFiles.size()) != s.frames || s.fps < 1 || s.fps > 120 ||
         s.width != m.frameWidth || s.height != m.frameHeight || s.maskWidth != m.maskWidth || s.maskHeight != m.maskHeight) {
         err = "影格數、尺寸或播放速率有誤 · " + s.id;
@@ -516,14 +523,12 @@ bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
             if (!validateClip(extrasURL, spec, manifest, extraBudget, snap, error)) { error = "Extras · " + error; return false; }
             snapshots[spec.id] = std::make_shared<Snapshot>(std::move(snap));
         }
-        externalGrab = !explicitStock && snapshots.count("wriggle") != 0;
-        // The stock pair retains its approved timing; all valid listed extra clips participate.
-        hasPoses = snapshots.count("wriggle") || snapshots.count("nuzzle");
+        externalGrab = !explicitStock && hasHeldClips();
         releaseRoot = extrasURL;
     } else {
-        externalGrab = snapshots.count("wriggle") != 0;
-        hasPoses = externalGrab || snapshots.count("nuzzle");
+        externalGrab = hasHeldClips();
     }
+    hasPoses = hasClip("wriggle") || hasClip("nuzzle");
     auto profileExists = [&](const std::string& root) {
         std::error_code check;
         return !root.empty() && std::filesystem::exists(std::filesystem::symlink_status(std::filesystem::u8path(joinPath(root,"release-pose.json")),check));
@@ -567,7 +572,8 @@ bool PetPack::loadReleasePoses(const std::string& root) {
         Sha256 digest;
         for(const auto& required:std::vector<std::pair<std::string,int>>{{"wriggle",24},{"wind",240},{"settle",9}}) {
             auto it=snapshots.find(required.first);
-            if(it==snapshots.end() || it->second->spec.frames!=required.second || it->second->spec.fps!=15) return false;
+            if(it==snapshots.end() || it->second->spec.frames!=required.second || it->second->spec.fps!=15 ||
+               (required.first=="wind" && it->second->spec.windGroups!=10)) return false;
             for(const auto& row:it->second->frames) digest.update(row.data(),row.size());
             const auto& mask=it->second->compressedMask;
             digest.update(mask.data(),mask.size());

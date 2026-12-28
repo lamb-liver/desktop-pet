@@ -57,7 +57,11 @@ void Companion::tap(int count) {
         }
         return;
     }
-    PetTouch zone = canClick() && (pack.hasPoses || !pack.characterZones.empty()) ? grabbedZone : PetTouch::Coat;
+    const bool shoe = grabbedZone == PetTouch::LeftShoe || grabbedZone == PetTouch::RightShoe;
+    const bool optionalReply = seat ? pack.hasClip(shoe ? "swing" : "seatpat") :
+        (shoe && pack.hasClip(touchReply(grabbedZone)));
+    const bool useZone = canClick() && (pack.hasPoses || !pack.characterZones.empty() || optionalReply);
+    PetTouch zone = useZone ? grabbedZone : PetTouch::Coat;
     if (emoteGlyph != "heart") {
         respond(tapGlyph(zone));
         if (!emoteGlyph.empty()) {
@@ -272,7 +276,9 @@ void Companion::updateHeldPose(double now) {
     speakHeld(now);
     double t = now - liftTime - Rules::kHeldPoseDelay;
     Vec v = dragMotion.velocity(now);
-    int level = lowPower() ? -1 : motion.sample(v, now, bodyScale()).value_or(-1);
+    const auto* wind = pack.clipSpec("wind");
+    int level = !wind || lowPower() || motionReduced() ? -1 : motion.sample(v, now, bodyScale()).value_or(-1);
+    if (level >= 0 && wind->windGroups == 1) level = 0;
     const bool suspended = pack.externalGrab || contactClock() || modernMotion();
     const double dt = suspended ? clampd(now - lastGrabUpdate, 0, 0.05) : 1.0 / 30.0;
     const bool stableWind = modernMotion() || contactClock();
@@ -293,26 +299,29 @@ void Companion::updateHeldPose(double now) {
         if (lowPower() || motionReduced()) { windGate = HeldVariantGate{}; level = -1; }
         else level = windGate.sample(level, now, !prevShown);
     }
-    if (t >= 0 && canClick() && pack.hasPoses) {
-        ClipHandle cHandle;
-        if (!pack.hasDragWind()) level = -1;
-        if (level >= 0) cHandle = pack.requestClip("wind");
-        else cHandle = pack.requestClip("wriggle");
+    if (t >= 0 && canClick() && pack.hasHeldClips()) {
+        const auto calm = pack.hasClip("wriggle") ? "wriggle" : "idle";
+        const int windPeriod = wind ? wind->windPeriod() : 1;
+        auto cHandle = pack.requestClip(level >= 0 ? "wind" : calm);
         if (!cHandle && stableWind && shown && heldClip(shown->spec.id)) {
             cHandle = shown;
-            level = shown->spec.id == "wind" ? shownIndex / 24 : -1;
+            level = shown->spec.id == "wind" ? shownIndex / windPeriod : -1;
         }
-        if (!cHandle) {
+        if (!cHandle && level >= 0) {
             level = -1;
-            cHandle = pack.requestClip("wriggle");
+            cHandle = pack.requestClip(calm);
         }
         if (cHandle) {
             const auto& c = *cHandle;
             const double f = pack.externalGrab ? t + 0.003 : std::min(t, 2.4) + std::max(0.0, t - 2.4) * 0.36;
-            const int period = level >= 0 ? 24 : c.spec.frames;
-            const int index = std::max(0, level) * 24 + int(std::fmod(f * c.spec.fps, period));
-            const bool entering = !shown || !heldClip(shown->spec.id);
-            const bool variant = (pack.externalGrab || stableWind) && shown && heldVariantChanged(shown->spec.id, shownIndex, c.spec.id, index);
+            auto phase = [&](const PackClipSpec& spec, int group) {
+                const int period = group >= 0 ? windPeriod : spec.frames;
+                return std::max(0, group) * period + int(std::fmod(f * spec.fps, period));
+            };
+            const int index = phase(c.spec, level);
+            const bool entering = !shown || (shown->spec.id != c.spec.id &&
+                (!heldClip(shown->spec.id) || c.spec.id == "idle"));
+            const bool variant = (pack.externalGrab || stableWind) && shown && heldVariantChanged(shown->spec.id, shownIndex, c.spec.id, index, windPeriod);
             // A delayed asynchronous clip must not interrupt the current blend.
             const bool waitForBlend = variant && stableWind && prevShown;
             if (!waitForBlend && (entering || variant)) {
@@ -344,10 +353,8 @@ void Companion::updateHeldPose(double now) {
             }
             if (!waitForBlend) setSample(cHandle, index, false);
             else if (shown) {
-                const int oldLevel = shown->spec.id == "wind" ? shownIndex / 24 : -1;
-                const int oldPeriod = oldLevel >= 0 ? 24 : shown->spec.frames;
-                const int oldIndex = std::max(0, oldLevel)*24 + int(std::fmod(f*shown->spec.fps, oldPeriod));
-                setSample(shown, oldIndex, false);
+                const int oldLevel = shown->spec.id == "wind" ? shownIndex / windPeriod : -1;
+                setSample(shown, phase(shown->spec, oldLevel), false);
             }
         }
     }

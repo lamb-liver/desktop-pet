@@ -13,8 +13,8 @@
 // behaviour scheduler without a windowing toolkit.
 
 inline bool heldClip(const std::string& id) { return id=="wriggle" || id=="wind"; }
-inline bool heldVariantChanged(const std::string& before, int beforeIndex, const std::string& after, int afterIndex) {
-    return heldClip(before) && heldClip(after) && (before!=after || (before=="wind" && beforeIndex/24!=afterIndex/24));
+inline bool heldVariantChanged(const std::string& before, int beforeIndex, const std::string& after, int afterIndex, int windPeriod) {
+    return heldClip(before) && heldClip(after) && (before!=after || (before=="wind" && beforeIndex/windPeriod!=afterIndex/windPeriod));
 }
 
 inline double smooth01(double u) {
@@ -206,7 +206,7 @@ struct BehaviorScheduler {
     double weight(const std::string& clip, int contacts, bool stretch, bool poses, bool tilt = false, bool twirl = false) const {
         if (clip == last || clip == prev || clip == older) return 0;
         if (clip == "stretch" && (!stretch || coolStretch > 0)) return 0;
-        if ((clip == "boot" || clip == "leftboot") && (!poses || coolBoot > 0)) return 0;
+        if ((clip == "boot" || clip == "leftboot") && coolBoot > 0) return 0;
         if ((clip == "nuzzle" || clip == "greeting") && (!poses || contacts < 3)) return 0;
         if (clip == "nuzzle" && coolNuzzle > 0) return 0;
         if (clip == "greeting" && coolGreet > 0) return 0;
