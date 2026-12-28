@@ -75,6 +75,7 @@ extension Companion3D {
         grabbedDialogue = hit.1
         curiosity.reset(5)
         motionResponse=FollowThrough()
+        heldVariantClock=HeldVariantClock()
         social.rest()
         if canRespond && pack.hasClip("wriggle") { pack.prefetch("wriggle") }
         if state != .action || activeClipID != "stretch" || now >= stretchGuardUntil {
@@ -154,6 +155,7 @@ extension Companion3D {
             followDisplay(next)
             dragMotion.begin(point,at:now)
             motionResponse=FollowThrough()
+            heldVariantClock=HeldVariantClock()
             let oldSize = panelSize
             adoptWidth(rememberedWidth(next))
             let scaled = Polish.rescaleGrab(.init(x: offset.x, y: offset.y,
@@ -178,7 +180,7 @@ extension Companion3D {
         updatePreview(now: now, pointer: lastPointer)
         speakHeld(now: now)
         if reduceMotionEnabled {
-            if pack.externalGrab { heldBlendStart = nil; view.endBlend() }
+            heldBlendStart = nil; heldVariantClock = HeldVariantClock(); view.endBlend()
             sway = DragSway()
             view.dragTiltDeg = 0
             return
@@ -187,7 +189,16 @@ extension Companion3D {
         // capture radius, the preview position or the release impulse.
         let t = now-liftTime-Rules.heldPoseDelay
         let v=dragMotion.velocity(at:now)
-        let level=effectiveLowPower ? nil : motionResponse.sample(v,time:now,scale:bodyScale)
+        let rawLevel=effectiveLowPower ? nil : motionResponse.sample(v,time:now,scale:bodyScale)
+        // Do not change the legacy unscaled replay. Every modern role shares the
+        // same stable variant selection, while sway still uses raw input.
+        let modern = pack.usesPoseGaitClock
+        let level: Int?
+        if effectiveLowPower { heldVariantClock=HeldVariantClock(); level=nil }
+        else {
+            let ready = view.prevImage == nil || heldBlendStart.map { now-$0 >= heldBlendDuration-1e-8 } != false
+            level = modern ? heldVariantClock.select(rawLevel,at:now,ready:ready) : rawLevel
+        }
         if t >= 0 && canRespond && pack.hasPoses {
             let wind = level != nil && pack.hasDragWind
             let name = wind ? "wind" : "wriggle"
@@ -198,7 +209,7 @@ extension Companion3D {
                 let old = view.sample
                 let switching = !CompanionSchedule.isHeldClip(old?.clip.spec.id ?? "")
                 let fromSeat = switching && ["perch","swing","seatpat","seattilt","sit"].contains(old?.clip.spec.id ?? "")
-                let variant = pack.externalGrab && old.map { CompanionSchedule.heldVariantChanged($0.clip.spec.id,$0.index,name,index) } == true
+                let variant = (pack.externalGrab || modern) && old.map { CompanionSchedule.heldVariantChanged($0.clip.spec.id,$0.index,name,index) } == true
                 if switching || variant {
                     if fromSeat {
                         // Seat to held is a large pose change. Cut, do not blend two bodies.
@@ -209,11 +220,26 @@ extension Companion3D {
                         view.previousSample = outgoing
                         view.prevImage = outgoing.map { $0.clip.images[$0.index] }
                         view.prevFlipX = outgoing?.flipped ?? false
-                        if pack.externalGrab { heldBlendStart = now; heldBlendDuration = variant ? 0.09 : 0.12 }
+                        if pack.externalGrab || modern {
+                            heldBlendStart = now
+                            if variant, let outgoing {
+                                let target=DisplaySample(clip:c,index:index,flipped:false)
+                                let difference=target.difference(from:outgoing,threshold:pack.manifest.alphaThreshold)
+                                // With widely separated body parts a long opacity
+                                // blend creates two silhouettes. Keep it brief.
+                                heldBlendDuration = difference > 0.22 ? 0.06 : 0.09
+                            } else {
+                                heldBlendDuration=0.12
+                                // Initial held transition may first be sampled
+                                // after its intended transition duration. Do
+                                // not restart the fade or lose the release bridge.
+                                heldBlendStart=now-min(0.12,max(0,t))
+                            }
+                        }
                     }
                 }
                 view.setFrameSample(DisplaySample(clip:c,index:index,flipped:false))
-                if pack.externalGrab {
+                if pack.externalGrab || modern {
                     if let start = heldBlendStart, view.prevImage != nil {
                         let u = max(0,min(1,(now-start)/heldBlendDuration))
                         if u < 1 { view.crossfadeAlpha = CGFloat(u*u*(3-2*u)) }
@@ -253,7 +279,7 @@ extension Companion3D {
             respond("♪",.systemTeal)
             dragged = false
             grabSpeech.end()
-            saveRecent()
+            saveRecent(at:seatApproach?.target.x)
             return
         }
         if dragged {
@@ -321,7 +347,8 @@ extension Companion3D {
         }
         let plan = DropPlan(cause:cause,height:height,scale:Double(bodyScale),
                             downward:downward,start:start,x:position.x,horizontal:horizontal,
-                            bounds:area.minX...max(area.minX,area.maxX-panel.frame.width))
+                            bounds:area.minX...max(area.minX,area.maxX-panel.frame.width),
+                            smoothDeparture:pack.usesPoseGaitClock)
         drop = plan
         facingLeft = false
         let rise = pack.clip("rise")
@@ -421,6 +448,29 @@ extension Companion3D {
         return measured > 0 ? measured : 50.6 * (pack.bodyScale.heightCm > 0 ? bodyScale : panel.frame.width / 144.0)
     }
 
+    // Authored acceleration/braking curve in a reference time domain.
+    // For another source duration the same normalized curve scales distance
+    // with duration, so instantaneous speed and the planned endpoint agree.
+    static func gaitReferenceDuration(_ id: String) -> Double {
+        id == "start" ? 1.6 : 1.2
+    }
+
+    func gaitDurationScale(_ id: String, spec: PackClipSpec) -> Double {
+        guard pack.usesPoseGaitClock, id == "start" || id == "stop" else { return 1 }
+        return max(0.001,spec.duration / Self.gaitReferenceDuration(id))
+    }
+
+    func gaitReferenceFrame(_ id: String, time: Double, spec: PackClipSpec) -> Double {
+        min(time,spec.duration) * 30 / gaitDurationScale(id,spec:spec)
+    }
+
+    func gaitSpan(_ id: String, left: Bool) -> CGFloat {
+        let ref: CGFloat = id == "start" ? 26/30 : 10/30
+        let asset = pack.hasRightGait && !left ? "right"+id : id
+        let ratio = pack.clipSpec(asset).map { gaitDurationScale(id,spec:$0) } ?? 1
+        return strideSpeed * ref * CGFloat(ratio)
+    }
+
     static func gaitTravel(_ clip: String, _ frame: Double) -> Double {
         let v = 0.19
         if clip == "start" {
@@ -436,11 +486,14 @@ extension Companion3D {
 
     func advanceGait(_ clip: String, in rect: CGRect) {
         let spec = (view.sample?.clip ?? pack.clip(clip)).spec
-        let f = min(clipTime, Double(spec.frames) / spec.fps) * 30.0
+        let t = pack.usesPoseGaitClock ?
+            CompanionSchedule.gaitTime(clipTime,fps:spec.fps,end:spec.duration,alignFrames:!effectiveLowPower) :
+            min(clipTime,spec.duration)
+        let f = gaitReferenceFrame(clip,time:t,spec:spec)
         let d = Self.gaitTravel(clip, f) - Self.gaitTravel(clip, gaitClipTime)
         gaitClipTime = f
         guard d > 0 else { return }
-        let ptPerUnit = strideSpeed / (0.19 * 30.0)
+        let ptPerUnit = strideSpeed / (0.19 * 30.0) * CGFloat(gaitDurationScale(clip,spec:spec))
         var dx = CGFloat(d) * ptPerUnit * (facingLeft ? -1 : 1)
         if let goal = walkGoal {
             let remaining = goal-position.x

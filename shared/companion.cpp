@@ -49,6 +49,29 @@ Companion::Playback Companion::playbackFor(const std::string& id) const {
     return {id, true};
 }
 
+double Companion::walkCycleSeconds() const {
+    if (genericGaitClock()) {
+        if (const auto* spec = pack.clipSpec(playbackFor("walk").id); spec && spec->fps > 0) {
+            const int frames = spec->loop && spec->frames % 2 == 0 ? spec->frames / 2 : spec->frames;
+            return std::max(.20, frames / spec->fps);
+        }
+    }
+    return Gait::halfSeconds;
+}
+
+double Companion::gaitTransitionScale(const std::string& clip, bool left) const {
+    if (!genericGaitClock()) return 1.;
+    const auto id = !left && pack.hasRightGait() ? "right" + clip : clip;
+    if (const auto* spec = pack.clipSpec(id); spec && spec->fps > 0 && spec->frames > 0)
+        return (spec->frames / spec->fps) / (clip == "start" ? 1.6 : 1.2);
+    return 1.;
+}
+
+double Companion::nominalWalkTransitions(bool left) const {
+    return strideSpeed() * (26 * gaitTransitionScale("start", left) +
+                            10 * gaitTransitionScale("stop", left)) / 30.;
+}
+
 double Companion::strideSpeed() const {
     const auto* profile = contactClock();
     if (profile) return profile->speed * panelW() / pack.manifest.frameWidth;
@@ -69,6 +92,7 @@ void Companion::enterState(PetState next, const std::string& clip, double now, i
     if (next != PetState::Falling && next != PetState::Landing) drop.reset();
     if (next != PetState::Walk && next != PetState::StartWalk && next != PetState::StopWalk) walkGoal.reset();
     if (next != PetState::Hopping) hop.reset();
+    if (next != PetState::SitDown) seatApproach.reset();
     const auto playback = playbackFor(clip);
     const auto& asset = playback.id;
     const bool flip = playback.flip;

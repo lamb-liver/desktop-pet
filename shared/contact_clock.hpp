@@ -43,6 +43,11 @@ struct Turn {
 inline int frame(double seconds, double rate = fps) {
     return int(std::floor((seconds + std::min(.003, .1 / rate)) * rate));
 }
+// Use the same source samples as frame selection; finish at the exact deadline.
+inline double quantizedTime(double t, double rate, double deadline) {
+    if (t >= deadline - 1e-8) return deadline;
+    return std::min(deadline, frame(t, rate) / rate);
+}
 inline bool late(int index) { return index % halfCycle >= firstLateFrame; }
 
 // Keep touchdown at walking cadence. As the braking distances taper off,
@@ -93,10 +98,11 @@ struct Plan {
     double span, total, start;
 };
 inline Plan plan(const Profile* p, double speed, double scale, double requested,
-                 double available, bool left) {
-    const double stride = speed * halfSeconds;
-    const double start = speed * 26 / 30;
-    const double fixed = p ? start + p->braking(10, left) * scale : speed * 36 / 30;
+                 double available, bool left, double cycleSeconds = halfSeconds,
+                 double startScale = 1., double stopScale = 1.) {
+    const double stride = speed * cycleSeconds;
+    const double start = speed * 26 / 30 * startScale;
+    const double fixed = p ? start + p->braking(10, left) * scale : start + speed * 10 / 30 * stopScale;
     const int count = int(std::max(0., std::round((requested-fixed)/stride)));
     const int cycles = std::min(count, int(std::max(0., std::floor((available-fixed)/stride))));
     return {cycles, stride * cycles, fixed + stride * cycles, start};

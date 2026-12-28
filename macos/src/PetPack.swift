@@ -324,6 +324,10 @@ final class PetPack {
     private(set) var builtInPoses = false
     var specCount: Int { snapshots.count }
     var declaredClipIDs: [String] { snapshots.keys.sorted() }
+    func clipSpec(_ id: String) -> PackClipSpec? { snapshots[id]?.spec }
+    // Legacy packs without a measured body/pace retain their historical clock.
+    // New actors opt in from their own metadata, never from a name or clip count.
+    var usesPoseGaitClock: Bool { bodyScale.heightCm > 0 || walkSourceSpeedPxPerSecond > 0 }
     var hasRightGait: Bool { hasClip("rightstart") && hasClip("rightwalk") && hasClip("rightstop") }
     var hasDragWind: Bool { snapshots["wind"]?.spec.frames == 240 }
     func hasClip(_ id: String) -> Bool { snapshots[id] != nil }

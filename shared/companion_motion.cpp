@@ -20,6 +20,7 @@ void Companion::dropToFloor(double now, DropCause cause, double downward, double
     walkGoal.reset();
     drop.reset();
     seat.reset();
+    seatApproach.reset();
     visit.reset();
     hop.reset();
     insideShelf = false;
@@ -43,6 +44,8 @@ void Companion::dropToFloor(double now, DropCause cause, double downward, double
     }
     DropPlan plan(cause, height, bodyScale(), downward, start, position.x, horizontal, area.minX(),
                   std::max(area.minX(), area.maxX() - panelW()));
+    plan.relaxedDeparture = modernMotion() && cause == DropCause::Departure &&
+        height > 360 * clampd(bodyScale(), .75, 1.5) && start >= 24;
     drop = plan;
     facingLeft = false;
     const LoadedClip& rise = pack.clip("rise");
@@ -107,7 +110,15 @@ bool Companion::tryPerch(Pt point, std::optional<unsigned long long> expected, c
     if (!target) return false;
     if (expected && *expected != target->id) return false;
     if (shownSupport && (shownSupport->id != target->id || std::abs(shownSupport->box.maxY() - target->box.maxY()) > 6)) return false;
-    if (!land(target->box, target->x)) return false;
+    auto placement = layout(screen.visible).land(target->box, target->x);
+    if (!placement) return false;
+    seatApproach.reset();
+    const double distance = hypot2(position.x-placement->frame.x, position.y-placement->frame.y) / panelUnit(screen);
+    if (modernMotion() && dragged && !motionReduced() && distance > 28) {
+        seatApproach = DesktopLayout::SeatApproach{position, screen.key,
+            clampd(.12 + (distance-28)/1700., .12, .18)};
+        insideShelf = false;
+    } else placeOnSill(*placement);
     double now = host->uptime();
     seat = Seat{target->id, (target->x - target->box.minX()) / target->box.w};
     nextSwing = companionRnd(1.2, 2.8);
@@ -127,7 +138,18 @@ bool Companion::trackSeat(double now) {
     if (!seat) { dropToFloor(now, DropCause::LostSupport); return false; }
     auto follow = layout(screen.visible).follow(DesktopLayout::visibleWindows(host->windows()), *seat);
     if (follow.placement) {
-        placeOnSill(*follow.placement);
+        if (seatApproach && invalidSeatSince >= 0 && seatApproach->compatible(*follow.placement, screen.key)) {
+            seatApproach->from = position;
+            seatApproach->startedAt = clipTime;
+        }
+        if (seatApproach && state == PetState::SitDown &&
+            seatApproach->compatible(*follow.placement, screen.key) &&
+            clipTime-seatApproach->startedAt < seatApproach->duration) {
+            placeOnSill(seatApproach->at(*follow.placement, clipTime));
+        } else {
+            seatApproach.reset();
+            placeOnSill(*follow.placement);
+        }
         trackedWindow = follow.box;
         invalidSeatSince = -1;
         return true;
@@ -159,7 +181,7 @@ void Companion::startVisit(std::pair<unsigned long long, Pt> planned, const Rect
 
 void Companion::launch(const Rect& area, double now) {
     auto goal = visitTarget(area);
-    if (!goal || !visit || std::abs(goal->x - position.x) > strideSpeed() * 36 / 30 + 5) { rest(now); return; }
+    if (!goal || !visit || std::abs(goal->x - position.x) > nominalWalkTransitions(goal->x < position.x) + 5) { rest(now); return; }
     if (goal->y - position.y <= 4 && std::abs(goal->x - position.x) < 4) {
         if (!tryPerch(visit->second, visit->first, nullptr, std::nullopt)) rest(now);
         return;
@@ -199,7 +221,7 @@ bool Companion::planWalk(double x, const Rect& area, double now) {
     double right = std::max(area.minX(), area.maxX() - panelW());
     double goal = clampd(x, area.minX(), right);
     double delta = goal - position.x;
-    double minimumWalk = strideSpeed() * (26 + 10) / 30 + 2;
+    double minimumWalk = nominalWalkTransitions(delta < 0) + 2;
     if (std::abs(delta) < minimumWalk) return false;
     bool wantLeft = delta < 0;
     if (walking() && wantLeft != facingLeft) {
@@ -219,7 +241,8 @@ bool Companion::planWalk(double x, const Rect& area, double now) {
     cancelPendingTurn();
     const double edges = facingLeft ? position.x - area.minX() : right - position.x;
     const auto plan = Gait::plan(contactClock(), strideSpeed(), panelW()/pack.manifest.frameWidth,
-                                 std::abs(delta), edges, facingLeft);
+                                 std::abs(delta), edges, facingLeft, walkCycleSeconds(),
+                                 gaitTransitionScale("start", facingLeft), gaitTransitionScale("stop", facingLeft));
     const double sign = facingLeft ? -1 : 1;
     walkCycles = plan.cycles;
     walkGoal = position.x + sign * plan.total;
@@ -236,12 +259,12 @@ void Companion::chooseTarget(const Rect& area) {
     double reach = std::min(area.w * 0.6, strideSpeed() * companionRnd(3, 7));
     double left = position.x - area.minX();
     double right = area.maxX() - panelW() - position.x;
-    double minimumWalk = strideSpeed() * 36 / 30 + 2;
     std::vector<std::pair<double, double>> dirs;
-    if (left >= minimumWalk) dirs.push_back({-1, left});
-    if (right >= minimumWalk) dirs.push_back({1, right});
+    if (left >= nominalWalkTransitions(true) + 2) dirs.push_back({-1, left});
+    if (right >= nominalWalkTransitions(false) + 2) dirs.push_back({1, right});
     if (dirs.empty()) { stateTimeLeft = 5; return; }
     auto direction = dirs[companionRng() % dirs.size()];
+    double minimumWalk = nominalWalkTransitions(direction.first < 0) + 2;
     double length = companionRnd(minimumWalk, std::max(minimumWalk, std::min(reach, direction.second)));
     if (!planWalk(position.x + direction.first * length, area, host->uptime())) stateTimeLeft = 3;
 }
@@ -255,10 +278,17 @@ void Companion::rest(double now) {
 
 void Companion::advanceGait(const std::string& clip, const Rect& area) {
     const LoadedClip& specClip = shown ? *shown : pack.clip(clip);
-    double f = std::min(clipTime, double(specClip.spec.frames) / specClip.spec.fps) * 30.0;
+    const double duration = double(specClip.spec.frames) / specClip.spec.fps;
+    double f = std::min(clipTime, duration) * 30.0;
+    if (genericGaitClock()) f = Gait::quantizedTime(clipTime, specClip.spec.fps, duration) * 30.;
     const auto* profile = contactClock();
-    double d = Gait::displacement(profile, clip, f, facingLeft) -
-               Gait::displacement(profile, clip, gaitClipTime, facingLeft);
+    // Normalize the existing acceleration/braking curve to the actual asset
+    // duration, without changing calibrated or legacy pack timing.
+    auto displacement = [&](double t) {
+        const double scale = genericGaitClock() ? duration / (clip == "start" ? 1.6 : 1.2) : 1.;
+        return Gait::displacement(profile, clip, t / scale, facingLeft) * scale;
+    };
+    double d = displacement(f) - displacement(gaitClipTime);
     gaitClipTime = f;
     if (d <= 0) return;
     double ptPerUnit = strideSpeed() / (0.19 * 30.0);

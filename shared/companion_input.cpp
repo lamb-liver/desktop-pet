@@ -98,7 +98,7 @@ void Companion::trigger(const std::string& clipID) {
         if (state != PetState::StopWalk) enterState(PetState::StopWalk, "stop", now);
         return;
     }
-    if (drop || state == PetState::Rising) {
+    if (seatApproach || drop || state == PetState::Rising) {
         queuedAction = clipID;
         return;
     }
@@ -220,6 +220,8 @@ void Companion::drag(Pt p) {
         }
         if (pack.externalGrab || contactClock() || sway.grip) sway = DragSway{};
         lastGrabUpdate = now;
+        windGate = HeldVariantGate{};
+        if (modernMotion() || contactClock()) motion = FollowThrough{};
         liftTime = fromSeat ? now - Rules::kHeldPoseDelay : now;
         singleTapUntil = 0;
         queuedAction.reset();
@@ -231,13 +233,18 @@ void Companion::drag(Pt p) {
     life.noteInteraction();
     visit.reset();
     seat.reset();
+    seatApproach.reset();
     queuedAction.reset();
     invalidSeatSince = -1;
     insideShelf = false;
     auto screens = host->screens();
     const auto* next = DesktopLayout::screenAt(screens, p);
     bool crossed = next && (next->key != screen.key || panelUnit(*next) != panelUnit(screen));
-    if (crossed) screen = *next;
+    if (crossed) {
+        screen = *next;
+        windGate = HeldVariantGate{};
+        if (modernMotion() || contactClock()) motion = FollowThrough{};
+    }
     const auto placement = DesktopLayout::drag(p, {held->x, held->y, grabPanelW, grabPanelH},
                                                crossed, screen.visible, panelW(), panelH());
     held = Pt{placement.anchor.x, placement.anchor.y};
@@ -266,9 +273,35 @@ void Companion::updateHeldPose(double now) {
     double t = now - liftTime - Rules::kHeldPoseDelay;
     Vec v = dragMotion.velocity(now);
     int level = lowPower() ? -1 : motion.sample(v, now, bodyScale()).value_or(-1);
+    const bool suspended = pack.externalGrab || contactClock() || modernMotion();
+    const double dt = suspended ? clampd(now - lastGrabUpdate, 0, 0.05) : 1.0 / 30.0;
+    const bool stableWind = modernMotion() || contactClock();
+    const double fadeDt = stableWind ? std::max(0., now-lastGrabUpdate) : dt;
+    if (stableWind && fadeDt > .3) windGate = HeldVariantGate{};
+    lastGrabUpdate = now;
+    auto advanceFade = [&] {
+        if (!prevShown) return;
+        crossfadeElapsed += fadeDt;
+        if (crossfadeDuration <= 0 || crossfadeElapsed >= crossfadeDuration) { prevShown = nullptr; crossfade = 1; }
+        else {
+            double u = crossfadeElapsed / crossfadeDuration;
+            crossfade = u*u*(3-2*u);
+        }
+    };
+    if (stableWind) advanceFade();
+    if (stableWind) {
+        if (lowPower() || motionReduced()) { windGate = HeldVariantGate{}; level = -1; }
+        else level = windGate.sample(level, now, !prevShown);
+    }
     if (t >= 0 && canClick() && pack.hasPoses) {
         ClipHandle cHandle;
-        if (level >= 0 && pack.hasDragWind()) cHandle = pack.requestClip("wind");
+        if (!pack.hasDragWind()) level = -1;
+        if (level >= 0) cHandle = pack.requestClip("wind");
+        else cHandle = pack.requestClip("wriggle");
+        if (!cHandle && stableWind && shown && heldClip(shown->spec.id)) {
+            cHandle = shown;
+            level = shown->spec.id == "wind" ? shownIndex / 24 : -1;
+        }
         if (!cHandle) {
             level = -1;
             cHandle = pack.requestClip("wriggle");
@@ -279,8 +312,10 @@ void Companion::updateHeldPose(double now) {
             const int period = level >= 0 ? 24 : c.spec.frames;
             const int index = std::max(0, level) * 24 + int(std::fmod(f * c.spec.fps, period));
             const bool entering = !shown || !heldClip(shown->spec.id);
-            const bool variant = pack.externalGrab && shown && heldVariantChanged(shown->spec.id, shownIndex, c.spec.id, index);
-            if (entering || variant) {
+            const bool variant = (pack.externalGrab || stableWind) && shown && heldVariantChanged(shown->spec.id, shownIndex, c.spec.id, index);
+            // A delayed asynchronous clip must not interrupt the current blend.
+            const bool waitForBlend = variant && stableWind && prevShown;
+            if (!waitForBlend && (entering || variant)) {
                 // Do not restart for ordinary phase changes. Reversal during a blend
                 // starts from the dominant held sample, not two mixed silhouettes.
                 if (!(variant && prevShown && heldClip(prevShown->spec.id) && crossfade < 0.5)) {
@@ -291,21 +326,33 @@ void Companion::updateHeldPose(double now) {
                 crossfade = 0;
                 crossfadeElapsed = 0;
                 crossfadeDuration = motionReduced() ? 0 : (variant ? 0.09 : 0.12);
+                if (crossfadeDuration <= 0) {
+                    prevShown.reset(); crossfade = 1; crossfadeElapsed = 0;
+                } else if (variant && stableWind) {
+                    // For widely separated silhouettes use only a brief fade,
+                    // rather than a hard cut or a long double-body blend.
+                    int different = 0, either = 0;
+                    for (int y=0; y<32; ++y) for (int x=0; x<32; ++x) {
+                        double nx=(x+.5)/32., ny=(y+.5)/32.;
+                        bool a=shown->alpha(shownIndex,nx,ny,shownFlip)>.1;
+                        bool b=c.alpha(index,nx,ny,false)>.1;
+                        either += a || b; different += a != b;
+                    }
+                    if (either == 0 || double(different)/either > .22)
+                        crossfadeDuration = .06;
+                }
             }
-            setSample(cHandle, index, false);
+            if (!waitForBlend) setSample(cHandle, index, false);
+            else if (shown) {
+                const int oldLevel = shown->spec.id == "wind" ? shownIndex / 24 : -1;
+                const int oldPeriod = oldLevel >= 0 ? 24 : shown->spec.frames;
+                const int oldIndex = std::max(0, oldLevel)*24 + int(std::fmod(f*shown->spec.fps, oldPeriod));
+                setSample(shown, oldIndex, false);
+            }
         }
     }
-    const bool suspended = pack.externalGrab || contactClock();
-    const double dt = suspended ? clampd(now - lastGrabUpdate, 0, 0.05) : 1.0 / 30.0;
-    lastGrabUpdate = now;
-    if (prevShown) {
-        crossfadeElapsed += dt;
-        if (crossfadeDuration <= 0 || crossfadeElapsed >= crossfadeDuration) { prevShown = nullptr; crossfade = 1; }
-        else {
-            double u = crossfadeElapsed / crossfadeDuration;
-            crossfade = u * u * (3 - 2 * u);
-        }
-    }
+    if (!stableWind) advanceFade();
+
     double clearance = position.y - floorOrigin(screen.visible);
     double freedom = clampd(clearance / 32, 0, 1);
     if (suspended && motionReduced()) sway = DragSway{};
@@ -321,7 +368,7 @@ void Companion::release(int clicks, Pt p) {
     auto shownPreview = preview;
     if (p.x != lastPointer.x || p.y != lastPointer.y) drag(p);
     // Calibrated release poses are bound to exact samples, never a blended image.
-    if (dragged && pack.externalGrab && shown && prevShown && heldClip(shown->spec.id) && heldClip(prevShown->spec.id)) {
+    if (dragged && (pack.externalGrab || modernMotion() || contactClock()) && shown && prevShown && heldClip(shown->spec.id) && heldClip(prevShown->spec.id)) {
         if (crossfade < .5) setSample(prevShown, prevIndex, prevFlip);
         prevShown.reset();
         crossfade = 1;

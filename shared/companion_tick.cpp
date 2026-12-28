@@ -62,7 +62,7 @@ void Companion::tick() {
     const auto& clip = *clipHandle;
     const bool cruising = state == PetState::Walk && walkGoal;
     const bool sync = cruising && contactClock();
-    const double travelTime = std::max(.20, walkCycles * Gait::halfSeconds);
+    const double travelTime = std::max(.20, walkCycles * walkCycleSeconds());
     Gait::Step step{};
     if (sync) {
         step = Gait::advance(*contactClock(), walkElapsed, dt, walkCycles, facingLeft);
@@ -237,7 +237,13 @@ void Companion::tick() {
     case PetState::Landing: advanceDrop(area, now); break;
     case PetState::SitDown:
         if (!trackSeat(now)) return;
-        if (finished) {
+        if (!seatApproach && invalidSeatSince < 0 && queuedAction) {
+            auto req = *queuedAction;
+            queuedAction.reset();
+            trigger(req);
+            break;
+        }
+        if (finished && !seatApproach) {
             enterState(PetState::Perched, "perch", now);
             speak("perch");
         }
@@ -333,7 +339,9 @@ void Companion::tick() {
         if (sync) walkSpeed = strideSpeed();
         walkElapsed = clipTime;
         double travel = sync ? step.distance * panelW() / pack.manifest.frameWidth
-                             : walkSpan * (walkElapsed / travelTime);
+                             : walkSpan * ((genericGaitClock()
+                                 ? Gait::quantizedTime(walkElapsed, clip.spec.fps, travelTime)
+                                 : walkElapsed) / travelTime);
         double x = clampd(walkOrigin + sign * travel, area.minX(), area.maxX() - panelW());
         if (x != position.x) {
             position.x = x;
@@ -343,7 +351,7 @@ void Companion::tick() {
             enterState(PetState::StopWalk, "stop", now);
             break;
         }
-        const int walkCyclesDone = int(walkElapsed / 0.6);
+        const int walkCyclesDone = int(walkElapsed / walkCycleSeconds());
         int cyclesLeft = std::max(0, walkCycles - walkCyclesDone);
         if (!deferredWalk && !midWalkPaused && !visit && walkCyclesDone >= 1 && cyclesLeft >= 1 &&
             companionRnd(0, 1) < midWalkPauseChance(life.mood, walkCyclesDone, cyclesLeft) * dt * 1.8) {

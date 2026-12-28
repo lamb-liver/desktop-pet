@@ -43,6 +43,7 @@ struct DropPlan {
     double accelerationTime = 0, cruiseTime = 0, brakeTime = 0;
     double startPose = 31, airPose = 0, contactPose = 0, deepestPose = 0, compression = 0, recovery = 0;
     double startX = 0, drift = 0;
+    bool relaxedDeparture = false;
     double flightTime() const { return accelerationTime + cruiseTime + brakeTime; }
     double contactTime() const { return std::max(flightTime(), startPose < 12 ? 0.39 : 0); }
     double duration() const { return contactTime() + compression + recovery; }
@@ -101,6 +102,13 @@ struct DropPlan {
     }
     double pose(double t) const {
         if (t < contactTime()) {
+            if (relaxedDeparture) {
+                const double reach = std::min(.28, contactTime() * .32);
+                const double extend = contactTime() - reach;
+                const double ready = std::max(contactPose + 1, std::min(startPose, 29.));
+                if (t < extend) return mix(startPose, ready, t / std::max(.001, extend));
+                return mix(ready, contactPose, (t - extend) / std::max(.001, reach));
+            }
             if (contactPose > 29 && startPose >= 12) return mix(startPose, contactPose, t / std::max(0.001, contactTime()));
             bool seated = startPose < 12;
             double tuckTime = std::min(contactTime() * (seated ? 0.80 : 0.52), seated ? 0.18 : 0.24);
@@ -150,6 +158,23 @@ struct SillHop {
         double pose = t < prepare ? 31 - 10 * std::sin(3.141592653589793 * t / prepare)
                                   : 31 - 12 * std::sin(3.141592653589793 * phase) + 4 * phase;
         return std::min(frames - 1, std::max(0, int(std::lround(pose * (frames - 1) / 35.0))));
+    }
+};
+
+// Confirm sustained wind direction/strength changes while retaining absolute
+// animation phase. A prior blend must complete before accepting another group.
+struct HeldVariantGate {
+    int selected = -1, candidate = -1;
+    bool pending = false, accepted = false;
+    double since = 0, changed = 0;
+    int sample(int raw, double now, bool ready) {
+        if (raw == selected) { pending = false; return selected; }
+        if (!pending || candidate != raw) { candidate = raw; since = now; pending = true; }
+        if (ready && now-since >= .05-1e-8 &&
+            (!accepted || now-changed >= .11-1e-8)) {
+            selected = candidate; changed = now; pending = false; accepted = true;
+        }
+        return selected;
     }
 };
 

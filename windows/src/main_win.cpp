@@ -68,7 +68,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     app.mutex = mutex;
     app.recoverEvent = recover;
     app.pet.platform = Safety::Platform::Windows;
-    app.pet.useContactClock = bundled;
+    app.pet.useContactClock = true;
     app.quitAfter = quitAfter;
     app.hintCheck = hintCheck;
     app.start = mono();

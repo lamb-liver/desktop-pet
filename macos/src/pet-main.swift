@@ -64,6 +64,7 @@ final class Companion3D: NSObject, NSApplicationDelegate {
     var curiosity=Curiosity()
 
     var motionResponse=FollowThrough()
+    var heldVariantClock=HeldVariantClock()
 
     var approaching: CGPoint?
 
@@ -203,6 +204,7 @@ final class Companion3D: NSObject, NSApplicationDelegate {
     var nextVisitAt: Double = 0
 
     var drop: DropPlan?
+    var seatApproach: SeatApproach?
 
     var dragMotion = DragMotion()
 
@@ -223,7 +225,7 @@ final class Companion3D: NSObject, NSApplicationDelegate {
     var seat: (id: CGWindowID, fraction: CGFloat)? {
         didSet {
             if oldValue?.id != seat?.id { stayOnSill = false; settingsWindow?.updateLevel() }
-            if seat == nil { view.insideShelf = false }
+            if seat == nil { view.insideShelf = false; seatApproach = nil }
             if oldValue?.id != seat?.id && closePanel?.isVisible == true { positionCloseButton() }
         }
     }
@@ -283,6 +285,7 @@ final class Companion3D: NSObject, NSApplicationDelegate {
     var walkElapsed = 0.0
 
     var walkSpan: CGFloat = 0
+    var walkHalfSeconds = 0.6
 
     var walkOrigin: CGFloat = 0
 

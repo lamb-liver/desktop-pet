@@ -69,6 +69,15 @@ enum CompanionSchedule {
         return remaining <= frameTolerance ? period + remaining : max(frameInterval, remaining)
     }
 
+    // Root movement and bitmap selection share the same presentation clock.
+    // Retain elapsed time for behavior/deadlines; quantize only the spatial sample.
+    static func gaitTime(_ time: Double, fps: Double, end: Double, alignFrames: Bool) -> Double {
+        guard fps > 0, end > 0 else { return 0 }
+        if time >= end - 1e-8 { return end }
+        let tolerance = alignFrames ? min(frameTolerance, 0.1 / fps) : 0
+        return min(end, max(0, floor((time + tolerance) * fps) / fps))
+    }
+
     static func sample(_ clip: PackClipSpec, time: Double, phase: Int, stretchLimit: Int?,
                        alignFrames: Bool = false) -> (index: Int, finished: Bool) {
         // Stretch holds the last usable frame for 320 ms and then runs backwards.

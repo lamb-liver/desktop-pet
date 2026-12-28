@@ -131,6 +131,29 @@ func characterPackChecks() throws {
 
     let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("dereqina-packfw-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: root) }
+    // Exercise the actual third actor and a copy with deliberately different
+    // acceleration/braking FPS (no image bytes or anchors are modified).
+    let packFolder = packRoot.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("packs")
+    let remi = try PetPack(rootURL:packFolder.appendingPathComponent("remielle-shadow-pool"))
+    verifyWalkClock(remi,strictCruise:false)
+    let varied = root.appendingPathComponent("variable-cadence")
+    try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
+    try FileManager.default.copyItem(at:packFolder.appendingPathComponent("phoenix-fantasy"),to:varied)
+    for url in [varied.appendingPathComponent("manifest.json"),varied.appendingPathComponent("Extras/manifest.json")] where FileManager.default.fileExists(atPath:url.path) {
+        var obj=try JSONSerialization.jsonObject(with:Data(contentsOf:url)) as! [String:Any]
+        var clips=obj["clips"] as! [[String:Any]]
+        for i in clips.indices {
+            let id=clips[i]["id"] as? String ?? ""
+            if id == "start" || id == "rightstart" { clips[i]["fps"]=12 }
+            if id == "stop" || id == "rightstop" { clips[i]["fps"]=24 }
+        }
+        obj["clips"]=clips
+        try JSONSerialization.data(withJSONObject:obj).write(to:url)
+    }
+    let changedCadence=try PetPack(rootURL:varied)
+    check(changedCadence.clipSpec("rightstart")?.fps == 12 && changedCadence.clipSpec("rightstop")?.fps == 24,"variable pack cadence")
+    verifyWalkClock(changedCadence,strictCruise:false)
+    try FileManager.default.removeItem(at:varied)
     let square = root.appendingPathComponent("square")
     try writePack(square, w: 24, h: 32, character: """
     {"id":"squarecat","name":"方塊貓","version":"1","zones":[

@@ -79,7 +79,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     app.pet.platform = Safety::Platform::Linux;
-    app.pet.useContactClock = packOverride.empty() && extrasOverride.empty() && !getenv("DEREQINA_PACK");
+    app.pet.useContactClock = true;
     app.pet.loadPrefs(configDir() + "/settings.json");
     app.pet.loadDialoguePreferences();
     if (app.pet.packFallbackNotice) {

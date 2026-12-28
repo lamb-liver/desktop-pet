@@ -83,6 +83,7 @@ extension Companion3D {
         guard origin.y + sz.height*0.88 <= area.maxY, origin.y >= area.minY - 6 else { return false }
         view.insideShelf = y < box.maxY - 0.5
         if screen != disp {
+            seatApproach=nil
             followDisplay(disp)
             adoptWidth(ptWidth)
         }
@@ -154,7 +155,18 @@ extension Companion3D {
             guard shown.id == target.id, abs(shown.box.maxY-target.box.maxY) <= 6 else { return false }
         }
         let id = target.id, box = target.box, x = target.x
+        let from = panel.frame.origin
+        let originalScreen = screen
         guard land(on:box,x:x) else { return false }
+        // Keep the existing snap acceptance and final seat anchor. For a large
+        // manual drag from the same display, ease the panel over the first few
+        // frames of the unchanged settle animation rather than teleporting.
+        if dragged, pointer != nil, originalScreen == screen, pack.usesPoseGaitClock,
+           !reduceMotionEnabled, !effectiveLowPower, let approach=SeatApproach(from:from,to:position) {
+            seatApproach=approach
+            position=from
+            panel.setFrameOrigin(from)
+        }
         view.dragTiltDeg = 0
         let now = PetRuntime.uptime()
         seat = (id, (x - box.minX) / box.width)
@@ -170,6 +182,14 @@ extension Companion3D {
         enterState(.sitDown, clip: "sit", now: now)
         syncMenu()
         return true
+    }
+
+    func advanceSeatApproach(dt: Double) {
+        guard var approach=seatApproach, let display=screen, seat != nil else { seatApproach=nil; return }
+        if reduceMotionEnabled || effectiveLowPower { position=approach.target; seatApproach=nil; panel.setFrameOrigin(alignedOrigin(position,on:display)); return }
+        position=approach.advance(dt)
+        panel.setFrameOrigin(alignedOrigin(position,on:display))
+        seatApproach = approach.finished ? nil : approach
     }
 
     // A missing sample is only evidence within a continuous observation period.

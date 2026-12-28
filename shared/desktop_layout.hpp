@@ -22,6 +22,24 @@ struct Support {
 namespace DesktopLayout {
 using Windows = std::vector<std::pair<unsigned long long, Rect>>;
 struct Placement { Rect frame; bool inside; };
+struct SeatApproach {
+    Rect from;
+    std::string screen;
+    double duration;
+    double startedAt = 0;
+    bool compatible(const Placement& target, const std::string& key) const {
+        return screen == key && from.w == target.frame.w && from.h == target.frame.h;
+    }
+    Placement at(const Placement& target, double time) const {
+        const double t = clampd((time-startedAt) / duration, 0, 1);
+        if (t >= 1) return target;
+        const double u = t*t*(3-2*t);
+        Rect frame = target.frame;
+        frame.x = from.x + (frame.x-from.x)*u;
+        frame.y = from.y + (frame.y-from.y)*u;
+        return {frame, false};
+    }
+};
 struct Follow { std::optional<Placement> placement; Rect box; double grace; };
 
 inline Windows visibleWindows(const std::vector<ActivityWindow>& snapshot) {

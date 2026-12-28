@@ -47,6 +47,7 @@ enum DropCause: String { case release, departure, lostSupport, interrupted }
 
 struct DropPlan {
     let cause: DropCause
+    let lateDepartureBend: Bool
     let height, initialSpeed, topSpeed, gravity, accelerationTime, cruiseTime, brakeTime: Double
     let startPose, airPose, contactPose, deepestPose, compression, recovery: Double
     private var flightTime: Double { accelerationTime + cruiseTime + brakeTime }
@@ -60,10 +61,11 @@ struct DropPlan {
     var duration: Double { contactTime + compression + recovery }
 
     init(cause: DropCause, height h: Double, scale: Double, downward: Double, start: Double, x: CGFloat = 0, horizontal: CGFloat = 0,
-         bounds: ClosedRange<CGFloat> = 0...0) {
+         bounds: ClosedRange<CGFloat> = 0...0, smoothDeparture: Bool = false) {
         self.cause = cause
         height = max(0,h)
         let size = max(0.75,min(1.5,scale))
+        lateDepartureBend = smoothDeparture && cause == .departure && height > 360 * size && start >= 24
         let strength = min(1,sqrt(height/(420 * size)))
         let factor = sqrt(size)
         // Impart only recent downward momentum. Upward throws do not
@@ -133,6 +135,16 @@ struct DropPlan {
         }
         func mix(_ a:Double,_ b:Double,_ u:Double) -> Double { a+(b-a)*ease(u) }
         if t < contactTime {
+            if lateDepartureBend {
+                // A long step off a window is not the same as being dropped.
+                // Keep a relaxed, nearly extended posture while airborne, and
+                // prepare the knees just before the actual floor contact.
+                let preparation = min(0.28, contactTime * 0.32)
+                let airTime = max(0.001, contactTime - preparation)
+                let relaxed = max(contactPose + 1, min(startPose, 29))
+                if t < airTime { return mix(startPose, relaxed, t / airTime) }
+                return mix(relaxed, contactPose, (t-airTime)/max(0.001,preparation))
+            }
             if contactPose > 29 && startPose >= 12 {
                 return mix(startPose,contactPose,t/max(0.001,contactTime))
             }
@@ -307,4 +319,48 @@ struct SocialState {
         let blink = phase.truncatingRemainder(dividingBy:3.65)
         return (blink > 3.51 ? 45 : 0) + 9*(2+Int((gazeY*2).rounded())) + 4+Int((gazeX*4).rounded())
     }
+}
+
+// Stabilize the *selection*, not the physical velocity/sway or animation phase.
+// nil denotes hanging. A candidate must persist and the previous accepted
+// variant gets time to finish its short visual transition before replacement.
+struct HeldVariantClock {
+    private var accepted = -1
+    private var pending = -1
+    private var since: Double = 0
+    private var changed: Double = -.infinity
+    private var previousTime: Double?
+    mutating func select(_ requested: Int?, at now: Double, ready: Bool = true) -> Int? {
+        if let previousTime, now < previousTime || now - previousTime > 0.3 { self = Self() }
+        previousTime = now
+        let candidate = requested ?? -1
+        if candidate != pending { pending = candidate; since = now }
+        if ready, pending != accepted, now - since >= 0.05 - 1e-8, now - changed >= 0.11 - 1e-8 {
+            accepted = pending; changed = now
+        }
+        return accepted < 0 ? nil : accepted
+    }
+}
+
+// The latest validated support remains the target. Keep true screen coordinates
+// for hit-testing during the transition, and never animate beyond the support.
+struct SeatApproach {
+    let start: CGPoint
+    var target: CGPoint
+    let duration: Double
+    private(set) var elapsed = 0.0
+    init?(from: CGPoint, to: CGPoint) {
+        let distance = hypot(to.x-from.x,to.y-from.y)
+        guard distance > 28 else { return nil }
+        start = from; target = to
+        duration = min(0.18, max(0.12, Double(distance/900)))
+    }
+    mutating func advance(_ dt: Double) -> CGPoint {
+        elapsed = min(duration, elapsed + max(0, dt))
+        let u = elapsed/duration
+        let eased = CGFloat(u*u*(3-2*u))
+        return CGPoint(x:start.x+(target.x-start.x)*eased,
+                       y:start.y+(target.y-start.y)*eased)
+    }
+    var finished: Bool { elapsed >= duration }
 }

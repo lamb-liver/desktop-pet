@@ -92,7 +92,7 @@ extension Companion3D {
         autonomousAction = next == .action && autonomous
         activeClipID = id
         clipTime = (next == .stopWalk || next == .action) ? Double(targetFrame.index)/c.spec.fps : 0
-        gaitClipTime = clipTime*30
+        gaitClipTime = (id == "start" || id == "stop") ? gaitReferenceFrame(id,time:clipTime,spec:c.spec) : clipTime*30
         phaseOffset = targetFrame.index
         frameIndex = phaseOffset
         pack.setActiveClip(asset)
@@ -124,17 +124,21 @@ extension Companion3D {
         }
     }
 
-    private var walkDuration: Double { max(0.20, Double(walkCycles) * 0.6) }
+    private var walkDuration: Double { max(0.20, Double(walkCycles) * walkHalfSeconds) }
 
-    var stopDistance: CGFloat { strideSpeed * 10/30 }
+    var stopDistance: CGFloat { pack.usesPoseGaitClock ? gaitSpan("stop",left:facingLeft) : strideSpeed * 10/30 }
 
-    var minimumWalk: CGFloat { strideSpeed * (26+10)/30 + 2 }
+    var minimumWalk: CGFloat {
+        guard pack.usesPoseGaitClock else { return strideSpeed * (26+10)/30 + 2 }
+        return max(gaitSpan("start",left:true)+gaitSpan("stop",left:true),
+                   gaitSpan("start",left:false)+gaitSpan("stop",left:false)) + 2
+    }
 
     func beginStopWalk(now: Double) {
         guard state == .startWalk || state == .walk else { return }
         if state == .startWalk {
             let spec = pack.clip(playbackID("start")).spec
-            let f = min(clipTime, Double(spec.frames) / max(1, spec.fps)) * 30.0
+            let f = gaitReferenceFrame("start",time:clipTime,spec:spec)
             let t = max(0, f - 14)
             let fraction = t <= 0 ? 0.08 : (t <= 16 ? min(1, t / 16) : 1)
             walkSpeed = Double(strideSpeed) * fraction
@@ -173,16 +177,20 @@ extension Companion3D {
         deferredWalk = nil
         turnDelay.cancel()
         walkSpeed = 0
-        let stride = strideSpeed*0.6
+        let spec = pack.clipSpec(playbackID("walk"))
+        walkHalfSeconds = pack.usesPoseGaitClock ?
+            (spec.map { Double(max(1,$0.frames/2))/max(1,$0.fps) } ?? 0.6) : 0.6
+        let stride = strideSpeed*CGFloat(walkHalfSeconds)
         let edges = facingLeft ? position.x-area.minX : right-position.x
-        let fixed = strideSpeed*36/30
+        let startSpan = pack.usesPoseGaitClock ? gaitSpan("start",left:wantLeft) : strideSpeed*26/30
+        let fixed = pack.usesPoseGaitClock ? startSpan + gaitSpan("stop",left:wantLeft) : strideSpeed*36/30
         let count = Int(max(0,((abs(delta)-fixed)/stride).rounded()))
         walkCycles = min(count,Int(max(0,((edges-fixed)/stride).rounded(.down))))
         let sign:CGFloat=facingLeft ? -1 : 1
         walkGoal = position.x + sign*(fixed+stride*CGFloat(walkCycles))
         walkElapsed=0
         walkSpan=stride*CGFloat(walkCycles)
-        walkOrigin=position.x+sign*strideSpeed*26/30
+        walkOrigin=position.x+sign*startSpan
         // The 15 fps walk loop was authored at this speed.
         enterState(.startWalk,clip:"start",now:now)
         return true
@@ -426,6 +434,7 @@ extension Companion3D {
         if held == nil && handleCursor(cursor, now: now, dt: dt) { return }
         guard let rect = screen?.visibleFrame else { return }
         advanceState(in: rect, now: now, dt: dt, clip: clip, finished: finished)
+        if seat != nil && invalidSeatSince == nil && held == nil { advanceSeatApproach(dt:dt) }
     }
 
     private func advancePlayback(dt: Double) -> (LoadedClip, Bool) {
@@ -646,7 +655,7 @@ extension Companion3D {
         case .startWalk:
             advanceGait("start", in: rect)
             let startSpec = clip.spec
-            let startF = min(clipTime, startSpec.duration) * 30.0
+            let startF = gaitReferenceFrame("start",time:clipTime,spec:startSpec)
             let startT = max(0, startF - 14)
             walkSpeed = Double(strideSpeed) * (startT <= 0 ? 0.08 : (startT <= 16 ? min(1, startT / 16) : 1))
             if finished {
@@ -689,7 +698,10 @@ extension Companion3D {
             }
             let sign: CGFloat = facingLeft ? -1 : 1
             walkElapsed = clipTime
-            position.x = walkOrigin + sign * walkSpan * CGFloat(walkElapsed / walkDuration)
+            let travel = pack.usesPoseGaitClock ?
+                CompanionSchedule.gaitTime(walkElapsed,fps:clip.spec.fps,end:walkDuration,alignFrames:!effectiveLowPower) :
+                walkElapsed
+            position.x = walkOrigin + sign * walkSpan * CGFloat(travel / walkDuration)
             position.x=max(rect.minX,min(rect.maxX-panel.frame.width,position.x))
             panel.setFrameOrigin(screen.map { alignedOrigin(position, on: $0) } ?? position)
             if walkElapsed >= walkDuration - 1e-8 {

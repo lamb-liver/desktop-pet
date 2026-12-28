@@ -97,6 +97,10 @@ public:
         const auto& spec=it->second->spec;
         return spec.frames==frames && spec.loop==loop && spec.fps==15;
     }
+    const PackClipSpec* clipSpec(const std::string& id) const {
+        auto it = snapshots.find(id);
+        return it == snapshots.end() ? nullptr : &it->second->spec;
+    }
     bool hasRightGait() const { return hasClip("rightstart") && hasClip("rightwalk") && hasClip("rightstop"); }
     bool hasClip(const std::string& id) const { return snapshots.count(id) != 0; }
     std::string clipSourceDigest(const std::vector<std::string>& ids) const;

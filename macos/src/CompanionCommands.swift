@@ -345,7 +345,7 @@ extension Companion3D {
     }
 
     var sizeBusy:Bool {
-        inDescent || hop != nil || held != nil || state.walking
+        inDescent || hop != nil || seatApproach != nil || held != nil || state.walking
     }
 
     func saveSizes() {

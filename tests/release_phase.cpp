@@ -1,5 +1,6 @@
 #include <set>
 #include "companion.hpp"
+#include "gait_profiles.hpp"
 #include "energy.hpp"
 #include "motion.hpp"
 #include "physics.hpp"
@@ -100,6 +101,253 @@ int main(int argc, char** argv) {
             done(false, {}, "offline");
         }
     };
+        // Production contact-clock and interaction regression on each actual pack.
+        {
+            // An arbitrary future 24 fps asset and different transition
+            // duration uses a proportionate distance budget, not stock frames.
+            auto futurePlan=Gait::plan(nullptr,120,1,400,900,true,.75,1.5,.5);
+            if (std::abs(futurePlan.start-156)>1e-7 ||
+                std::abs(futurePlan.total-(futurePlan.span+176))>1e-7 ||
+                Gait::quantizedTime(.041,24,.75)!=1./24 ||
+                Gait::quantizedTime(.025,24,.75)!=0. ||
+                Gait::quantizedTime(.75,24,.75)!=.75)
+                return fail("future-pack gait duration");
+            HeldVariantGate gate;
+            if (gate.sample(2,0,true)!=-1 || gate.sample(2,.033,true)!=-1 ||
+                gate.sample(2,.066,true)!=2) return fail("wind entry confirmation");
+            if (gate.sample(8,.08,true)!=2 || gate.sample(8,.15,true)!=2 ||
+                gate.sample(8,.21,false)!=2 || gate.sample(8,.22,true)!=8)
+                return fail("wind dwell and in-flight blend guard");
+            for (int i=0;i<12;++i)
+                if (gate.sample(i%2 ? 3 : 4,.23+i*.025,true)!=8)
+                    return fail("rapid wind alternation accepted");
+            if (gate.sample(-1,.6,true)!=8 || gate.sample(-1,.66,true)!=-1)
+                return fail("wind stop confirmation");
+
+            Companion natural;
+            StubHost h;
+            if (!natural.loadPack(pack, extras)) return fail("natural motion pack");
+            natural.useContactClock=true;
+            // The fixture may be invoked directly on an external root; choose
+            // exactly the same profile resolver used by normal pack activation.
+            natural.packGait=Gait::resolve(natural.pack, natural.pack.characterId=="dereqina");
+            natural.host=&h; natural.start(h.now);
+            natural.approachCursor=false;
+            natural.nextLifeAt=natural.nextVisitAt=1e9;
+            natural.lifeEnabled=false;
+            const double eps=1e-6;
+            int stable=0;
+            for (int size : {144,216}) for (int hz : {30,60}) for (int dir : {-1,1}) {
+                natural.widthPt=size;
+                natural.position={700,natural.floorOrigin(natural.screen.visible),natural.panelW(),natural.panelH()};
+                natural.enterState(PetState::Idle,"idle",h.now);
+                natural.previousTime=h.now;
+                natural.facingLeft=dir<0;
+                if (!natural.planWalk(700+dir*420,natural.screen.visible,h.now)) return fail("natural gait plan");
+                const double goal=*natural.walkGoal;
+                natural.midWalkPaused=true;
+                int ticks=0;
+                while (natural.walking() && ++ticks < 1400) {
+                    const auto before=natural.shown;
+                    const int index=natural.shownIndex;
+                    const double x=natural.position.x;
+                    h.now+=1./hz;
+                    natural.tick();
+                    if (natural.shown==before && natural.shownIndex==index) {
+                        ++stable;
+                        if (std::abs(natural.position.x-x)>eps) {
+                            std::fprintf(stderr,"same-frame movement %s %d size=%d hz=%d dir=%d: %.9f\n",
+                                before->spec.id.c_str(),index,size,hz,dir,natural.position.x-x);
+                            return fail("pose moved without a new source sample");
+                        }
+                    }
+                }
+                if (ticks>=1400 || std::abs(natural.position.x-goal)>eps) {
+                    std::fprintf(stderr,"gait final %s size=%d hz=%d dir=%d ticks=%d x=%.8f goal=%.8f state=%d\n",
+                        natural.pack.characterId.c_str(),size,hz,dir,ticks,natural.position.x,goal,int(natural.state));
+                    return fail("natural gait final travel");
+                }
+            }
+            if (!stable) return fail("no duplicate-pose samples tested");
+
+            // Exercise the real wind images and controller with repeated
+            // reversals, sustained motion, then a stop. The accepted group's
+            // phase must follow the same absolute clock and a live fade cannot
+            // be restarted. Pin clips here; asynchronous cold loading has its
+            // own existing regressions.
+            natural.widthPt=144;
+            natural.position={650,400,natural.panelW(),natural.panelH()};
+            natural.enterState(PetState::Idle,"idle",h.now);
+            const auto wind=natural.pack.acquire("wind");
+            const auto wriggle=natural.pack.acquire("wriggle");
+            if (wind->spec.id!="wind" || wriggle->spec.id!="wriggle") return fail("natural wind images");
+            Pt grip{natural.position.midX(),natural.position.midY()};
+            natural.grab(grip);
+            int switches=0, fades=0, briefFades=0;
+            double lastSwitch=-1e9;
+            bool sawWind=false, sawWriggleAfter=false;
+            auto group=[&]() { return natural.shown && natural.shown->spec.id=="wind" ? natural.shownIndex/24 :
+                natural.shown && natural.shown->spec.id=="wriggle" ? -1 : -2; };
+            auto update=[&](Pt pointer) {
+                const int before=group();
+                const double beforeFade=natural.crossfadeElapsed;
+                const auto previous=natural.prevShown;
+                h.now+=1./30;
+                natural.drag(pointer);
+                natural.tick();
+                int after=group();
+                if (after>=-1 && before>=-1 && after!=before) {
+                    ++switches;
+                    if (h.now-lastSwitch<.11-1e-7 || !natural.prevShown) return false;
+                    lastSwitch=h.now;
+                    // Check the actual outgoing and incoming silhouette masks,
+                    // not a role name or synthetic fixture.
+                    int different=0,either=0;
+                    for (int y=0;y<32;++y) for (int x=0;x<32;++x) {
+                        double nx=(x+.5)/32.,ny=(y+.5)/32.;
+                        bool a=natural.prevShown->alpha(natural.prevIndex,nx,ny,natural.prevFlip)>.1;
+                        bool b=natural.shown->alpha(natural.shownIndex,nx,ny,natural.shownFlip)>.1;
+                        either+=a||b; different+=a!=b;
+                    }
+                    const double duration=either==0 || double(different)/either>.22 ? .06 : .09;
+                    if (std::abs(natural.crossfadeDuration-duration)>1e-7) return false;
+                    if (duration==.06) ++briefFades;
+                }
+                if (previous && natural.prevShown &&
+                    beforeFade + 1./30 < natural.crossfadeDuration-1e-7 &&
+                    natural.crossfadeElapsed+1e-7<beforeFade) return false;
+                if (natural.prevShown && after>=-1 && before!=after) ++fades;
+                if (after>=0) sawWind=true;
+                if (sawWind && after==-1) sawWriggleAfter=true;
+                if (after>=-1) {
+                    double t=h.now-natural.liftTime-Rules::kHeldPoseDelay;
+                    double f=natural.pack.externalGrab ? t+.003 : std::min(t,2.4)+std::max(0.,t-2.4)*.36;
+                    int period=after>=0 ? 24 : wriggle->spec.frames;
+                    int index=std::max(after,0)*24+int(std::fmod(f*natural.shown->spec.fps,period));
+                    if (natural.shownIndex!=index) return false;
+                }
+                return true;
+            };
+            for (int i=0;i<75;++i) {
+                // Alternating large velocity, then steady right and left
+                // drags are intentionally within one display.
+                double x= i<24 ? grip.x+((i%2)?140:-140) :
+                    i<48 ? grip.x-140+(i-24)*25 : grip.x+435-(i-48)*22;
+                if (!update({x,grip.y+((i%6<3)?22:-22)})) return fail("held variant timing or phase");
+            }
+            double stopX=grip.x-137;
+            for (int i=0;i<30;++i)
+                if (!update({stopX,grip.y})) return fail("held wind stopping timing or phase");
+            if (!sawWind || !sawWriggleAfter || switches==0 || switches>30)
+                return fail("wind switching/stopping coverage");
+            natural.release(1,{stopX,grip.y});
+            std::printf("PASS real held sweep: %d variant changes; %d guarded fades (%d brief)\n",switches,fades,briefFades);
+
+            // Verify the pure interpolation retains exact frame/anchor and
+            // never marks the shelf before contact.
+            DesktopLayout::Placement target{{450,600,144,156},true};
+            DesktopLayout::SeatApproach approach{{420,475,144,156},"0",.18};
+            auto begin=approach.at(target,0), middle=approach.at(target,.09), end=approach.at(target,.18);
+            if (!(begin.frame==approach.from) || begin.inside || middle.inside ||
+                std::abs(middle.frame.y-537.5)>eps || !(end.frame==target.frame) || !end.inside)
+                return fail("seat approach contact timing");
+
+            // A release whose sole touches the sill but whose hip is far
+            // above it should approach smoothly, preserve exact settle frames
+            // and end at the validated seat anchor. A small release remains immediate.
+            natural.widthPt=216;
+            ActivityWindow wide;
+            wide.pid=4; wide.id=97; wide.bounds={200,360,900,280};
+            wide.onScreen=true; wide.layer=0;
+            h.wins={wide};
+            natural.enterState(PetState::Idle,"idle",h.now);
+            const double anchor=650;
+            natural.position={anchor-natural.panelW()*natural.pack.manifest.sitXFrac,
+                640-natural.panelH()*natural.pack.manifest.footYFrac,natural.panelW(),natural.panelH()};
+            auto expected=natural.layout(natural.screen.visible).land(wide.bounds,anchor);
+            if (!expected) return fail("large seat expected placement");
+            const Rect unsnapped=natural.position;
+            natural.dragged=true;
+            natural.setSample(wriggle,3,false);
+            if (!natural.tryPerch(natural.sitPoint(),std::nullopt,nullptr,Pt{anchor,640}) ||
+                !natural.seatApproach || !(natural.position==unsnapped) ||
+                natural.state!=PetState::SitDown) return fail("large sill release teleported");
+            natural.dragged=false;
+            natural.previousTime=h.now;
+            h.now+=1./30; natural.tick();
+            if (!(natural.position.y<unsnapped.y && natural.position.y>expected->frame.y) ||
+                natural.insideShelf) return fail("large sill not approaching");
+            for (int i=0;i<8;++i) {h.now+=1./30; natural.tick();}
+            if (natural.seatApproach || !(natural.position==expected->frame))
+                return fail("large sill final validated anchor");
+            natural.enterState(PetState::Idle,"idle",h.now);
+            natural.seat.reset();
+            natural.position=expected->frame;
+            natural.dragged=true;
+            natural.setSample(wriggle,3,false);
+            if (!natural.tryPerch(natural.sitPoint(),std::nullopt,nullptr,Pt{anchor,640}) ||
+                natural.seatApproach || !(natural.position==expected->frame))
+                return fail("small sill release changed");
+            natural.dragged=false;
+
+            // Regrab cancels an approach only after crossing the actual drag threshold.
+            auto beginApproach=[&]() {
+                natural.seat.reset();
+                natural.enterState(PetState::Idle,"idle",h.now);
+                natural.position=unsnapped;
+                natural.dragged=true;
+                natural.setSample(wriggle,3,false);
+                bool ok=natural.tryPerch(natural.sitPoint(),std::nullopt,nullptr,Pt{anchor,640});
+                natural.dragged=false;
+                natural.previousTime=h.now;
+                return ok && natural.seatApproach.has_value();
+            };
+            if (!beginApproach()) return fail("regrab approach setup");
+            Pt hold{natural.position.midX(),natural.position.midY()};
+            natural.grab(hold);
+            h.now+=1./30; natural.tick();
+            if (!natural.seatApproach || !(natural.position==unsnapped)) return fail("stationary regrab moved");
+            natural.drag({hold.x+30,hold.y+45});
+            if (natural.seatApproach || natural.seat) return fail("regrab retained stale seat");
+            natural.release(1,{hold.x+30,hold.y+45});
+            if (!beginApproach()) return fail("lost support setup");
+            h.wins.clear();
+            h.now+=1./30; natural.tick();
+            if (!(natural.position==unsnapped)) return fail("moved toward invalid support");
+            for (int i=0;i<12;++i) {h.now+=1./30; natural.tick();}
+            if (natural.seatApproach || natural.seat || !natural.drop ||
+                natural.drop->cause!=DropCause::LostSupport) return fail("support deletion not routed to floor");
+            h.wins={wide};
+            if (!beginApproach()) return fail("safety setup");
+            natural.applyProtection(true,h.now,true);
+            if (natural.seatApproach || natural.seat || h.visible) return fail("hidden approach not cancelled");
+            natural.applyProtection(false,h.now,true);
+            if (!h.visible || !natural.drop || natural.seat) return fail("restored approach retained stale anchor");
+            h.wins.clear();
+
+            natural.widthPt=216;
+            natural.position={480,700,natural.panelW(),natural.panelH()};
+            natural.enterState(PetState::Idle,"idle",h.now);
+            natural.setSample(natural.pack.acquire("rise"),31,false);
+            natural.dropToFloor(h.now,DropCause::Departure);
+            if (!natural.drop || !natural.drop->relaxedDeparture) return fail("high departure not selected");
+            auto plan=*natural.drop;
+            if (plan.pose(.2*plan.contactTime())<28 || std::abs(plan.pose(plan.contactTime())-plan.contactPose)>eps ||
+                plan.pose(plan.contactTime()+plan.compression)>plan.contactPose ||
+                std::abs(plan.remaining(plan.contactTime()))>eps)
+                return fail("high departure contact pose");
+            natural.position.y=natural.floorOrigin(natural.screen.visible)+100;
+            natural.setSample(natural.pack.acquire("rise"),31,false);
+            natural.dropToFloor(h.now,DropCause::Departure);
+            if (!natural.drop || natural.drop->relaxedDeparture) return fail("low departure altered");
+            natural.position.y=700;
+            natural.setSample(natural.pack.acquire("rise"),31,false);
+            natural.dropToFloor(h.now,DropCause::Release);
+            if (!natural.drop || natural.drop->relaxedDeparture) return fail("manual release altered");
+
+            std::printf("PASS natural motion %s: %d unchanged-pose ticks, timed gate, seat and departure\n",
+                natural.pack.characterId.c_str(), stable);
+        }
         Companion seat;
         StubHost seatHost;
         if (!seat.loadPack(pack, extras)) return fail("perch speech pack");

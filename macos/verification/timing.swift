@@ -83,18 +83,61 @@ check(CompanionSchedule.heldVariantChanged("wind",20,"wind",7*24+20),"wind direc
 check(!CompanionSchedule.heldVariantChanged("wind",20,"wind",21),"same direction phase does not restart blend")
 check(CompanionSchedule.heldVariantChanged("wind",20,"wriggle",20),"wind to wriggle transition")
 print("PASS suspended grip, reversal, timing, inverse mask and release")
+// Modern held variants must not switch on alternating noisy input, and a
+// stable direction must become visible promptly without resetting phase.
+do {
+    var gate=HeldVariantClock()
+    check(gate.select(nil,at:0)==nil,"initial suspension")
+    for i in 1...20 {
+        check(gate.select(i % 2 == 0 ? 1 : 2,at:Double(i)/30)==nil,"debounce noisy variant")
+    }
+    let start=21.0/30
+    check(gate.select(4,at:start)==nil,"candidate first sample")
+    check(gate.select(4,at:start+0.04)==nil,"require stable candidate")
+    check(gate.select(4,at:start+0.06)==4,"stable direction accepted")
+    check(gate.select(7,at:start+0.07)==4,"do not immediately replace")
+    check(gate.select(7,at:start+0.13)==4,"minimum variant hold")
+    check(gate.select(7,at:start+0.18,ready:false)==4,"unfinished blend cannot restart")
+    check(gate.select(7,at:start+0.19)==7,"next stable direction")
+
+    check(gate.select(nil,at:start+0.22)==7,"brief pause retains direction")
+    check(gate.select(nil,at:start+0.30)==nil,"stable suspension")
+}
+do {
+    check(CompanionSchedule.gaitTime(0.02,fps:24,end:1,alignFrames:true)==0,"non-15 fps pack retains first sample")
+    check(abs(CompanionSchedule.gaitTime(0.043,fps:24,end:1,alignFrames:true)-1.0/24)<1e-9,"non-15 fps uses its own source cadence")
+    let start=CGPoint(x:10,y:20),end=CGPoint(x:90,y:180)
+    check(SeatApproach(from:start,to:CGPoint(x:15,y:20)) == nil,"small seat retains original direct placement")
+    var approach=SeatApproach(from:start,to:end)!
+    var last=start
+    for _ in 0..<6 {
+        let point=approach.advance(1.0/30)
+        check(point.x>=last.x && point.y>=last.y && point.x<=end.x && point.y<=end.y,"bounded monotonic seat transition")
+        last=point
+    }
+    check(last==end && approach.finished,"exact seat anchor")
+    let plan=DropPlan(cause:.departure,height:800,scale:1,downward:0,start:31,smoothDeparture:true)
+    check(plan.lateDepartureBend && plan.pose(at:plan.contactTime*0.5)>28,"high departure relaxed in air")
+    check(abs(plan.pose(at:plan.contactTime)-plan.contactPose)<0.00001,"touchdown exact pose")
+    check(plan.pose(at:plan.contactTime+plan.compression)<plan.contactPose,"contact absorbs weight")
+    let low=DropPlan(cause:.departure,height:80,scale:1,downward:0,start:31,smoothDeparture:true)
+    let manual=DropPlan(cause:.release,height:800,scale:1,downward:0,start:31,smoothDeparture:true)
+    check(!low.lateDepartureBend && !manual.lateDepartureBend,"legacy low/manual drop timing")
+}
+print("PASS stabilized wind variant, seat easing and contact-aligned high departure")
+
 
 // Exercise the controller, not only the frame sampler. A deliberately slow
 // clock is separate from the power policy, which stops autonomous walking.
-func verifyWalkClock(_ pack: PetPack) {
+func verifyWalkClock(_ pack: PetPack, strictCruise: Bool = true) {
     let saved = p.pack, mode = p.mode, uptime = PetRuntime.uptime
     defer {
         PetRuntime.uptime = uptime
-        p.pack = saved
+        p.installPack(saved!,persist:false)
         p.setMode(mode)
         resetPose()
     }
-    p.pack = pack
+    p.installPack(pack,persist:false)
     p.setMode(.free)
     var now = uptime()
     PetRuntime.uptime = { now }
@@ -105,19 +148,24 @@ func verifyWalkClock(_ pack: PetPack) {
                 let origin = p.position.x, sign: CGFloat = left ? -1 : 1
                 p.facingLeft = left
                 p.previousTime = now
-                check(p.planWalk(to:origin + sign * p.strideSpeed * 2.4, in:area, now:now), "walk clock plan")
+                check(p.planWalk(to:origin + sign * p.strideSpeed * (strictCruise ? 2.4 : 2.1), in:area, now:now), "walk clock plan")
                 let goal = p.walkGoal!
                 let start = now
                 var steps = 0, braked = false
                 for n in 1...200 {
                     let previous = p.position.x, before = p.state
+                    let beforePose=p.view.sample
                     let jitter = [0.0,-0.002,0.001,0.002][n % 4]
                     now = start + Double(n)/Double(rate) + jitter
                     p.tick()
                     check((p.position.x - previous)*sign >= -1e-6, "no backwards correction")
                     if p.state == .walk {
                         check(abs(p.walkElapsed-p.clipTime) < 1e-8, "single clock for pose and travel")
-                        if rate == 30 { check(p.frameIndex == steps / 2, "even cruise under jitter") }
+                        if rate == 30 && strictCruise { check(p.frameIndex == steps / 2, "even cruise under jitter") }
+                        if pack.usesPoseGaitClock, before == .walk, let old=beforePose, let new=p.view.sample,
+                           old.clip.spec.id==new.clip.spec.id && old.index==new.index {
+                            check(abs(p.position.x-previous)<1e-6,"held image cannot slide its contact frame")
+                        }
                         steps += 1
                     }
                     if before == .walk && p.state == .stopWalk {

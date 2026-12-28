@@ -84,6 +84,7 @@ struct Companion {
     Pt grabStart, lastPointer;
     DragMotion dragMotion;
     FollowThrough motion;
+    HeldVariantGate windGate;
     double liftTime = 0, dragTilt = 0, lastGrabUpdate = 0;
     LandingSquash squash;
     DragSway sway;
@@ -99,6 +100,7 @@ struct Companion {
     std::optional<DropPlan> drop;
     std::optional<SillHop> hop;
     std::optional<Seat> seat;
+    std::optional<DesktopLayout::SeatApproach> seatApproach;
     Rect trackedWindow;
     double standAt = 0, nextSwing = 2.2, nextSeattilt = 0, invalidSeatSince = -1;
     bool insideShelf = false;
@@ -204,6 +206,13 @@ struct Companion {
     const Gait::Profile* packGait = nullptr;
     bool useContactClock = false;
     const Gait::Profile* contactClock() const { return useContactClock ? packGait : nullptr; }
+    bool modernMotion() const {
+        return useContactClock && (pack.manifest.body.heightCm > 0 || pack.manifest.walkSourceSpeedPxPerSecond > 0);
+    }
+    bool genericGaitClock() const { return modernMotion() && !packGait; }
+    double walkCycleSeconds() const;
+    double gaitTransitionScale(const std::string& clip, bool left) const;
+    double nominalWalkTransitions(bool left) const;
     ClipHandle shown, prevShown;
     int shownIndex = 0, prevIndex = 0;
     bool shownFlip = false, prevFlip = false;

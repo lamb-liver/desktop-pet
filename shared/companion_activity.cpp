@@ -14,6 +14,11 @@
 #include "companion_rng.hpp"
 
 void Companion::cancelInteraction() {
+    if (seatApproach) {
+        seatApproach.reset();
+        seat.reset();
+        insideShelf = false;
+    }
     held.reset();
     dragged = false;
     pendingClicks = 0;

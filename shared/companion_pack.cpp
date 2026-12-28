@@ -222,12 +222,14 @@ void Companion::activatePack(PetPack& next, std::string path, std::string id, st
     releaseBridge.reset();
     releasePose={};
     queuedAction.reset();
-    visit.reset(); seat.reset(); walkGoal.reset(); deferredWalk.reset();
+    visit.reset(); seat.reset(); seatApproach.reset(); walkGoal.reset(); deferredWalk.reset();
     drop.reset(); hop.reset(); stayOnSill = false;
     preview.reset(); sillGuide.reset(); insideShelf = false;
     grabSpeech.end(); midWalkPaused = false;
     held.reset(); dragged = false; pendingClicks = 0; emoteGlyph.clear();
     sway = DragSway{};
+    windGate = HeldVariantGate{};
+    motion = FollowThrough{};
     dragTilt = 0;
     lastDrawnIndex = -1;
     pack.adopt(next);
