@@ -3,6 +3,7 @@
 #include "json.hpp"
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <cstdlib>
 #include <random>
 #include <sstream>
@@ -123,14 +124,29 @@ bool hoyolabCredentials(const std::string& id, const std::string& token, std::st
 
 static std::optional<int> jsonInt(const Json* v) {
     if (!v) return std::nullopt;
-    if (v->type == Json::NUM) return int(v->n);
+    if (v->type == Json::NUM) {
+        if (!std::isfinite(v->n) || std::trunc(v->n) != v->n ||
+            v->n < std::numeric_limits<int>::min() || v->n > std::numeric_limits<int>::max()) return std::nullopt;
+        return int(v->n);
+    }
     if (v->type == Json::STR) {
-        try { return std::stoi(v->s); } catch (...) { return std::nullopt; }
+        try {
+            size_t used = 0;
+            const int n = std::stoi(v->s, &used);
+            if (used == v->s.size()) return n;
+        } catch (...) {}
     }
     return std::nullopt;
 }
 
+std::string hoyolabHttpError(long status) {
+    if (status >= 200 && status <= 299) return {};
+    if (status == 401) return "登入憑證無效或已過期，請重新連動 HoYoLAB。";
+    return "HoYoLAB 連線錯誤（HTTP " + std::to_string(status) + "）。請稍後重試。";
+}
+
 bool parseZZZNote(const std::string& json, ZZZNote& note, std::string& error) {
+    if (json.size() > 1024u * 1024) { error = "回應格式無法解析。"; return false; }
     Json root;
     try { root = parseJson(json); } catch (...) { error = "回應格式無法解析。"; return false; }
     int code = jsonInt(root.get("retcode")).value_or(-1);
@@ -138,7 +154,7 @@ bool parseZZZNote(const std::string& json, ZZZNote& note, std::string& error) {
         if (code == -100 || code == 10001 || code == -101) error = "登入憑證無效或已過期，請重新複製 ltuid_v2 與 ltoken_v2。";
         else if (code == 10102) error = "HoYoLAB 的即時便箋未公開，請到 HoYoLAB 戰績頁開啟「實時便箋」。";
         else if (code == -10001 || code == 10002 || code == -10002) error = "找不到這個 UID 的絕區零角色，請確認 UID 與伺服器。";
-        else error = "HoYoLAB 回傳錯誤 " + std::to_string(code) + "：" + root.str("message");
+        else error = "HoYoLAB 回傳錯誤（" + std::to_string(code) + "）。請稍後重試。";
         return false;
     }
     auto* data = root.get("data");

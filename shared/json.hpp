@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <map>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -16,7 +17,10 @@ struct Json {
     std::vector<Json> a;
     std::map<std::string, Json> o;
 
-    int asInt(int d = 0) const { return type == NUM ? int(n) : d; }
+    int asInt(int d = 0) const {
+        return type == NUM && std::isfinite(n) && std::trunc(n) == n &&
+               n >= std::numeric_limits<int>::min() && n <= std::numeric_limits<int>::max() ? int(n) : d;
+    }
     const Json* get(const std::string& k) const {
         auto it = o.find(k);
         return it == o.end() ? nullptr : &it->second;
@@ -29,7 +33,10 @@ struct Json {
         auto* v = get(k);
         return v && v->type == NUM ? v->n : d;
     }
-    int integer(const std::string& k, int d = 0) const { return int(num(k, d)); }
+    int integer(const std::string& k, int d = 0) const {
+        auto* v = get(k);
+        return v ? v->asInt(d) : d;
+    }
     bool flag(const std::string& k, bool d = false) const {
         auto* v = get(k);
         return v && v->type == BOOL ? v->b : d;
@@ -47,35 +54,36 @@ class JsonParser {
     void expect(char c) {
         if (take() != c) throw std::runtime_error("json");
     }
-    Json parseValue() {
+    Json parseValue(unsigned depth = 0) {
+        if (depth > 64) throw std::runtime_error("json nesting limit");
         char c = peek();
-        if (c == '{') return parseObj();
-        if (c == '[') return parseArr();
+        if (c == '{') return parseObj(depth + 1);
+        if (c == '[') return parseArr(depth + 1);
         if (c == '"') return parseStr();
         if (c == 't' || c == 'f') return parseBool();
         if (c == 'n') { parseNull(); Json j; return j; }
         return parseNum();
     }
-    Json parseObj() {
+    Json parseObj(unsigned depth) {
         expect('{');
         Json j; j.type = Json::OBJ;
         if (peek() == '}') { take(); return j; }
         for (;;) {
             Json k = parseStr();
             expect(':');
-            j.o[k.s] = parseValue();
+            j.o[k.s] = parseValue(depth);
             char c = take();
             if (c == '}') break;
             if (c != ',') throw std::runtime_error("json");
         }
         return j;
     }
-    Json parseArr() {
+    Json parseArr(unsigned depth) {
         expect('[');
         Json j; j.type = Json::ARR;
         if (peek() == ']') { take(); return j; }
         for (;;) {
-            j.a.push_back(parseValue());
+            j.a.push_back(parseValue(depth));
             char c = take();
             if (c == ']') break;
             if (c != ',') throw std::runtime_error("json");
@@ -143,7 +151,9 @@ class JsonParser {
         while (i < t.size() && (std::isdigit(static_cast<unsigned char>(t[i])) || t[i] == '.' || t[i] == 'e' || t[i] == 'E' || t[i] == '+' || t[i] == '-')) ++i;
         if (start == i) throw std::runtime_error("json");
         Json j; j.type = Json::NUM;
-        j.n = std::strtod(t.c_str() + start, nullptr);
+        char* end = nullptr;
+        j.n = std::strtod(t.c_str() + start, &end);
+        if (end != t.c_str() + i || !std::isfinite(j.n)) throw std::runtime_error("json number");
         return j;
     }
 public:

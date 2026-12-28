@@ -1,5 +1,6 @@
 #include "../../shared/companion.hpp"
 #include "../../shared/energy.hpp"
+#include "../../shared/json.hpp"
 #include "../../shared/motion.hpp"
 #include "../../shared/physics.hpp"
 #include "../../shared/pack.hpp"
@@ -68,6 +69,25 @@ int main(int argc, char** argv) {
         note.current != 80 || note.max != 240) {
         return fail("parse note");
     }
+    if (parseZZZNote(R"({"retcode":321,"message":"private-test-value"})", note, err) ||
+        err.find("private-test-value") != std::string::npos ||
+        !hoyolabHttpError(200).empty() || hoyolabHttpError(302).empty() ||
+        hoyolabHttpError(401).find("憑證") == std::string::npos)
+        return fail("HTTP status and redacted server error");
+    for (const auto& malformed : {std::string(R"({"retcode":0,"data":{"energy":{"progress":{"current":1e99,"max":240}}}})"),
+                                  std::string(R"({"retcode":0,"data":{"energy":{"progress":{"current":1.5,"max":240}}}})"),
+                                  std::string(R"({"retcode":0,"data":{"energy":{"progress":{"current":"5junk","max":240}}}})"),
+                                  std::string(10000, '[') + std::string(10000, ']'),
+                                  std::string(1024 * 1024 + 1, ' ')}) {
+        if (parseZZZNote(malformed, note, err)) return fail("hostile note JSON accepted");
+    }
+    try {
+        (void)parseJson(std::string(10000, '[') + std::string(10000, ']'));
+        return fail("deep external JSON accepted");
+    } catch (const std::exception&) {}
+    if (parseJson(R"({"frames":1e99})").integer("frames", -1) != -1 ||
+        parseJson(R"({"frames":1.5})").integer("frames", -1) != -1)
+        return fail("unsafe external JSON integer conversion");
     EnergySnapshot snap{"1000000001", "prod_gf_us", 80, 240, 57600, 0};
     auto live = snap.live(0);
     if (live.current != 80 || !live.secondsToFull) return fail("live energy");

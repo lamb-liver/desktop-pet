@@ -37,7 +37,18 @@ enum HoYoLABTests {
             check(!String(describing:error).contains("private-test-value") &&
                   !error.localizedDescription.contains("private-test-value"), "discard server details")
         }
-        print("PASS offline request policy, redirect refusal and error privacy")
+        for malformed in [
+            #"{"retcode":0,"data":{"energy":{"progress":{"current":1e99,"max":240}}}}"#,
+            #"{"retcode":0,"data":{"energy":{"progress":{"current":1.5,"max":240}}}}"#,
+            #"{"retcode":0,"data":{"energy":{"progress":{"current":true,"max":240}}}}"#,
+            String(repeating: " ", count: 1024 * 1024 + 1)
+        ] {
+            do {
+                _ = try HoYoLABZZZ.parse(Data(malformed.utf8))
+                check(false, "malformed note accepted")
+            } catch {}
+        }
+        print("PASS offline request policy, redirect refusal, input bounds and error privacy")
         check(ZZZServer.all.map(\.code) == ["prod_gf_jp", "prod_gf_sg", "prod_gf_us", "prod_gf_eu"], "four servers")
         check(ZZZServer.guess(uid: "1500123489") == "prod_gf_eu", "uid 15 is EU")
         check(ZZZServer.guess(uid: "1000123489") == "prod_gf_us", "uid 10 is US")

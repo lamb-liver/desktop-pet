@@ -25,12 +25,21 @@ void WinHost::startNote(NoteLane lane, const std::string& role, const std::strin
         Handle con(WinHttpConnect(ses.get(), L"sg-act-public-api.hoyolab.com", INTERNET_DEFAULT_HTTPS_PORT, 0));
         if (!con || cancelled) return failure();
         Handle req(WinHttpOpenRequest(con.get(), L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE));
+        // Explicitly block HTTP redirects and automatic cookies before sending a credential.
+        DWORD disabled = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES;
+        if (!req || !WinHttpSetOption(req.get(), WINHTTP_OPTION_DISABLE_FEATURE, &disabled, sizeof(disabled)))
+            return failure();
         std::wstring headers = L"Cookie: ltuid_v2=" + W(uid) + L"; ltoken_v2=" + W(token) +
             L"\r\nx-rpc-client_type: 5\r\nx-rpc-app_version: 1.5.0\r\nx-rpc-language: zh-tw\r\nDS: " + W(hoyolabDS()) +
             L"\r\nOrigin: https://act.hoyolab.com\r\nReferer: https://act.hoyolab.com/\r\n";
         if (!req || cancelled ||
             !WinHttpSendRequest(req.get(), headers.c_str(), DWORD(-1), nullptr, 0, 0, 0) ||
             cancelled || !WinHttpReceiveResponse(req.get(), nullptr)) return failure();
+        DWORD status = 0, statusSize = sizeof(status);
+        if (!WinHttpQueryHeaders(req.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize, WINHTTP_NO_HEADER_INDEX)) return failure();
+        auto statusError = hoyolabHttpError(status);
+        if (!statusError.empty()) return NoteRequests::Result{false, {}, std::move(statusError)};
         std::string body;
         constexpr size_t limit = 1024 * 1024;
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);

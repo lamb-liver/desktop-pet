@@ -206,14 +206,17 @@ enum HoYoLABZZZ {
     }
 
     static func intValue(_ any: Any?) -> Int? {
-        if let n = any as? Int { return n }
-        if let n = any as? NSNumber { return n.intValue }
+        if let n = any as? NSNumber {
+            guard CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
+            return Int(exactly: n.doubleValue)
+        }
         if let s = any as? String { return Int(s) }
         return nil
     }
 
     static func parse(_ data: Data) throws -> ZZZNote {
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw ZZZNoteError.badResponse }
+        guard data.count <= 1024 * 1024,
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw ZZZNoteError.badResponse }
         let code = intValue(root["retcode"]) ?? -1
         if code != 0 {
             switch code {

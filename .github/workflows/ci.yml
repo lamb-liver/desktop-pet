@@ -39,6 +39,8 @@ jobs:
           g++ -std=c++17 -O1 "$tools/dialogue_rules.test.cpp" "$out/pack.o" -static -o "$out/dialogue_rules.exe"
           g++ -std=c++17 -O1 "$tools/bubbles_win.test.cpp" -static -lgdi32 -luser32 -o "$out/bubbles_win.exe"
           python -B "$tools/check_dialogue.py" $out
+          g++ -std=c++17 -O1 "$tools/zip_security.test.cpp" @objects -static -lpsapi -o "$out/zip_security.exe"
+          python -B "$tools/test_pack_import.py" "$out/zip_security.exe"
 
   macos:
     name: macOS

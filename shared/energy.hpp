@@ -46,6 +46,8 @@ std::string zzzSuggestedServer(const std::string& uid, const std::string& curren
 std::string zzzSavedServer(const std::string& dropdownChoice);
 std::string hoyolabDS(double now = 0);
 bool hoyolabCredentials(const std::string& id, const std::string& token, std::string& uid, std::string& secret);
+// Empty only for a successful HTTP response; never include remote body text.
+std::string hoyolabHttpError(long status);
 bool parseZZZNote(const std::string& json, ZZZNote& note, std::string& error);
 std::string energySnapshotJson(const EnergySnapshot& s);
 bool parseEnergySnapshot(const std::string& json, EnergySnapshot& s);
