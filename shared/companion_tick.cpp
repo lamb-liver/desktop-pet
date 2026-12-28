@@ -102,16 +102,15 @@ void Companion::tick() {
         frameIndex = int(std::lround(std::max(0.0, std::min(end, std::min(t, last - t)))));
     } else if (sync) {
         frameIndex = step.sample % clip.spec.frames;
-    } else if (walking()) {
-        int sample = Gait::frame(clipTime, clip.spec.fps);
-        frameIndex = clip.spec.loop ? (phaseOffset + sample) % clip.spec.frames
-                                    : std::min(clip.spec.frames - 1, sample);
-        finished = !clip.spec.loop && clipTime >= dur - 1e-8;
-    } else if (clip.spec.loop) {
-        frameIndex = (phaseOffset + int(std::fmod(clipTime, dur) * clip.spec.fps)) % std::max(1, clip.spec.frames);
     } else {
-        finished = clipTime >= dur;
-        frameIndex = std::min(clip.spec.frames - 1, int(clipTime * clip.spec.fps));
+        // Use the walking clock's small timer tolerance for pose selection only.
+        // A one-shot action backed by a loop must not flash frame 0 at the end.
+        const bool loop = clip.spec.loop && state != PetState::Action;
+        const double time = loop && clipTime >= dur ? std::fmod(clipTime, dur) : clipTime;
+        const int sample = Gait::frame(time, clip.spec.fps);
+        frameIndex = loop ? (phaseOffset + sample) % clip.spec.frames
+                          : std::min(clip.spec.frames - 1, sample);
+        finished = !loop && clipTime >= dur - 1e-8;
     }
     if (prevShown) {
         crossfadeElapsed += playback;
@@ -121,13 +120,18 @@ void Companion::tick() {
             crossfade = u * u * (3 - 2 * u);
         }
     }
+    const auto previousSample = shown;
     setSample(clipHandle, frameIndex, flip);
     if (releaseBridge) {
-        double progress = *releaseBridge == "settle" ? clipTime * 15 / 9 : clipTime / std::max(0.01, drop ? drop->contactTime() : 0.01);
+        const bool settle = *releaseBridge == "settle";
+        // The nine settle poses replace sit[0..8]. Switch both on the same tick.
+        const double progress = settle ? Gait::frame(clipTime) / 9. :
+            clipTime / std::max(0.01, drop ? drop->contactTime() : 0.01);
         if (progress < 1) {
             auto bHandle = pack.acquire(*releaseBridge);
             const auto& b = *bHandle;
-            if (b.spec.id == *releaseBridge) setSample(bHandle, std::min(b.spec.frames - 1, int(progress * b.spec.frames)), false);
+            if (b.spec.id == *releaseBridge)
+                setSample(bHandle, int(progress * b.spec.frames), false);
         } else releaseBridge.reset();
     }
     Pt cursor = host->cursor();
@@ -181,7 +185,8 @@ void Companion::tick() {
     int tiltKey = int(dragTilt * 10);
     int squashKey = int(squash.scaleY * 100);
     int releaseWarpKey=int(releasePoseStrength()*100);
-    bool poseChanged = releaseWarpKey != lastDrawnReleaseWarp || shownIndex != lastDrawnIndex || fadeKey != lastDrawnFade || tiltKey != lastDrawnTilt ||
+    bool poseChanged = shown != previousSample || releaseWarpKey != lastDrawnReleaseWarp ||
+                       shownIndex != lastDrawnIndex || fadeKey != lastDrawnFade || tiltKey != lastDrawnTilt ||
                        squashKey != lastDrawnSquash || shownFlip != lastDrawnFlip || !emoteGlyph.empty();
     if (poseChanged) {
         lastDrawnReleaseWarp=releaseWarpKey;
@@ -264,7 +269,7 @@ void Companion::tick() {
             dropToFloor(now, DropCause::Departure);
         break;
     case PetState::Action:
-        if (finished || (clip.spec.loop && clipTime >= dur)) {
+        if (finished) {
             if (queuedAction) {
                 auto req = *queuedAction;
                 queuedAction.reset();
