@@ -16,7 +16,8 @@ def main(bin_dir):
                         Path("shared/version.hpp").read_text(encoding="utf8"))[1]
 
     def run(name, *args):
-        subprocess.run([bin_dir / name, *args], check=True)
+        executable = name + (".exe" if sys.platform == "win32" else "")
+        subprocess.run([(bin_dir / executable).resolve(), *args], check=True)
 
     with tempfile.TemporaryDirectory(dir=bin_dir) as temp:
         root = bin_dir / Path(temp).name
@@ -40,6 +41,16 @@ def main(bin_dir):
             run("dialogue_rules", pack, str(count))
         run("pack_switch", "macos/pack", "macos/Extras", source, mock)
         run("host", "macos/pack", "macos/Extras", *archives)
+        # Replace only the disposable mock pack's dialogue after its normal tests.
+        invalid = {"_delivery": {"version": 1, "specialPercent": 10},
+                   "lines": [{"event": "head", "text": "valid"},
+                             {"event": "head", "text": "bad|field", "special": True},
+                             {"event": "bad|event", "text": "invalid"},
+                             {"event": "bad\tkey", "text": "invalid"},
+                             {"event": "head", "text": "bad\u2028split", "special": True},
+                             {"event": "head", "text": "bad\u0085split"}]}
+        (mock / "dialogue.json").write_text(json.dumps(invalid), encoding="utf8")
+        run("dialogue_rules", "format", mock)
         if sys.platform == "win32":
             run("bubbles_win")
 

@@ -377,9 +377,16 @@ bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
                             if (value.type == Json::NUM) policy.chance[key] = percent(value.n, 100);
                 }
                 auto append = [&](const std::string& event, const std::string& period, const std::string& text, bool special=false) {
-                    if (event.empty() || event.find_first_of("|\r\n") != std::string::npos || text.empty() || text.size() > 96) return;
+                    auto fieldSafe = [](const std::string& value) {
+                        if (value.empty() || value.find('|') != std::string::npos) return false;
+                        for (unsigned char c : value) if (c < 32 || c == 127) return false;
+                        // Swift treats NEL and Unicode line/paragraph separators as newlines too.
+                        return value.find("\xc2\x85") == std::string::npos &&
+                               value.find("\xe2\x80\xa8") == std::string::npos &&
+                               value.find("\xe2\x80\xa9") == std::string::npos;
+                    };
+                    if (!fieldSafe(event) || !fieldSafe(text) || text.size() > 96) return;
                     if (period != "*" && period != "morning" && period != "day" && period != "evening" && period != "night") return;
-                    for (unsigned char c : text) if (c < 32 || c == 127) return;
                     auto row = event + "|" + period + "|" + text;
                     if (enabled && special) policy.specialRows.insert(row);
                     rows += row + "\n";

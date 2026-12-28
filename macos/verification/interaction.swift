@@ -264,6 +264,20 @@ func checkDialogue() throws {
         "tools/character-export/drafts/remielle-shadow-pool/dialogue.json"))
     check(!fio.0.isEmpty && !fio.1.enabled && draft.1.oncePerPhase &&
           draft.1.specialRows.count == 10, "dialogue profiles are isolated")
+    let fixture = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+    defer { try? FileManager.default.removeItem(at: fixture) }
+    let invalid: [String: Any] = [
+        "_delivery": ["version": 1, "specialPercent": 10],
+        "lines": [["event": "head", "text": "valid"],
+                  ["event": "head", "text": "bad|field", "special": true],
+                  ["event": "bad|event", "text": "invalid"],
+                  ["event": "bad\tkey", "text": "invalid"],
+                  ["event": "head", "text": "bad\u{2028}split", "special": true],
+                  ["event": "head", "text": "bad\u{0085}split"]]
+    ]
+    try JSONSerialization.data(withJSONObject: invalid).write(to: fixture)
+    let loaded = PetPack.loadPackDialogue(fixture)
+    check(loaded.0 == "head|*|valid" && loaded.1.specialRows.isEmpty, "pack dialogue delimiter and newline round-trip")
     var probe = dialogue
     let screen = CGRect(x:-1280, y:-360, width:1280, height:720)
     for (rows,policy) in [("",SpeechPolicy()), fio, draft, fio, ("",SpeechPolicy())] {

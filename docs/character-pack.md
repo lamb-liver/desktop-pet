@@ -122,7 +122,9 @@ packs/my-character/
 }
 ```
 
-`period` 可為 `*`、`morning`、`day`、`evening`、`night`。單句最長 96 位元組。
+`period` 可為 `*`、`morning`、`day`、`evening`、`night`。單句最長 96 位元組。為了三平台與自訂文字檔可往返，事件及台詞不得含分隔符 `|`、控制字元或換行（含 Unicode 分行字元）；不合法的預設句會略過。
+
+開發候選支援選填 `_delivery` 規則（`version: 1`）：`chance` 為各事件 0–100 的發言機率，`specialPercent` 控制符合時段及冷卻的特殊句，`oncePerPhase` 讓同一次抓取的掙動及長抓各只嘗試一次。句子在物件寫法中可用 `special: true` 標記。未配置時沿用舊規則；自訂文字檔優先，不附帶預設的發言抽選設定。功能提醒仍按其獨立事件處理。此為開發中的格式，正式版能力以對應標籤為準。
 
 ## 自訂台詞
 

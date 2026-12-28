@@ -14,6 +14,16 @@ static void check(bool ok, const std::string& where) {
 int main(int argc, char** argv) {
     if (argc != 3) return 2;
     PetPack pack;
+    if (std::string(argv[1]) == "format") {
+        check(pack.load(argv[2], std::string(argv[2]) + "/Extras"), "format fixture");
+        check(pack.packDialogue == "head|*|valid\n", "invalid dialogue fields excluded");
+        check(pack.speech.specialRows.empty(), "invalid special row excluded");
+        Rules::Dialogue d;
+        d.packDefault = pack.packDialogue;
+        check(d.candidate("head",12,0,0,true) == "valid", "surviving dialogue row");
+        std::cout << "PASS pack dialogue delimiter and newline round-trip\n";
+        return 0;
+    }
     const bool builtin = std::string(argv[1]) == "builtin";
     if (!builtin && !pack.load(argv[1], std::string(argv[1]) + "/Extras")) {
         std::cerr << pack.error << "\n";

@@ -98,8 +98,19 @@ jobs:
           gcc -O2 -o tests/xprobe tests/xprobe.c -lX11
           gcc -O2 -o tests/fakewin tests/fakewin.c -lX11
           bash tests/smoke_x11.sh
+          grep -q 'corner probe .*passthrough=yes' /tmp/dereqina-smoke/report.txt
           grep -q 'body probe hit pet=1' /tmp/dereqina-smoke/report.txt
           grep -q 'pet exit code 0' /tmp/dereqina-smoke/report.txt
+      - name: Retain isolated X11 smoke evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-x11-smoke
+          path: |
+            /tmp/dereqina-smoke/report.txt
+            /tmp/dereqina-smoke/pet.err
+            /tmp/dereqina-smoke/shot_*.png
+          if-no-files-found: ignore
       - name: Package tarball
         run: |
           set -eu
@@ -152,7 +163,7 @@ jobs:
 
   release-candidate:
     name: Verify release payloads
-    needs: [macos, linux, windows]
+    needs: [macos, linux, windows, character-dialogue]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

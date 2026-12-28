@@ -626,10 +626,12 @@ final class PetPack {
         var policy = SpeechPolicy((object as? [String:Any])?["_delivery"])
         var rows: [String] = []
         func append(_ event: String, _ period: String, _ text: String, _ special: Any? = nil) {
-            guard !event.isEmpty, !event.contains("|"), !event.contains(where: { $0.isNewline }),
-                  !text.isEmpty, text.utf8.count <= 96,
-                  ["*", "morning", "day", "evening", "night"].contains(period),
-                  !text.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) else { return }
+            func fieldSafe(_ value: String) -> Bool {
+                !value.isEmpty && !value.contains("|") && !value.contains(where: { $0.isNewline }) &&
+                !value.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 })
+            }
+            guard fieldSafe(event), fieldSafe(text), text.utf8.count <= 96,
+                  ["*", "morning", "day", "evening", "night"].contains(period) else { return }
             let line = "\(event)|\(period)|\(text)"
             if policy.enabled, let flag = special as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID(), flag.boolValue {
                 policy.specialRows.insert(line)
