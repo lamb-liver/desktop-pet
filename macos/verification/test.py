@@ -90,6 +90,7 @@ with tempfile.TemporaryDirectory() as d:
         if character.exists():
             metadata = json.loads(character.read_text())
             metadata.pop('bodyScale', None)
+            metadata.pop('gaitContact', None)
             character.write_text(json.dumps(metadata, ensure_ascii=False))
         pack = legacy
     result = subprocess.run([str(exe),str(pack),str(resources)], cwd=d, timeout=120,

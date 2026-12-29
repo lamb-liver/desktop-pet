@@ -180,6 +180,7 @@ void Companion::enterState(PetState next, const std::string& clip, double now, i
         crossfadeElapsed = crossfadeDuration;
     }
     releaseBridge.reset();
+    releaseBridgeClip.reset();
     releasePose={};
     if (shown && heldClip(shown->spec.id)) {
         if (next == PetState::SitDown && pack.hasClip("settle")) releaseBridge = "settle";
@@ -190,6 +191,8 @@ void Companion::enterState(PetState next, const std::string& clip, double now, i
     }
     if(releaseBridge=="settle" && !motionReduced() && shown && !shownFlip)
         releasePose=pack.releasePoseFor(shown->spec.id,shownIndex);
+    if (releaseBridge=="flight" && !motionReduced() && shown && !shownFlip)
+        releaseBridgeClip=pack.flightBridgeFor(shown->spec.id,shownIndex);
     if (releaseBridge) {
         prevShown = nullptr;
         crossfade = 1;
@@ -202,7 +205,7 @@ void Companion::enterState(PetState next, const std::string& clip, double now, i
     frameIndex = phaseOffset;
     pack.setActiveClip(asset);
     if (releaseBridge) {
-        auto trHandle = pack.acquire(*releaseBridge);
+        auto trHandle = releaseBridgeClip ? releaseBridgeClip : pack.acquire(*releaseBridge);
         const auto& tr = *trHandle;
         if (tr.spec.id == *releaseBridge) setSample(trHandle, 0, false);
         else setSample(cHandle, target, flip);

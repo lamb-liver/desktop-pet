@@ -4,7 +4,7 @@
 
 # 桌寵
 
-**《絕區零》免費同人桌寵 · 德蕾琪娜 / 菲歐妮 · macOS / Windows / Linux**
+**《絕區零》免費同人桌寵 · 德蕾琪娜 / 菲歐妮 / 蕾米埃爾 · macOS / Windows / Linux**
 
 [![最新正式版](https://img.shields.io/github/v/release/lamb-liver/desktop-pet?label=Release&color=41644a)](https://github.com/lamb-liver/desktop-pet/releases/latest)
 [![累計下載次數](https://img.shields.io/github/downloads/lamb-liver/desktop-pet/total?label=Downloads)](https://github.com/lamb-liver/desktop-pet/releases)
@@ -18,23 +18,23 @@
 <a id="install"></a>
 ## 下載與安裝
 
-目前正式版為 [v0.11.0](https://github.com/lamb-liver/desktop-pet/releases/tag/v0.11.0)。在 Assets 下載對應平台，完整解壓；不要把 Code → Download ZIP 當安裝程式。
+[v1.0.0 發行檔案](https://github.com/lamb-liver/desktop-pet/releases/tag/v1.0.0)。在 Assets 下載對應平台，完整解壓；不要把 Code → Download ZIP 當安裝程式。
 
-| 平台 | v0.11.0 檔案 | 如何啟動 |
+| 平台 | v1.0.0 檔案 | 如何啟動 |
 | --- | --- | --- |
-| macOS 13+（Apple Silicon） | `DesktopPet-macOS-arm64-0.11.0.zip` | 把 `桌寵.app` 移到「應用程式」後開啟 |
-| Windows 10 1703+／11（x64） | `DesktopPet-windows-0.11.0.zip` | 保留完整資料夾，雙擊 `DesktopPet.exe` |
-| Linux（x86_64、X11 或 XWayland） | `desktop-pet-linux-0.11.0.tar.gz` | 在解壓目錄執行 `./desktop-pet`，或用 `./install.sh` 加入選單 |
+| macOS 13+（Apple Silicon） | `DesktopPet-macOS-arm64-1.0.0.zip` | 把 `桌寵.app` 移到「應用程式」後開啟 |
+| Windows 10 1703+／11（x64） | `DesktopPet-windows-1.0.0.zip` | 保留完整資料夾，雙擊 `DesktopPet.exe` |
+| Linux（x86_64、X11 或 XWayland） | `desktop-pet-linux-1.0.0.tar.gz` | 在解壓目錄執行 `./desktop-pet`，或用 `./install.sh` 加入選單 |
 
 <a id="macos"></a>
 
 macOS 目前未經 Apple 公證，Windows 未簽章，可能顯示安全提示。請先比對發行頁的 `SHA256SUMS.txt`、確認下載來源；若系統警告有害或檔案損毀，請停止執行，不要關閉安全保護。
 
 遇到問題或想升級、解除安裝，可看各平台的完整操作指南：
-[macOS](https://github.com/lamb-liver/desktop-pet/blob/v0.11.0/macos/README.md) · [Windows](https://github.com/lamb-liver/desktop-pet/blob/v0.11.0/windows/README.md) · [Linux](https://github.com/lamb-liver/desktop-pet/blob/v0.11.0/linux/README.md)。
+[macOS](https://github.com/lamb-liver/desktop-pet/blob/v1.0.0/macos/README.md) · [Windows](https://github.com/lamb-liver/desktop-pet/blob/v1.0.0/windows/README.md) · [Linux](https://github.com/lamb-liver/desktop-pet/blob/v1.0.0/linux/README.md)。
 
 <a id="updates"></a>
-[本版更新](.github/releases/v0.11.0.md) · [發行紀錄](https://github.com/lamb-liver/desktop-pet/releases)
+[本版更新](.github/releases/v1.0.0.md) · [發行紀錄](https://github.com/lamb-liver/desktop-pet/releases)
 
 ## 第一次見面
 
@@ -46,9 +46,9 @@ macOS 目前未經 Apple 公證，Windows 未簽章，可能顯示安全提示�
 <a id="pack"></a>
 ## 更換角色
 
-德蕾琪娜為內建角色。想換菲歐妮，請到同版發行頁下載 `phoenix-fantasy-0.11.0.zip`。開啟設定，把 ZIP 拖進設定視窗，或按「匯入角色包 ZIP…」。成功後自動切換，同 ID 更新會先確認並保留備份。macOS v0.11.0 若拖入內容區沒有反應，請拖至分頁列或使用匯入按鈕。
+德蕾琪娜（挽晝）為內建角色。想換菲歐妮或蕾米埃爾，請到同版發行頁下載 `phoenix-fantasy-1.0.0.zip` 或 `remielle-shadow-pool-1.0.0.zip`。開啟設定，把 ZIP 拖進設定視窗，或按「匯入角色包 ZIP…」。成功後自動切換，同 ID 更新會先確認並保留備份。若拖入內容區沒有反應，可使用匯入按鈕。
 
-[自備角色包格式](https://github.com/lamb-liver/desktop-pet/blob/v0.11.0/docs/character-pack.md)
+[自備角色包格式](https://github.com/lamb-liver/desktop-pet/blob/v1.0.0/docs/character-pack.md)
 
 <a id="dialogue"></a>
 ## 自訂台詞
@@ -61,7 +61,7 @@ general|night|夜深了，早點休息吧。
 #pat|day|陪我坐一會兒吧。
 ```
 
-每行一個事件、時段、台詞。需要事件名稱、格式或檔案位置，可看[角色包與台詞說明](https://github.com/lamb-liver/desktop-pet/blob/v0.11.0/docs/character-pack.md)。
+每行一個事件、時段、台詞。需要事件名稱、格式或檔案位置，可看[角色包與台詞說明](https://github.com/lamb-liver/desktop-pet/blob/v1.0.0/docs/character-pack.md)。
 
 <a id="privacy"></a>
 ## 電量提醒與隱私

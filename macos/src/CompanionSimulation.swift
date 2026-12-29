@@ -70,6 +70,7 @@ extension Companion3D {
             crossfadeElapsed = crossfadeDuration
         }
         releaseBridge = nil
+        releaseBridgeClip = nil
         view.releasePose=nil
         view.releaseStrength=0
         if CompanionSchedule.isHeldClip(source?.clip.spec.id ?? "") {
@@ -84,6 +85,9 @@ extension Companion3D {
             view.releasePose=pose
             view.releaseStrength=1
         }
+        if releaseBridge=="flight", !reduceMotionEnabled, let source, !source.flipped {
+            releaseBridgeClip=pack.flightBridge(source.clip.spec.id,source.index)
+        }
         if releaseBridge != nil {
             view.endBlend()
         }
@@ -97,7 +101,7 @@ extension Companion3D {
         frameIndex = phaseOffset
         pack.setActiveClip(asset)
         if let bridge=releaseBridge {
-            let transition=pack.clip(bridge)
+            let transition=releaseBridgeClip ?? pack.clip(bridge)
             if transition.spec.id==bridge { targetFrame=DisplaySample(clip:transition,index:0,flipped:false) }
         }
         view.setFrameSample(targetFrame)
@@ -482,12 +486,12 @@ extension Companion3D {
     private func displayFrame(clip: LoadedClip, cursor: CGPoint, dt: Double) {
         var sample = DisplaySample(clip:clip,index:frameIndex,flipped:!pack.hasRightGait && Self.walkFlip(facingLeft:facingLeft,clip:activeClipID))
         if let bridge=releaseBridge {
-            let c = pack.clip(bridge)
+            let c = releaseBridgeClip ?? pack.clip(bridge)
             let frame = bridge == "settle" ? clipTime * c.spec.fps :
                 clipTime / max(0.01, drop?.contactTime ?? 0) * Double(c.spec.frames)
             if c.spec.id == bridge && frame < Double(c.spec.frames) {
                 sample = DisplaySample(clip:c, index:Int(frame), flipped:false)
-            } else { releaseBridge = nil }
+            } else { releaseBridge = nil; releaseBridgeClip = nil }
         }
         if state != .idle || quiet || !canRespond { gazeReference=nil; social.gazeX=0; social.gazeY=0 }
         if let lastUserCursor {

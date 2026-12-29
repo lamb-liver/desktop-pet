@@ -128,6 +128,7 @@ extension Companion3D {
             drop = nil
             hop = nil
             releaseBridge = nil
+            releaseBridgeClip = nil
             squash = LandingSquash()
             view.squashX = 1
             view.squashY = 1

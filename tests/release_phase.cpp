@@ -243,6 +243,37 @@ int main(int argc, char** argv) {
             natural.release(1,{stopX,grip.y});
             std::printf("PASS real held sweep: %d variant changes; %d guarded fades (%d brief)\n",switches,fades,briefFades);
 
+            // A declared phase bank is exercised through the real shared controller
+            // for every source phase at both flight heights, not an injected image.
+            const auto originalFlight=natural.pack.acquire("flight");
+            if(natural.pack.flightBridgeFor("wind",0)) {
+                int routes=0;
+                natural.widthPt=144;
+                for(double height:{420.0,130.0}) for(int i=0;i<wind->spec.frames;++i) {
+                    natural.enterState(PetState::Idle,"idle",h.now);
+                    natural.prevShown.reset(); natural.crossfade=1;
+                    natural.position={650,natural.floorOrigin(natural.screen.visible)+height,natural.panelW(),natural.panelH()};
+                    natural.setSample(wind,i,false);
+                    natural.dropToFloor(h.now,DropCause::Release);
+                    if(natural.releaseBridge!="flight" || !natural.releaseBridgeClip ||
+                       natural.shown!=natural.releaseBridgeClip || natural.shownIndex!=0)
+                        return fail("authored flight route not selected");
+                    natural.previousTime=h.now;
+                    bool tail=false;
+                    for(int tick=0;tick<20;++tick) {
+                        if(natural.shown->spec.id!="flight")break;
+                        if(natural.shownIndex==4) {
+                            tail=natural.shown->images[4].px==originalFlight->images[4].px;
+                            break;
+                        }
+                        h.now+=1./30; natural.tick();
+                    }
+                    if(!tail)return fail("authored flight route exact landing tail");
+                    ++routes;
+                }
+                std::printf("PASS shared production flight routes: %d\n",routes);
+            }
+
             // Verify the pure interpolation retains exact frame/anchor and
             // never marks the shelf before contact.
             DesktopLayout::Placement target{{450,600,144,156},true};

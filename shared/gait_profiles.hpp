@@ -22,7 +22,9 @@ inline const Profile* resolve(const PetPack& pack, bool builtin) {
     const auto& m = pack.manifest;
     // An author-supplied measured speed takes precedence. Legacy measured contacts
     // are only usable for the exact effective PNG/mask bytes they calibrated.
-    if (m.walkSourceSpeedPxPerSecond > 0 || m.frameWidth != 288 || m.fps != fps || !pack.hasRightGait()) return nullptr;
+    if (m.walkSourceSpeedPxPerSecond > 0 || m.fps != fps || !pack.hasRightGait()) return nullptr;
+    if (pack.gaitContact) return &*pack.gaitContact;
+    if (m.frameWidth != 288) return nullptr;
     if (!pack.matchesGait("start",24,false) || !pack.matchesGait("rightstart",24,false) ||
         !pack.matchesGait("walk",18,true) || !pack.matchesGait("rightwalk",18,true) ||
         !pack.matchesGait("stop",18,false) || !pack.matchesGait("rightstop",18,false)) return nullptr;

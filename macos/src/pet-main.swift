@@ -279,6 +279,7 @@ final class Companion3D: NSObject, NSApplicationDelegate {
     var lastUserCursor: CGPoint?
 
     var releaseBridge: String?
+    var releaseBridgeClip: LoadedClip?
 
     var walkCycles = 0
 

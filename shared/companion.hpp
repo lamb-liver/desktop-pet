@@ -111,6 +111,7 @@ struct Companion {
     int walkCycles = 0;
     double walkElapsed = 0, walkSpan = 0, walkOrigin = 0, gaitClipTime = 0;
     std::optional<std::string> releaseBridge;
+    ClipHandle releaseBridgeClip;
     ReleasePoseOffset releasePose;
     double releasePoseStrength() const;
     Curiosity curiosity;

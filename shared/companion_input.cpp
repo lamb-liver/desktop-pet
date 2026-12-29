@@ -120,6 +120,8 @@ void Companion::trigger(const std::string& clipID) {
 void Companion::grab(Pt p) {
     if (!interactive() || passThrough()) return;
     releasePose={};
+    releaseBridge.reset();
+    releaseBridgeClip.reset();
     if (deferredWalk) {
         cancelPendingTurn();
         visit.reset();

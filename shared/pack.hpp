@@ -4,6 +4,8 @@
 #include "clip_cache.hpp"
 #include "speech_policy.hpp"
 #include "release_pose.hpp"
+#include "contact_clock.hpp"
+#include <optional>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -104,6 +106,8 @@ public:
     bool hasRightGait() const { return hasClip("rightstart") && hasClip("rightwalk") && hasClip("rightstop"); }
     bool hasClip(const std::string& id) const { return snapshots.count(id) != 0; }
     std::string clipSourceDigest(const std::vector<std::string>& ids) const;
+    std::optional<Gait::Profile> gaitContact;
+    ClipHandle flightBridgeFor(const std::string& source, int phase);
     ReleasePoseOffset releasePoseFor(const std::string& clip, int phase) const;
     int cachedClipCount();
     int stretchLimit() const;
@@ -139,6 +143,10 @@ private:
     static bool decodeSnapshot(const Snapshot&, LoadedClip&, const std::atomic_bool* stop = nullptr);
     std::map<std::string,std::vector<ReleasePoseOffset>> releasePoses;
     bool loadReleasePoses(const std::string& root);
+    struct FlightRoute { int prefix; std::vector<std::pair<std::string,int>> phases; };
+    std::map<std::string, FlightRoute> flightRoutes;
+    bool loadFlightRoutes(const std::string& manifestText);
+    bool loadGaitContact(const std::string& characterText);
     ClipCache cache;
     std::map<std::string, bool> failed;
     std::mutex mu;

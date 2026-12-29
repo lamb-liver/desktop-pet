@@ -76,7 +76,8 @@ struct ReleasePoseProfile: Decodable {
     let wriggle: [[Double]?]
     let wind: [[Double]?]
     var valid: Bool {
-        version==1 && wriggle.count==24 && wind.count==240 &&
+        ((version==1 && wriggle.count==24 && wind.count==240) ||
+         (version==2 && (1...1200).contains(wriggle.count+wind.count) && wriggle.count<=600 && wind.count<=600)) &&
         (wriggle+wind).allSatisfy { $0 == nil || ReleasePoseOffset($0!) != nil }
     }
     func pose(_ clip: String, _ phase: Int) -> ReleasePoseOffset? {
