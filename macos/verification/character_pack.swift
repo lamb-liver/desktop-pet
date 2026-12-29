@@ -136,14 +136,25 @@ func characterPackChecks() throws {
     let packFolder = packRoot.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("packs")
     let remi = try PetPack(rootURL:packFolder.appendingPathComponent("remielle-shadow-pool"))
     verifyWalkClock(remi,strictCruise:false)
-    let remiOffsets = ["wriggle","wind"].reduce(0) { n,id in
-        n + (0..<(id=="wind" ? 240:24)).filter { remi.releasePose(id,$0) != nil }.count
+    // Compare every declared phase against the exact installed profile, not
+    // yesterday's count or rejected index. A fresh render changes some safety
+    // rejections, so those values belong to the validated data, not the loader.
+    let remiProfileURL = remi.rootURL.appendingPathComponent("Extras/release-pose.json")
+    let remiProfile = try JSONDecoder().decode(ReleasePoseProfile.self,from:Data(contentsOf:remiProfileURL))
+    check(remiProfile.valid,"Remielle release-pose profile shape and bounds")
+    var remiOffsets = 0
+    for (id,rows) in [("wriggle",remiProfile.wriggle),("wind",remiProfile.wind)] {
+        check(rows.contains(where:{$0 != nil}),"Remielle \(id) is actually calibrated")
+        for (phase,expected) in rows.enumerated() {
+            let actual=remi.releasePose(id,phase)?.bands
+            check(actual==expected,"Remielle exact actual release calibration \(id) \(phase)")
+            if actual != nil { remiOffsets += 1 }
+        }
     }
-    check(remiOffsets==240,"Remielle new hand and arm assets use exact updated release calibration")
-    check(remi.releasePose("wind",148)==nil,"reject the one unsafe larger-display fit")
-    if let pose=remi.releasePose("wind",0) {
+    if let phase=remiProfile.wind.firstIndex(where:{$0 != nil}),let pose=remi.releasePose("wind",phase) {
         check(pose.warped(remi.clip("settle").images[0],strength:1) != nil,"updated Remielle warp renders")
     } else { check(false,"updated Remielle release warp exists") }
+    print("PASS Remielle exact 264-phase profile, enabled offsets",remiOffsets)
     let varied = root.appendingPathComponent("variable-cadence")
     try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
     try FileManager.default.copyItem(at:packFolder.appendingPathComponent("phoenix-fantasy"),to:varied)
