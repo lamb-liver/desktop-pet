@@ -60,7 +60,7 @@ packs/my-character/
 - `wind` 和 `wriggle` 可分別提供。只有 `wind` 時，風停後回到包內的 `idle`。只有 `nuzzle` 不會啟用懸吊動作。
 - 可在 `manifest.json` 的 `wind` 片段內設定 `windGroups`。填 `1` 時整段循環，填 `10` 時依原有八種水平反應與兩種垂直反應分成十組等長影格。每組按片段自己的 `fps` 播放。省略時，既有 240 格沿用十組，其他長度預設單組。十組模式的總格數必須能被 10 整除。
 - 從懸吊或迎風放手坐下時，`settle` 依自己的格數和 `fps` 覆蓋 `sit` 開頭，最晚在離開坐下狀態時結束。高處放手的 `flight` 仍與落地時間同步。
-- 選用的 `release-pose.json` 第 1 版只適用於 15 fps、`wriggle` 24 格、`wind` 十組共 240 格、`settle` 9 格且素材摘要相符的組合。其他組合可直接播放原片段，無需這份校準檔。
+- 選用的 `release-pose.json` 第 1 版只適用於 15 fps、`wriggle` 24 格、`wind` 十組共 240 格、`settle` 9 格且素材摘要相符的組合。其他組合可選用第 2 版：wriggle / wind 陣列依實際片段格數（最多各 600 格，缺少該片段時給空陣列），settle 必須非循環且至少 200ms。摘要照 wriggle、wind、settle 的順序計算，略過不存在的 held 片段。無有效校準則直接播放原片段。
 
 ## character.json
 
@@ -190,3 +190,9 @@ v1.0.0 支援選填 `_delivery` 規則（`version: 1`）：`chance` 為各事件
 - 缺少必要動作（例如 `idle`）
 - `manifest.json` 或影格／遮罩損壞
 - 尺寸為 0 或超過 2048
+
+### 選配接觸步態與放手過渡（v1.0.0）
+
+- `character.json.gaitContact` 可存放 `version: 1`、`speed`（素材像素／秒）、左右各自的 `stride`（9 個 15 fps 累計接觸距離）及 `stop`（11 個累計距離），以及六段起步、步行、收步動畫有效 PNG 與遮罩依序串接的 SHA-256 `sourceDigest`。不依角色 ID 選取；沒有相符校準時走一般步速，舊版已量測素材保留相容路徑。明確 `walkSourceSpeedPxPerSecond` 優先。
+- `manifest.json.flightBridges` 是選配陣列，每個來源（`wind` 或 `wriggle`）宣告 `prefixFrames`（1–12，須小於 flight 長度）、有序 `banks`（`flight-bridge-*` 片段名稱）和 `sourceDigest`。各銀行依來源相位連續儲存 prefix 格；總相位須等於來源幀數，畫布、遮罩及 FPS 必須符合 flight。摘要依序串接來源、flight 及各銀行的所有 PNG 與 deflate 遮罩。程式只在放手時讀入當下相位，原 flight 其餘素材保持原樣，不依賴角色名稱。無有效資料或開啟減少動態效果時使用原本過渡。
+- 任何素材或步態數據更新後應重新校準並驗證摘要，不能修改摘要掩蓋未重新量測的內容。

@@ -242,6 +242,8 @@ void PetPack::adopt(PetPack& other) {
     croppedFrames = std::move(other.croppedFrames);
     snapshots = std::move(other.snapshots);
     releasePoses = std::move(other.releasePoses);
+    flightRoutes = std::move(other.flightRoutes);
+    gaitContact = std::move(other.gaitContact);
     cache = std::move(other.cache);
     failed = std::move(other.failed);
 }
@@ -251,6 +253,9 @@ bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
     cancelClips();
     snapshots.clear();
     releasePoses.clear();
+    flightRoutes.clear();
+    gaitContact.reset();
+    std::string characterText, extraManifestText;
     std::string releaseRoot;
     cache = ClipCache{};
     failed.clear();
@@ -285,7 +290,8 @@ bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
         std::vector<uint8_t> characterBytes;
         if (readFile(joinPath(packDir, "character.json"), characterBytes, 20000)) {
             try {
-                Json j = parseJson(std::string(characterBytes.begin(), characterBytes.end()));
+                characterText.assign(characterBytes.begin(), characterBytes.end());
+                Json j = parseJson(characterText);
                 if (auto b = j.get("bodyScale")) {
                     calibrated = true;
                     manifest.body = {b->num("heightCm",-1),b->num("crownX",-1),b->num("crownY",-1),
@@ -497,6 +503,7 @@ bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
         }
         PackManifest extra;
         std::string extraText(extraBytes.begin(), extraBytes.end());
+        extraManifestText = extraText;
         if (!parseManifest(extraText, extra, error) || extra.schema != manifest.schema || extra.clips.size() > 64 ||
             extra.frameWidth != manifest.frameWidth || extra.frameHeight != manifest.frameHeight ||
             extra.maskWidth != manifest.maskWidth || extra.maskHeight != manifest.maskHeight) {
@@ -536,6 +543,10 @@ bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
     if (!profileExists(releaseRoot)) releaseRoot = packDir;
     else if (profileExists(packDir)) warn("基礎 release-pose 未使用（有效 Extras 校準優先）");
     if (profileExists(releaseRoot) && !loadReleasePoses(releaseRoot)) warn("release-pose 未使用：校準不符合實際素材或格式");
+    if (!loadFlightRoutes(text) || (!extraManifestText.empty() && !loadFlightRoutes(extraManifestText))) {
+        flightRoutes.clear(); warn("flightBridges 未使用：校準不符合實際素材或格式");
+    }
+    if (!characterText.empty() && !loadGaitContact(characterText)) warn("gaitContact 未使用：校準不符合實際素材或格式");
     croppedFrames = snapshots.at("stretch")->cropped;
     LoadedClip idle;
     if (!decodeInto("idle", idle)) { error = "無法解碼 idle"; return false; }
@@ -563,24 +574,132 @@ std::string PetPack::clipSourceDigest(const std::vector<std::string>& ids) const
     return digest.hex();
 }
 
+// The phase list is data, never a character ID. All images/masks are the
+// validated snapshots owned by this PetPack; only four (or another bounded
+// authored prefix) frames are decoded on demand, not the whole bank.
+bool PetPack::loadFlightRoutes(const std::string& manifestText) {
+    try {
+        Json doc=parseJson(manifestText);
+        auto* routes=doc.get("flightBridges");
+        if (!routes) return true;
+        if (routes->type!=Json::ARR || routes->a.size()>2) return false;
+        const auto* flight=clipSpec("flight");
+        if (!flight || flight->loop) return false;
+        for (const auto& route:routes->a) {
+            const auto source=route.str("source");
+            const auto* origin=clipSpec(source);
+            const auto* banks=route.get("banks");
+            const double n=route.num("prefixFrames",-1);
+            if ((source!="wind" && source!="wriggle") || !origin || flightRoutes.count(source) ||
+                n<1 || n>12 || std::floor(n)!=n || n>=flight->frames || !banks ||
+                banks->type!=Json::ARR || banks->a.empty() || banks->a.size()>32) return false;
+            FlightRoute result{int(n),{}};
+            std::vector<std::string> ids{source,"flight"};
+            std::set<std::string> used;
+            for (const auto& bank:banks->a) {
+                if (bank.type!=Json::STR || bank.s.rfind("flight-bridge-",0)!=0 || !used.insert(bank.s).second) return false;
+                const auto* spec=clipSpec(bank.s);
+                if (!spec || spec->loop || spec->seated || spec->fps!=flight->fps ||
+                    spec->width!=flight->width || spec->height!=flight->height ||
+                    spec->maskWidth!=flight->maskWidth || spec->maskHeight!=flight->maskHeight ||
+                    spec->frames%result.prefix) return false;
+                ids.push_back(bank.s);
+                for(int i=0;i<spec->frames;i+=result.prefix) result.phases.emplace_back(bank.s,i);
+            }
+            if (result.phases.size()!=size_t(origin->frames) || route.str("sourceDigest")!=clipSourceDigest(ids)) return false;
+            flightRoutes.emplace(source,std::move(result));
+        }
+        return true;
+    } catch (...) {return false;}
+}
+
+ClipHandle PetPack::flightBridgeFor(const std::string& source,int phase) {
+    auto it=flightRoutes.find(source);
+    if(it==flightRoutes.end() || phase<0 || size_t(phase)>=it->second.phases.size()) return {};
+    const auto [bank,index]=it->second.phases[phase];
+    auto found=snapshots.find(bank);
+    if(found==snapshots.end()) return {};
+    const auto& snap=*found->second;
+    auto original=acquire("flight");
+    if (!original || original->spec.id!="flight") return {};
+    auto result=std::make_shared<LoadedClip>(*original);
+    const size_t stride=size_t(snap.spec.maskWidth)*snap.spec.maskHeight;
+    std::vector<uint8_t> raw;
+    if(!inflateRaw(snap.compressedMask,raw,stride*snap.spec.frames)) return {};
+    for(int j=0;j<it->second.prefix;++j) {
+        auto& image=result->images[j];
+        if (!decodePng(snap.frames[index+j],image) || image.w!=snap.spec.width || image.h!=snap.spec.height) return {};
+        std::copy_n(raw.begin()+stride*(index+j),stride,result->mask.begin()+stride*j);
+    }
+    return result;
+}
+
+bool PetPack::loadGaitContact(const std::string& characterText) {
+    try {
+        auto doc=parseJson(characterText); const auto* p=doc.get("gaitContact");
+        if(!p) return true;
+        const std::vector<std::string> ids{"start","rightstart","walk","rightwalk","stop","rightstop"};
+        if(p->num("version")!=1 || p->str("sourceDigest")!=clipSourceDigest(ids) ||
+           !matchesGait("start",24,false) || !matchesGait("rightstart",24,false) ||
+           !matchesGait("walk",18,true) || !matchesGait("rightwalk",18,true) ||
+           !matchesGait("stop",18,false) || !matchesGait("rightstop",18,false)) return false;
+        Gait::Profile profile{};profile.speed=p->num("speed",-1);
+        if(!petValidWalkSpeed(profile.speed,manifest.frameWidth)) return false;
+        auto side=[&](const char* name,Gait::Side& target) {
+            const auto* s=p->get(name);if(!s)return false;
+            auto seq=[&](const char* key,auto& arr,double bound){
+                const auto* a=s->get(key);
+                if(!a || a->type!=Json::ARR || a->a.size()!=arr.size())return false;
+                double prev=0;
+                for(size_t i=0;i<arr.size();++i){
+                    const auto& v=a->a[i];
+                    if(v.type!=Json::NUM || !std::isfinite(v.n) || v.n<prev || v.n>bound || (i==0 && v.n!=0))return false;
+                    arr[i]=prev=v.n;
+                }
+                return true;
+            };
+            return seq("stride",target.stride,profile.speed*.6) && seq("stop",target.stop,profile.speed*.6);
+        };
+        if(!side("left",profile.left) || !side("right",profile.right))return false;
+        gaitContact=profile;return true;
+    } catch(...) {return false;}
+}
+
 bool PetPack::loadReleasePoses(const std::string& root) {
     std::vector<uint8_t> bytes;
     if (!readFile(joinPath(root,"release-pose.json"), bytes, 200000)) return false;
     try {
         Json j=parseJson(std::string(bytes.begin(),bytes.end()));
-        if(j.num("version")!=1) return false;
+        const auto version=j.num("version");
+        if(version!=1 && version!=2) return false;
+        int w=24,v=240;
+        if(version==2) {
+            const auto* a=j.get("wriggle"); const auto* b=j.get("wind");
+            if(!a || !b || a->type!=Json::ARR || b->type!=Json::ARR || a->a.size()>600 || b->a.size()>600 ||
+               (a->a.empty() && b->a.empty())) return false;
+            w=int(a->a.size());v=int(b->a.size());
+        }
         Sha256 digest;
-        for(const auto& required:std::vector<std::pair<std::string,int>>{{"wriggle",24},{"wind",240},{"settle",9}}) {
+        for(const auto& required:std::vector<std::pair<std::string,int>>{{"wriggle",w},{"wind",v},{"settle",9}}) {
             auto it=snapshots.find(required.first);
-            if(it==snapshots.end() || it->second->spec.frames!=required.second || it->second->spec.fps!=15 ||
-               (required.first=="wind" && it->second->spec.windGroups!=10)) return false;
+            if(version==2 && required.first!="settle" && required.second==0) {
+                if(it!=snapshots.end())return false;
+                continue;
+            }
+            if(it==snapshots.end()) return false;
+            const auto& spec=it->second->spec;
+            if(version==1) {
+                if(spec.frames!=required.second || spec.fps!=15 || (required.first=="wind" && spec.windGroups!=10)) return false;
+            } else if(required.first=="settle") {
+                if(spec.loop || spec.frames/spec.fps<.2) return false;
+            } else if(spec.frames!=required.second) return false;
             for(const auto& row:it->second->frames) digest.update(row.data(),row.size());
             const auto& mask=it->second->compressedMask;
             digest.update(mask.data(),mask.size());
         }
         if(j.str("sourceDigest")!=digest.hex()) return false;
         std::map<std::string,std::vector<ReleasePoseOffset>> ready;
-        for(const auto& key:std::vector<std::pair<std::string,int>>{{"wriggle",24},{"wind",240}}) {
+        for(const auto& key:std::vector<std::pair<std::string,int>>{{"wriggle",w},{"wind",v}}) {
             auto* entries=j.get(key.first);
             if(!entries || entries->type!=Json::ARR || int(entries->a.size())!=key.second) return false;
             auto& poses=ready[key.first];

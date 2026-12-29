@@ -69,6 +69,13 @@ func matchCharacterZone(x: CGFloat, y: CGFloat, seated: Bool, zones: [CharacterZ
     }
 }
 
+struct FlightBridgeRoute: Codable {
+    let source: String
+    let prefixFrames: Int
+    let banks: [String]
+    let sourceDigest: String
+}
+
 struct PackManifest: Codable {
     let schema: String
     let label: String
@@ -91,8 +98,11 @@ final class LoadedClip {
     let spec: PackClipSpec
     let images: [NSImage]
     let mask: Data
-    init(spec: PackClipSpec, images: [NSImage], mask: Data) {
+    let renderKey: String
+    let frameOverrides: [Int: Data]
+    init(spec: PackClipSpec, images: [NSImage], mask: Data, renderKey: String? = nil, frameOverrides: [Int:Data] = [:]) {
         self.spec = spec; self.images = images; self.mask = mask
+        self.renderKey = renderKey ?? spec.id; self.frameOverrides = frameOverrides
     }
     func opaque(frame: Int, normX: CGFloat, normYFromBottom: CGFloat, flippedX: Bool, threshold: UInt8) -> Bool {
         guard !images.isEmpty else { return false }
@@ -318,6 +328,25 @@ final class PetPack {
 
     private let snapshots: [String: ClipSnapshot]
     private var releaseProfile: ReleasePoseProfile?
+    private struct FlightRoute { let prefix: Int; let phases: [(String,Int)] }
+    private var flightRoutes = [String:FlightRoute]()
+    func flightBridge(_ source: String, _ phase: Int) -> LoadedClip? {
+        guard let route = flightRoutes[source], route.phases.indices.contains(phase) else { return nil }
+        let (bank, offset) = route.phases[phase]
+        guard let snap = snapshots[bank],
+              let raw = try? ClipSnapshot.inflateMask(snap.compressedMask, snap.spec) else { return nil }
+        let original = clip("flight")
+        guard original.spec.id == "flight" else { return nil }
+        var images = original.images, mask = original.mask, data = [Int:Data]()
+        let stride = snap.spec.maskWidth * snap.spec.maskHeight
+        for j in 0..<route.prefix {
+            let bytes = snap.frames[offset+j]
+            guard let image = NSImage(data:bytes) else { return nil }
+            images[j] = image; data[j] = bytes
+            mask.replaceSubrange(j*stride..<(j+1)*stride, with: raw[(offset+j)*stride..<(offset+j+1)*stride])
+        }
+        return LoadedClip(spec:original.spec, images:images, mask:mask, renderKey:"flight/phase/\(source)/\(phase)", frameOverrides:data)
+    }
     func releasePose(_ clip: String, _ phase: Int) -> ReleasePoseOffset? { releaseProfile?.pose(clip,phase) }
     private let lock = NSCondition()
     private let idle: LoadedClip
@@ -395,9 +424,11 @@ final class PetPack {
         var calibration: PetBodyScale?
         var measuredSpeed = 0.0
         var parsedZones: [CharacterZone] = []
+        var gaitMetadata: [String: Any]?
         var parsedName = "德蕾琪娜"
         var parsedVersion = ""
         if let object = Self.characterMetadata(at: rootURL) {
+            gaitMetadata = object["gaitContact"] as? [String:Any]
             if let value = object["bodyScale"] {
                 let fields = value as? [String: Any]
                 func number(_ key: String) -> Double {
@@ -515,6 +546,16 @@ final class PetPack {
             FileManager.default.fileExists(atPath:url.path) || (try? url.resourceValues(forKeys:[.isSymbolicLinkKey]).isSymbolicLink) == true
         }
         var releaseRoot = rootURL
+        var routeDeclarations = [FlightBridgeRoute]()
+        var routeFormatValid = true
+        func readRoutes(_ data: Data) {
+            guard let object=(try? JSONSerialization.jsonObject(with:data)) as? [String:Any],
+                  let raw=object["flightBridges"] else { return }
+            guard let bytes=try? JSONSerialization.data(withJSONObject:raw,options:[.fragmentsAllowed]),
+                  let list=try? JSONDecoder().decode([FlightBridgeRoute].self,from:bytes) else { routeFormatValid=false;return }
+            routeDeclarations += list
+        }
+        readRoutes(data)
         if stock || present(extraRoot) {
             let values = try? extraRoot.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey])
             guard values?.isDirectory == true, values?.isSymbolicLink != true else { throw PackIssue("Extras 必須是實體資料夾") }
@@ -541,6 +582,7 @@ final class PetPack {
                 if ["sit","rise","start","stop"].contains(spec.id) && spec.loop { throw PackIssue("Extras · 過渡片段不可循環 · " + spec.id) }
                 selected.append(spec)
             }
+            readRoutes(extraData)
             let poses = try extraReader.validateAll(selected,manifest:m)
             checked.merge(poses) { _, pose in pose }
             if present(extraRoot.appendingPathComponent("release-pose.json")) {
@@ -557,15 +599,85 @@ final class PetPack {
                let profile=try? JSONDecoder().decode(ReleasePoseProfile.self,from:bytes), profile.valid {
                 var digest=SHA256()
                 var exact=true
-                for (id,count) in [("wriggle",24),("wind",240),("settle",9)] {
-                    guard let clip=checked[id],clip.spec.frames==count,clip.spec.fps==15,
-                          id != "wind" || clip.spec.windGroupCount == 10 else { exact=false;break }
+                for (id,count) in [("wriggle",profile.wriggle.count),("wind",profile.wind.count),("settle",9)] {
+                    if profile.version==2 && id != "settle" && count==0 {
+                        if checked[id] != nil { exact=false;break }
+                        continue
+                    }
+                    guard let clip=checked[id] else {exact=false;break}
+                    if profile.version==1 {
+                        guard clip.spec.frames==count,clip.spec.fps==15,
+                              id != "wind" || clip.spec.windGroupCount == 10 else {exact=false;break}
+                    } else if id=="settle" {
+                        guard !clip.spec.loop, Double(clip.spec.frames)/clip.spec.fps >= 0.2 else {exact=false;break}
+                    } else if clip.spec.frames != count {exact=false;break}
                     for data in clip.frames { digest.update(data:data) }
                     digest.update(data:clip.compressedMask)
                 }
                 if exact && digest.finalize().map({String(format:"%02x",$0)}).joined()==profile.sourceDigest { releaseProfile=profile }
             }
             if releaseProfile == nil { warn("release-pose 未使用：校準不符合實際素材或格式") }
+        }
+        func digest(_ ids: [String]) -> String? {
+            var hash=SHA256()
+            for id in ids {
+                guard let clip=checked[id] else { return nil }
+                for frame in clip.frames { hash.update(data:frame) }
+                hash.update(data:clip.compressedMask)
+            }
+            return hash.finalize().map { String(format:"%02x",$0) }.joined()
+        }
+        var routes = [String:FlightRoute]()
+        var routesValid = routeFormatValid && routeDeclarations.count <= 2
+        if routesValid {
+            for d in routeDeclarations {
+                guard ["wind","wriggle"].contains(d.source), routes[d.source] == nil,
+                      let origin=checked[d.source]?.spec, let flight=checked["flight"]?.spec, !flight.loop,
+                      (1...12).contains(d.prefixFrames), d.prefixFrames < flight.frames,
+                      !d.banks.isEmpty, d.banks.count <= 32, Set(d.banks).count == d.banks.count,
+                      digest([d.source,"flight"]+d.banks) == d.sourceDigest else { routesValid=false;break }
+                var phases = [(String,Int)]()
+                for bank in d.banks {
+                    guard bank.hasPrefix("flight-bridge-"), let spec=checked[bank]?.spec, !spec.loop, !spec.seated,
+                          spec.fps==flight.fps, spec.width==flight.width, spec.height==flight.height,
+                          spec.maskWidth==flight.maskWidth, spec.maskHeight==flight.maskHeight,
+                          spec.frames % d.prefixFrames == 0 else { routesValid=false;break }
+                    for i in stride(from:0,to:spec.frames,by:d.prefixFrames) { phases.append((bank,i)) }
+                }
+                guard routesValid, phases.count==origin.frames else { routesValid=false;break }
+                routes[d.source]=FlightRoute(prefix:d.prefixFrames,phases:phases)
+            }
+        }
+        if routesValid { flightRoutes=routes } else { warn("flightBridges 未使用：校準不符合實際素材或格式") }
+        // macOS uses its duration-scaled contact clock. The exact measured speed
+        // can come from the same metadata as the shared Windows/Linux engine.
+        if let g=gaitMetadata, measuredSpeed==0 {
+            let ids=["start","rightstart","walk","rightwalk","stop","rightstop"]
+            let validClips=zip(ids,[24,24,18,18,18,18]).allSatisfy { id,count in
+                guard let s=checked[id]?.spec else { return false }
+                return s.frames==count && s.fps==15 && s.loop == (id=="walk" || id=="rightwalk")
+            }
+            func number(_ value: Any?) -> Double? {
+                guard let n=value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite else { return nil }
+                return n.doubleValue
+            }
+            func side(_ key: String, speed:Double) -> Bool {
+                guard let s=g[key] as? [String:Any] else {return false}
+                for (name,count) in [("stride",9),("stop",11)] {
+                    guard let seq=s[name] as? [Any], seq.count==count else {return false}
+                    var prev=0.0
+                    for (i,value) in seq.enumerated() {
+                        guard let n=number(value), n>=prev, n<=speed*0.6, i != 0 || n==0 else {return false}
+                        prev=n
+                    }
+                }
+                return true
+            }
+            if validClips, number(g["version"]) == 1, let speed=number(g["speed"]),
+               petValidWalkSpeed(speed,Int32(m.frameWidth)) != 0, side("left",speed:speed), side("right",speed:speed),
+               digest(ids)==g["sourceDigest"] as? String {
+                measuredSpeed=speed
+            } else { warn("gaitContact 未使用：校準不符合實際素材或格式") }
         }
         snapshots = checked
         let first = try checked["idle"]!.decode()

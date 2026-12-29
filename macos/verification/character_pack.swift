@@ -22,6 +22,23 @@ func characterPackChecks() throws {
         } else { check(false,"wind case 5 phase 12 has calibration") }
     }
     let fio = try PetPack(rootURL:packRoot.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("packs/phoenix-fantasy"))
+    let originalFlight=fio.clip("flight")
+    let routeMaskSize=originalFlight.spec.maskWidth*originalFlight.spec.maskHeight
+    var bridgeCount=0
+    for phase in 0..<240 {
+        guard let bridge=fio.flightBridge("wind",phase) else {check(false,"actual authored wind flight prefix");continue}
+        let bank=String(format:"flight-bridge-%02d",phase/24)
+        for j in 0..<4 {
+            let sample=DisplaySample(clip:bridge,index:j,flipped:false)
+            check(bridge.frameOverrides[j]==fio.frameData(bank,at:(phase%24)*4+j),"exact phase sprite")
+            check(FrameStore.sourceImage(sample,pack:fio) != nil,"actual frame source resolves")
+        }
+        check(bridge.renderKey != originalFlight.renderKey && bridge.spec.id=="flight","isolated derived clip key")
+        check(bridge.images[4] === originalFlight.images[4] && bridge.mask.dropFirst(4*routeMaskSize)==originalFlight.mask.dropFirst(4*routeMaskSize),"exact flight tail")
+        bridgeCount+=1
+    }
+    check(bridgeCount==240 && builtin.flightBridge("wind",5)==nil && fio.flightBridge("wind",240)==nil,"route phase bounds and no cross-pack fallback")
+    print("PASS authored flight bridge: 240 phases and original tail")
     check(PetTouch.zone(x:148/288, y:1-84/346, seated:false, pack:fio).1 == "face", "Fio standing face dialogue")
     check(PetTouch.zone(x:115/288, y:1-135/346, seated:true, pack:fio).1 == "face", "Fio seated face dialogue")
     check(PetTouch.zone(x:145/288, y:1-53/346, seated:false, pack:fio).1 == "head", "Fio hair remains head")
@@ -136,17 +153,54 @@ func characterPackChecks() throws {
     let packFolder = packRoot.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("packs")
     let remi = try PetPack(rootURL:packFolder.appendingPathComponent("remielle-shadow-pool"))
     verifyWalkClock(remi,strictCruise:false)
-    let remiOffsets = ["wriggle","wind"].reduce(0) { n,id in
-        n + (0..<(id=="wind" ? 240:24)).filter { remi.releasePose(id,$0) != nil }.count
+    // Compare every declared phase against the exact installed profile, not
+    // yesterday's count or rejected index. A fresh render changes some safety
+    // rejections, so those values belong to the validated data, not the loader.
+    let remiProfileURL = remi.rootURL.appendingPathComponent("Extras/release-pose.json")
+    let remiProfile = try JSONDecoder().decode(ReleasePoseProfile.self,from:Data(contentsOf:remiProfileURL))
+    check(remiProfile.valid,"Remielle release-pose profile shape and bounds")
+    var remiOffsets = 0
+    for (id,rows) in [("wriggle",remiProfile.wriggle),("wind",remiProfile.wind)] {
+        check(rows.contains(where:{$0 != nil}),"Remielle \(id) is actually calibrated")
+        for (phase,expected) in rows.enumerated() {
+            let actual=remi.releasePose(id,phase)?.bands
+            check(actual==expected,"Remielle exact actual release calibration \(id) \(phase)")
+            if actual != nil { remiOffsets += 1 }
+        }
     }
-    check(remiOffsets==240,"Remielle new hand and arm assets use exact updated release calibration")
-    check(remi.releasePose("wind",148)==nil,"reject the one unsafe larger-display fit")
-    if let pose=remi.releasePose("wind",0) {
+    if let phase=remiProfile.wind.firstIndex(where:{$0 != nil}),let pose=remi.releasePose("wind",phase) {
         check(pose.warped(remi.clip("settle").images[0],strength:1) != nil,"updated Remielle warp renders")
     } else { check(false,"updated Remielle release warp exists") }
+    print("PASS Remielle exact 264-phase profile, enabled offsets",remiOffsets)
     let varied = root.appendingPathComponent("variable-cadence")
     try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
     try FileManager.default.copyItem(at:packFolder.appendingPathComponent("phoenix-fantasy"),to:varied)
+    let newMeta=varied.appendingPathComponent("character.json")
+    var newCharacter=try JSONSerialization.jsonObject(with:Data(contentsOf:newMeta)) as! [String:Any]
+    newCharacter["id"]="future-role-compatibility"
+    try JSONSerialization.data(withJSONObject:newCharacter).write(to:newMeta)
+    let futurePoseURL=varied.appendingPathComponent("Extras/release-pose.json")
+    var futurePose=try JSONSerialization.jsonObject(with:Data(contentsOf:futurePoseURL)) as! [String:Any]
+    futurePose["version"]=2
+    try JSONSerialization.data(withJSONObject:futurePose).write(to:futurePoseURL)
+    do {
+        let future=try PetPack(rootURL:varied)
+        check(future.characterId=="future-role-compatibility" && future.flightBridge("wind",17) != nil && future.releasePose("wind",107) != nil,"unknown ID loads authored release and v2 settle")
+        check(future.walkSourceSpeedPxPerSecond==fio.walkSourceSpeedPxPerSecond && future.walkSourceSpeedPxPerSecond>0,"unknown ID measured cadence")
+    }
+    // A stale route has to fall back to the ordinary flight clip, not another pack.
+    let manifestURL=varied.appendingPathComponent("Extras/manifest.json")
+    let validManifest=try Data(contentsOf:manifestURL)
+    var stale=try JSONSerialization.jsonObject(with:validManifest) as! [String:Any]
+    var staleRoutes=stale["flightBridges"] as! [[String:Any]]
+    staleRoutes[0]["sourceDigest"]=String(repeating:"0",count:64)
+    stale["flightBridges"]=staleRoutes
+    try JSONSerialization.data(withJSONObject:stale).write(to:manifestURL)
+    do {
+        let future=try PetPack(rootURL:varied)
+        check(future.flightBridge("wind",17)==nil && future.assetWarning.contains("flightBridges"),"stale route falls back with warning")
+    }
+    try validManifest.write(to:manifestURL)
     for url in [varied.appendingPathComponent("manifest.json"),varied.appendingPathComponent("Extras/manifest.json")] where FileManager.default.fileExists(atPath:url.path) {
         var obj=try JSONSerialization.jsonObject(with:Data(contentsOf:url)) as! [String:Any]
         var clips=obj["clips"] as! [[String:Any]]

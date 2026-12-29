@@ -52,6 +52,7 @@ final class FrameStore {
     private struct Key: Hashable {
         let clip: String
         let index: Int
+        let derived: Bool
         var walking: Bool { clip == "walk" || clip == "rightwalk" }
         var loops: Bool { clip == "idle" || walking }
     }
@@ -104,7 +105,7 @@ final class FrameStore {
             self.pack = pack
             self.pixels = pixels
         }
-        let key = Key(clip: sample.clip.spec.id, index: sample.index)
+        let key = Key(clip: sample.clip.renderKey, index: sample.index, derived: !sample.clip.frameOverrides.isEmpty)
         if let hit = frames[key] { return hit.load() ?? render() }
         guard let frame = render() else { return nil }
         // At 360 and 432 px the seven clips can exceed 36 MiB. Keep the
@@ -162,7 +163,7 @@ final class FrameStore {
     // here can keep a second full-size representation on the loaded clip.
     static func sourceImage(_ sample: DisplaySample, pack: PetPack) -> CGImage? {
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
-        guard let data = pack.frameData(sample.clip.spec.id, at: sample.index),
+        guard let data = sample.clip.frameOverrides[sample.index] ?? pack.frameData(sample.clip.spec.id, at: sample.index),
               let source = CGImageSourceCreateWithData(data as CFData, options) else { return nil }
         return CGImageSourceCreateImageAtIndex(source, 0, options)
     }

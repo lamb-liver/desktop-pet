@@ -124,14 +124,14 @@ void Companion::tick() {
     setSample(clipHandle, frameIndex, flip);
     if (releaseBridge) {
         const bool settle = *releaseBridge == "settle";
-        auto bridge = pack.acquire(*releaseBridge);
+        auto bridge = releaseBridgeClip ? releaseBridgeClip : pack.acquire(*releaseBridge);
         const auto& spec = bridge->spec;
         // Settle follows the authored clock. Flight ends at ground contact.
         const double frame = settle ? Gait::frame(clipTime, spec.fps) :
             clipTime / std::max(0.01, drop ? drop->contactTime() : 0.01) * spec.frames;
         if (spec.id == *releaseBridge && frame < spec.frames)
             setSample(bridge, int(frame), false);
-        else releaseBridge.reset();
+        else { releaseBridge.reset(); releaseBridgeClip.reset(); }
     }
     Pt cursor = host->cursor();
     if (lastUserCursor) lastCursorSpeed = hypot2(cursor.x - lastUserCursor->x, cursor.y - lastUserCursor->y) / std::max(0.008, dt);

@@ -28,7 +28,7 @@ for (actor, cm) in zip(packs, [140.0,156.0,167.0]) {
         let height = frame.height*(b.soleY-b.crownY)/Double(m.frameHeight)
         if actor.walkSourceSpeedPxPerSecond > 0 {
             check(abs(p.strideSpeed-actor.walkSourceSpeedPxPerSecond*frame.width/Double(m.frameWidth))<0.0001,"source walking cadence")
-            if pt == 144 { check(abs(p.strideSpeed-94.52)<0.03,"measured Remi planted gait speed") }
+            if pt == 144 && actor.characterId == "remielle-shadow-pool" { check(abs(p.strideSpeed-94.52)<0.03,"measured Remi planted gait speed") }
         }
         check(abs(height-target)<=0.51, "actual panel stature")
         check(abs(frame.width/Double(m.frameWidth)-frame.height/Double(m.frameHeight))<0.006,"equal scale")

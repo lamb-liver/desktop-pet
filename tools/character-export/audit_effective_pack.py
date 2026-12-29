@@ -78,13 +78,47 @@ def audit(role, base, extras):
     release=None
     if candidates:
         release=read(candidates[0]);digest=hashlib.sha256()
-        for id,n in (("wriggle",24),("wind",240),("settle",9)):
+        version=release.get("version")
+        if version not in (1,2):raise ValueError(f"unknown release calibration: {role}")
+        widths=[("wriggle",24),("wind",240)] if version==1 else [(id,len(release[id])) for id in ("wriggle","wind")]
+        if version==2 and (not any(n for _,n in widths) or any(n>600 for _,n in widths)):raise ValueError(f"invalid phase count: {role}")
+        for id,n in widths+[("settle",9)]:
+            if version==2 and id!="settle" and n==0:
+                if id in referenced:raise ValueError(f"missing calibrated phase: {role}/{id}")
+                continue
             root,c=referenced[id]
-            if c["frames"]!=n or c["fps"]!=15: raise ValueError(f"unexpected calibrated clip: {role}/{id}")
+            if version==1 and (c["frames"]!=n or c["fps"]!=15) or version==2 and ((id=="settle" and (c["loop"] or c["frames"]/c["fps"]<.2)) or (id!="settle" and c["frames"]!=n)):
+                raise ValueError(f"unexpected calibrated clip: {role}/{id}")
             for rel in file_refs(c): digest.update(checked_path(root,rel).read_bytes())
-        if release.get("version")!=1 or release.get("sourceDigest")!=digest.hexdigest(): raise ValueError(f"stale or incompatible release calibration: {role}")
-        for id,n in (("wriggle",24),("wind",240)):
+        if release.get("sourceDigest")!=digest.hexdigest(): raise ValueError(f"stale or incompatible release calibration: {role}")
+        for id,n in widths:
             if len(release[id])!=n or any(row is not None and (len(row)!=8 or any(type(v) not in (int,float) or not math.isfinite(v) or abs(v)>(.084 if k%2==0 else .06) for k,v in enumerate(row))) for row in release[id]): raise ValueError(f"invalid release offsets: {role}/{id}")
+    def source_digest(ids):
+        h=hashlib.sha256()
+        for id in ids:
+            root,spec=referenced[id]
+            for rel in file_refs(spec):h.update(checked_path(root,rel).read_bytes())
+        return h.hexdigest()
+    gait=meta.get("gaitContact")
+    if gait is not None:
+        ids=["start","rightstart","walk","rightwalk","stop","rightstop"]
+        if gait.get("version")!=1 or gait.get("sourceDigest")!=source_digest(ids):
+            raise ValueError(f"stale contact profile: {role}")
+    routes=[d for _,_,man in roots for d in man.get("flightBridges",[])]
+    seen=set()
+    for route in routes:
+        src=route["source"];n=route["prefixFrames"];banks=route["banks"]
+        if src not in ("wind","wriggle") or src in seen or type(n)!=int or not 1<=n<=12 or n>=referenced["flight"][1]["frames"] or not banks or len(set(banks))!=len(banks):
+            raise ValueError(f"invalid flight route: {role}")
+        seen.add(src)
+        count=0
+        for bank in banks:
+            spec=referenced[bank][1]
+            if not bank.startswith("flight-bridge-") or spec["frames"]%n or spec["loop"] or spec["seated"]:
+                raise ValueError(f"bad flight bank: {role}/{bank}")
+            count+=spec["frames"]//n
+        if count!=referenced[src][1]["frames"] or route["sourceDigest"]!=source_digest([src,"flight",*banks]):
+            raise ValueError(f"stale flight route: {role}/{src}")
     return {"role":role,"clips":effective,"deliberateAliases":aliases,"referenceCounts":counts,
             "releaseDigest":release["sourceDigest"] if release else None,
             "releaseOffsets":sum(row is not None for key in ("wriggle","wind") for row in release[key]) if release else 0}

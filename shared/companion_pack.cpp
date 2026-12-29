@@ -220,6 +220,7 @@ void Companion::activatePack(PetPack& next, std::string path, std::string id, st
     shown.reset();
     prevShown.reset();
     releaseBridge.reset();
+    releaseBridgeClip.reset();
     releasePose={};
     queuedAction.reset();
     visit.reset(); seat.reset(); seatApproach.reset(); walkGoal.reset(); deferredWalk.reset();
