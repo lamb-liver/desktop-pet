@@ -185,6 +185,74 @@ func energyTests() throws {
     }
 }
 try energyTests()
+func verifyEnergyFailureContracts() throws {
+    try withIsolatedDefaults { defaults, _ in
+        let fixture = MockEnergyFixture(defaults: defaults, allowsStoredCredentials: true)
+        var now = Date(timeIntervalSince1970: 1700000000)
+        let session = EnergySession(defaults: defaults, store: fixture.store, fetch: fixture.fetch, now: { now })
+        var cancelled = 0
+        _ = session.verify(role: "1", server: "prod_gf_jp", id: "123", token: "mock") { result in
+            if case .failure(let error) = result, error is CancellationError { cancelled += 1 }
+        }
+        session.setOffline(true)
+        fixture.respond(90)
+        check(cancelled == 1 && fixture.cancelled == 1, "offline verification delivers cancellation exactly once")
+        session.setOffline(false)
+        try session.link(role: "1", server: "prod_gf_jp", id: "123", token: "mock", remember: false)
+        session.refresh()
+        fixture.respond(.success(ZZZNote(current: 0, max: 0)))
+        check(session.snapshot == nil && session.syncError != nil, "injected malformed payload never becomes a snapshot")
+        now += 599
+        session.refresh()
+        check(fixture.replies.isEmpty, "poll does not occur before 600 seconds")
+        now += 1
+        session.refresh()
+        fixture.respond(239, 360)
+        check(session.snapshot?.fetchedAt == now && session.syncError == nil, "injected clock timestamps refresh")
+        check(HoYoLABZZZ.credentials(id: "123", token: "v2abc=.def")?.1 == "v2abc=.def", "v2 token accepts embedded equals")
+        session.unlink()
+        defaults.set(true, forKey: "pet.hoyolab.enabled")
+        defaults.set("1", forKey: "pet.hoyolab.role")
+        defaults.set("prod_gf_jp", forKey: "pet.hoyolab.server")
+        fixture.credentials[HoYoLABZZZ.ltuidAccount] = "123"
+        fixture.credentials[HoYoLABZZZ.ltokenAccount] = "mock"
+        let legacy = EnergySession(defaults: defaults, store: fixture.store, fetch: fixture.fetch, now: { now })
+        legacy.refresh(userInitiated: true)
+        fixture.respond(239, 360)
+        check(legacy.warning != nil && legacy.syncError == nil && legacy.freshness(at: now) == .synced,
+              "migration failure is a warning, not failed sync")
+        _ = legacy.consumeFullNotice(visible: true, at: now)
+        legacy.refresh(force: true)
+        fixture.respond(240, 0)
+        check(legacy.confirmedFull && legacy.consumeFullNotice(visible: true, at: now) == 240,
+              "migration warning does not suppress genuine full notice")
+        legacy.unlink()
+    }
+    print("PASS energy cancellation, rejected payload, 600-second clock and migration warning")
+}
+try verifyEnergyFailureContracts()
+
+func verifyUnreadableReminders() throws {
+    try withIsolatedDefaults { defaults, _ in
+        let original = Data("[{\"kind\":\"future-kind\"}]".utf8)
+        let now = Date(timeIntervalSince1970: 1700000000)
+        defaults.set(original, forKey: LocalReminder.listKey)
+        let mirror = LocalReminder(kind: .water, fireAt: now + 600)
+        mirror.save(defaults)
+        check(LocalReminder.restore(defaults).first?.kind == .water &&
+              defaults.data(forKey: LocalReminder.listKey) == original &&
+              defaults.data(forKey: LocalReminder.listKey + ".unreadable") == original,
+              "unknown or unreadable list is never overwritten on restore")
+        LocalReminder.persist([mirror], defaults)
+        check(defaults.data(forKey: LocalReminder.listKey + ".unreadable") == original,
+              "explicit new list retains recovery bytes")
+        let paused = LocalReminder(kind: .rest, fireAt: now - 600, remaining: 180)
+        check(paused.statusLine(at: now).contains("已暫停"), "paused reminder is not shown as overdue")
+    }
+    print("PASS unreadable reminder preservation and paused summary")
+}
+try verifyUnreadableReminders()
+
 // Advance one simulated day at the scan cadence without changing the system clock.
 func dayOfDisplayChanges() {
     let main = CGRect(x:0, y:0, width:1920, height:1080)
@@ -753,16 +821,18 @@ func frameStoreCacheChecks() throws {
     let geometry = FrameStore.FilterGeometry(size: CGSize(width:180,height:195), backingScale:2, divisor:9)
     let resized = FrameStore.FilterGeometry(size: CGSize(width:216,height:234), backingScale:2, divisor:7)
     store.remember(idleImages[0], geometry: geometry, filtered: (idleImages[0], 0), cost: entry.cost)
-    check(store.bytes <= FrameStore.limit && store.filtered(idleImages[0], geometry: geometry) == nil,
-          "blend endpoints share the byte bound with the sprite cache")
+    check(store.bytes <= FrameStore.limit && store.blendBytes == entry.cost && store.filtered(idleImages[0], geometry: geometry) != nil,
+          "blend endpoint admission is independent of the full sprite cache")
     store.clear()
     for i in 0...2 {
         store.remember(idleImages[i], geometry: geometry, filtered: (idleImages[i], CGFloat(i)), cost: entry.cost)
     }
-    check(store.bytes == 2 * entry.cost && store.filtered(idleImages[0], geometry: geometry) == nil &&
+    check(store.bytes == 0 && store.blendBytes == 2 * entry.cost && store.filtered(idleImages[0], geometry: geometry) == nil &&
           store.filtered(idleImages[2], geometry: geometry)?.inset == 2, "only the two latest blend endpoints survive")
     check(store.filtered(idleImages[2], geometry: resized) == nil,
           "crossfade endpoints cannot reuse a stale crop or sharpen strength after resize")
+    store.clearBlend()
+    check(store.blendBytes == 0 && store.filtered(idleImages[2], geometry: geometry) == nil, "blend endpoints released after fade")
     _ = pack.clip("perch")
     check(pack.cachedClipCount == 6, "unrelated clips restore normal limit")
     pack.setActiveClip("perch")

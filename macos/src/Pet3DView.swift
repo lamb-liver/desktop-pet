@@ -245,6 +245,7 @@ final class Pet3DView: NSView {
     }
 
     func endBlend() {
+        canvas?.store.clearBlend()
         previousSample = nil
         prevImage = nil
         crossfadeAlpha = 1

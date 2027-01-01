@@ -46,11 +46,16 @@ struct LocalReminder: Equatable, Codable {
     }
     static func restore(_ defaults: UserDefaults) -> [Self] {
         let legacy = load(defaults)
-        guard let data = defaults.data(forKey: listKey),
-              var list = try? JSONDecoder().decode([Self].self, from: data) else {
+        guard let data = defaults.data(forKey: listKey) else {
             let first = legacy.map { [$0] } ?? []
             persist(first, defaults)
             return first
+        }
+        guard var list = try? JSONDecoder().decode([Self].self, from: data) else {
+            // Keep exact original bytes, even if a later save writes a valid list.
+            let backupKey = listKey + ".unreadable"
+            if defaults.data(forKey: backupKey) == nil { defaults.set(data, forKey: backupKey) }
+            return legacy.map { [$0] } ?? []
         }
         // A downgraded app may have consumed, cancelled or replaced the mirrored entry.
         let old = next(list)
@@ -68,7 +73,7 @@ struct LocalReminder: Equatable, Codable {
         if let first = next(list) { first.save(defaults) } else { clear(defaults) }
     }
 
-    var targetClock: String { targetClock(relativeTo: Date()) }
+    var targetClock: String { targetClock(relativeTo: PetRuntime.now()) }
 
     private func targetClock(relativeTo now: Date) -> String {
         DateFormatter.localizedString(from: fireAt,
@@ -76,6 +81,7 @@ struct LocalReminder: Equatable, Codable {
     }
 
     func statusLine(at now: Date = PetRuntime.now()) -> String {
+        if remaining != nil { return summary }
         guard now < fireAt else { return title + "提醒已到" }
         let minutes = max(1, Int(ceil(fireAt.timeIntervalSince(now) / 60)))
         let h = minutes / 60, m = minutes % 60
@@ -109,7 +115,7 @@ final class ManualEnergyInput: NSView, NSTextFieldDelegate {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.messageText = "絕區零電量回滿提醒"
-        alert.informativeText = "輸入目前電量。上限 240、每 6 分鐘 +1。"
+        alert.informativeText = "輸入目前電量。上限 \(Polish.energyMax)、每 \(Polish.energyMinutesPerPoint) 分鐘 +1。"
         let input = ManualEnergyInput()
         alert.accessoryView = input
         alert.addButton(withTitle: "開始倒數")
@@ -148,7 +154,7 @@ final class ManualEnergyInput: NSView, NSTextFieldDelegate {
             status.textColor = .systemRed
             return
         }
-        let now = Date()
+        let now = PetRuntime.now()
         let due = LocalReminder(kind: .zzzBattery, fireAt: now.addingTimeInterval(check.minutesToFull * 60))
         reminder = due
         let clock = DateFormatter.localizedString(from: now, dateStyle: .none, timeStyle: .short)

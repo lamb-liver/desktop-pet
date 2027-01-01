@@ -145,6 +145,8 @@ func runHoYoLABLinkForm(_ energy: EnergySession, recovering: Bool = false) -> Bo
                 if NSApp.modalWindow === alert.window { NSApp.stopModal(withCode: .OK) }
             } catch {
                 switch error {
+                case is CancellationError:
+                    statusLabel.stringValue = "驗證已取消。請確認連動和離線設定後再試。"
                 case _ where recovering && !(error is ZZZNoteError):
                     statusLabel.stringValue = "未能儲存並核對新憑證。原連動資料已保留，請稍後再試。"
                 case PetKeychain.Failure.status(errSecUserCanceled):

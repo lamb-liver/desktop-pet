@@ -58,6 +58,7 @@ enum PetKeychain {
 
     private static func withSilentQuery<T>(_ attributes: [String: Any],
                                      perform: (CFDictionary) throws -> T) throws -> T {
+        dispatchPrecondition(condition: .onQueue(.main))
         var query = attributes
         // This ad-hoc Mac build uses the file-based login keychain (TN3137).
         // Scope its legacy UI switch to one synchronous operation. Fail closed.
@@ -185,7 +186,7 @@ enum HoYoLABZZZ {
             let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !value.isEmpty, value.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
             if value.contains(";") || value.hasPrefix("ltuid_v2=") || value.hasPrefix("ltoken_v2=") ||
-               value.range(of: #"^[A-Za-z0-9_]+=[^=]"#, options: .regularExpression) != nil {
+               (!value.hasPrefix("v2") && value.range(of: #"^[A-Za-z0-9_]+=[^=]"#, options: .regularExpression) != nil) {
                 let parts = value.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }
                 let found = parts.filter { $0.hasPrefix(name + "=") }
                 guard found.count == 1 else { return nil }
@@ -230,8 +231,7 @@ enum HoYoLABZZZ {
               let energy = payload["energy"] as? [String: Any],
               let progress = energy["progress"] as? [String: Any],
               let current = intValue(progress["current"]),
-              let maxValue = intValue(progress["max"]), (1...100000).contains(maxValue),
-              (0...maxValue).contains(current) else { throw ZZZNoteError.badResponse }
+              let maxValue = intValue(progress["max"]), EnergySnapshot.valid(current: current, max: maxValue) else { throw ZZZNoteError.badResponse }
         var note = ZZZNote(current: current, max: maxValue, restore: intValue(energy["restore"]))
         if let v = payload["vitality"] as? [String: Any], let c = intValue(v["current"]), let m = intValue(v["max"]) {
             note.vitality = (c, m)

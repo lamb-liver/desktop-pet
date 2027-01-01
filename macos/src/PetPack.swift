@@ -100,9 +100,11 @@ final class LoadedClip {
     let mask: Data
     let renderKey: String
     let frameOverrides: [Int: Data]
+    let variantID: UUID?
     init(spec: PackClipSpec, images: [NSImage], mask: Data, renderKey: String? = nil, frameOverrides: [Int:Data] = [:]) {
         self.spec = spec; self.images = images; self.mask = mask
         self.renderKey = renderKey ?? spec.id; self.frameOverrides = frameOverrides
+        variantID = frameOverrides.isEmpty ? nil : UUID()
     }
     func opaque(frame: Int, normX: CGFloat, normYFromBottom: CGFloat, flippedX: Bool, threshold: UInt8) -> Bool {
         guard !images.isEmpty else { return false }

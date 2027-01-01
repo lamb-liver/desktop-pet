@@ -10,16 +10,34 @@ final class FrameStore {
         var cost: Int { image.bytesPerRow * image.height }
     }
 
+    private struct PixelFormat {
+        let colorSpace: CGColorSpace
+        let bitmapInfo: CGBitmapInfo
+        let bitsPerComponent, bitsPerPixel: Int
+        let interpolate: Bool
+        let intent: CGColorRenderingIntent
+        init?(_ image: CGImage) {
+            guard let colorSpace = image.colorSpace, image.decode == nil else { return nil }
+            self.colorSpace = colorSpace
+            bitmapInfo = image.bitmapInfo
+            bitsPerComponent = image.bitsPerComponent
+            bitsPerPixel = image.bitsPerPixel
+            interpolate = image.shouldInterpolate
+            intent = image.renderingIntent
+        }
+    }
+
     private enum Entry {
         case direct(Frame)
-        case packed(NSData, width: Int, height: Int, stride: Int, x: Int, y: Int)
+        case packed(NSData, width: Int, height: Int, stride: Int, x: Int, y: Int, format: PixelFormat)
 
         init(_ frame: Frame, compress: Bool) {
             let image = frame.image
-            if compress, let source = image.dataProvider?.data, CFDataGetLength(source) == frame.cost,
+            if compress, let format = PixelFormat(image),
+               let source = image.dataProvider?.data, CFDataGetLength(source) == frame.cost,
                let data = try? (source as NSData).compressed(using: .lz4), data.length < frame.cost {
                 self = .packed(data, width: image.width, height: image.height,
-                               stride: image.bytesPerRow, x: frame.x, y: frame.y)
+                               stride: image.bytesPerRow, x: frame.x, y: frame.y, format: format)
             } else {
                 self = .direct(frame)
             }
@@ -28,21 +46,19 @@ final class FrameStore {
         var cost: Int {
             switch self {
             case .direct(let frame): return frame.cost
-            case .packed(let data, _, _, _, _, _): return data.length
+            case .packed(let data, _, _, _, _, _, _): return data.length
             }
         }
 
         func load() -> Frame? {
             switch self {
             case .direct(let frame): return frame
-            case let .packed(data, w, h, stride, x, y):
+            case let .packed(data, w, h, stride, x, y, format):
                 guard let raw = try? data.decompressed(using: .lz4), raw.length == stride * h,
                       let provider = CGDataProvider(data: raw as CFData),
-                      let space = CGColorSpace(name: CGColorSpace.sRGB),
-                      let image = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32,
-                          bytesPerRow: stride, space: space,
-                          bitmapInfo: CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue),
-                          provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+                      let image = CGImage(width: w, height: h, bitsPerComponent: format.bitsPerComponent, bitsPerPixel: format.bitsPerPixel,
+                          bytesPerRow: stride, space: format.colorSpace, bitmapInfo: format.bitmapInfo,
+                          provider: provider, decode: nil, shouldInterpolate: format.interpolate, intent: format.intent)
                 else { return nil }
                 return Frame(image: image, x: x, y: y)
             }
@@ -52,18 +68,20 @@ final class FrameStore {
     private struct Key: Hashable {
         let clip: String
         let index: Int
-        let derived: Bool
+        let variant: UUID?
         var walking: Bool { clip == "walk" || clip == "rightwalk" }
         var loops: Bool { clip == "idle" || walking }
     }
     // During crossfades keep the native filtered endpoints, before scaling
-    // and opacity. These are short lived and count against the same budget.
+    // and opacity. They use a separate short-lived byte budget.
     typealias FilteredImage = (image: NSImage, inset: CGFloat)
     struct FilterGeometry: Equatable {
         let size: CGSize
         let backingScale: CGFloat
         let divisor: Int32
     }
+    private(set) var blendBytes = 0
+    static let blendLimit = 8 * 1024 * 1024
     private var endpoints: [(input: NSImage, geometry: FilterGeometry, output: FilteredImage, cost: Int)] = []
 
     func filtered(_ input: NSImage, geometry: FilterGeometry) -> FilteredImage? {
@@ -74,13 +92,20 @@ final class FrameStore {
     }
 
     func remember(_ input: NSImage, geometry: FilterGeometry, filtered: FilteredImage, cost: Int) {
-        while !endpoints.isEmpty && (endpoints.count >= 2 || bytes + cost > Self.limit) {
-            bytes -= endpoints.removeFirst().cost
+        guard cost >= 0 && cost <= Self.blendLimit else { return }
+        if let duplicate = endpoints.firstIndex(where: { $0.input === input && $0.geometry == geometry }) {
+            blendBytes -= endpoints.remove(at: duplicate).cost
         }
-        if bytes + cost <= Self.limit {
-            endpoints.append((input, geometry, filtered, cost))
-            bytes += cost
+        while !endpoints.isEmpty && (endpoints.count >= 2 || blendBytes + cost > Self.blendLimit) {
+            blendBytes -= endpoints.removeFirst().cost
         }
+        endpoints.append((input, geometry, filtered, cost))
+        blendBytes += cost
+    }
+
+    func clearBlend() {
+        endpoints.removeAll()
+        blendBytes = 0
     }
 
     private weak var pack: PetPack?
@@ -88,11 +113,17 @@ final class FrameStore {
     private var frames: [Key:Entry] = [:]
     private var transitions: [Key] = []
     private(set) var bytes = 0
+    private(set) var hits = 0
+    private(set) var renders = 0
+    private(set) var rejected = 0
+    private var lastDecoded: (Key, Frame)?
     static let limit = 36 * 1024 * 1024
 
     func clear() {
-        endpoints.removeAll()
+        clearBlend()
         frames.removeAll()
+        lastDecoded = nil
+        hits = 0; renders = 0; rejected = 0
         transitions.removeAll()
         bytes = 0
         pack = nil
@@ -105,24 +136,41 @@ final class FrameStore {
             self.pack = pack
             self.pixels = pixels
         }
-        let key = Key(clip: sample.clip.renderKey, index: sample.index, derived: !sample.clip.frameOverrides.isEmpty)
-        if let hit = frames[key] { return hit.load() ?? render() }
+        let key = Key(clip: sample.clip.renderKey, index: sample.index, variant: sample.clip.variantID)
+        if let recent = lastDecoded, recent.0 == key { hits += 1; return recent.1 }
+        if let hit = frames[key] {
+            if let decoded = hit.load() {
+                hits += 1
+                if case .packed = hit { lastDecoded = (key, decoded) }
+                return decoded
+            }
+            // A damaged compressed entry must not cause repeated decode failures.
+            remove(key)
+        }
+        renders += 1
         guard let frame = render() else { return nil }
         // At 360 and 432 px the seven clips can exceed 36 MiB. Keep the
         // short walking loops directly displayable and pack the other pixels.
         let entry = Entry(frame, compress: pixels.width > 340 && !key.walking)
         let cost = entry.cost
-        guard cost <= Self.limit else { return frame }
+        guard cost <= Self.limit else { rejected += 1; return frame }
         // Keep a stable subset when a full round trip exceeds the budget.
         // Never let a start/stop sequence flush the idle or walking loops.
-        while key.loops && bytes + cost > Self.limit, let removed = transitions.popLast() {
-            if let old = frames.removeValue(forKey: removed) { bytes -= old.cost }
+        while bytes + cost > Self.limit,
+              let victim = transitions.first(where: { key.loops || $0.clip != key.clip }) {
+            remove(victim)
         }
-        guard bytes + cost <= Self.limit else { return frame }
+        guard bytes + cost <= Self.limit else { rejected += 1; return frame }
         frames[key] = entry
         if !key.loops { transitions.append(key) }
         bytes += cost
         return frame
+    }
+
+    private func remove(_ key: Key) {
+        if let old = frames.removeValue(forKey: key) { bytes -= old.cost }
+        transitions.removeAll { $0 == key }
+        if lastDecoded?.0 == key { lastDecoded = nil }
     }
 
     // Filter and scale the full image first. Keep a two-pixel border and copy

@@ -9,6 +9,10 @@ struct EnergySnapshot: Codable {
     let restore: Int?
     let fetchedAt: Date
 
+    static func valid(current: Int, max: Int) -> Bool {
+        (1...100000).contains(max) && (0...max).contains(current)
+    }
+
     struct Live {
         let current: Int
         let max: Int
@@ -18,13 +22,14 @@ struct EnergySnapshot: Codable {
     func live(at now: Date) -> Live {
         if current >= max { return Live(current: max, max: max, secondsToFull: 0) }
         // One point per 360 s. The first point can be part-way through its cycle.
-        let total = (max - current) * 360
-        guard let restore, restore > total - 360, restore <= total else {
+        let secondsPerPoint = Polish.energyMinutesPerPoint * 60
+        let total = (max - current) * secondsPerPoint
+        guard let restore, restore > total - secondsPerPoint, restore <= total else {
             return Live(current: current, max: max, secondsToFull: nil)
         }
         let elapsed = Int(Swift.min(Double(restore), Swift.max(0, now.timeIntervalSince(fetchedAt))))
         let left = restore - elapsed
-        return Live(current: max - (left + 359) / 360, max: max, secondsToFull: left)
+        return Live(current: max - (left + secondsPerPoint - 1) / secondsPerPoint, max: max, secondsToFull: left)
     }
 }
 
@@ -77,6 +82,7 @@ final class EnergySession {
     private var manualRefresh = false
     private var verification: UUID?
     private var cancelVerification: (() -> Void)?
+    private var verificationCompletion: ((Result<ZZZNote, Error>) -> Void)?
     private var credentials: Credentials?
     var needsCleanup: Bool { defaults.bool(forKey: Self.cleanupKey) }
     var retryTitle: String {
@@ -92,6 +98,7 @@ final class EnergySession {
     private let defaults: UserDefaults
     private let store: Store
     private let fetch: Fetch
+    private let clock: () -> Date
     private var generation = UUID()
     private var nextPoll = Date.distantPast
     private var wasFull: Bool?
@@ -102,15 +109,18 @@ final class EnergySession {
     private(set) var vitality: (Int, Int)?
     private(set) var cardSign: Bool?
     private(set) var videoStore: String?
-    private(set) var error: String?
+    private(set) var syncError: String?
+    private(set) var warning: String?
+    var error: String? { syncError ?? warning }
     private(set) var fetching = false
     var updated: (() -> Void)?
     var maskedRole: String { Safety.maskUID(role) }
 
-    init(defaults: UserDefaults = PetRuntime.defaults, store: Store = Store(insertIfAbsent: PetKeychain.insertIfAbsent), fetch: @escaping Fetch = HoYoLABZZZ.fetch) {
+    init(defaults: UserDefaults = PetRuntime.defaults, store: Store = Store(insertIfAbsent: PetKeychain.insertIfAbsent), fetch: @escaping Fetch = HoYoLABZZZ.fetch, now: @escaping () -> Date = { PetRuntime.now() }) {
         self.defaults = defaults
         self.store = store
         self.fetch = fetch
+        self.clock = now
         role = defaults.string(forKey: "pet.hoyolab.role") ?? ""
         server = defaults.string(forKey: "pet.hoyolab.server") ?? "prod_gf_jp"
         offline = defaults.bool(forKey: Self.offlineKey)
@@ -125,19 +135,18 @@ final class EnergySession {
             if let value = defaults.string(forKey: Self.pauseKey), let reason = Pause(rawValue: value) {
                 pause = reason
                 switch reason {
-                case .expired: error = ZZZNoteError.notLoggedIn.localizedDescription
-                case .missingCredentials: error = "找不到可用的連動資料，請重新連動 HoYoLAB。"
-                case .keychain, .legacy: error = "同步已暫停，請重試或重新驗證。"
+                case .expired: syncError = ZZZNoteError.notLoggedIn.localizedDescription
+                case .missingCredentials: syncError = "找不到可用的連動資料，請重新連動 HoYoLAB。"
+                case .keychain, .legacy: syncError = "同步已暫停，請重試或重新驗證。"
                 }
             } else if !defaults.bool(forKey: Self.formatKey) && !defaults.bool(forKey: Self.legacyConsent) {
                 pause = .legacy
-                error = "請選「讀取舊版連動資料…」繼續。"
+                syncError = "請選「讀取舊版連動資料…」繼續。"
             }
         }
         if linked, let bytes = defaults.data(forKey: Self.cacheKey),
            let saved = try? JSONDecoder().decode(EnergySnapshot.self, from: bytes),
-           saved.server == server, saved.role == role, (1...100000).contains(saved.max),
-           (0...saved.max).contains(saved.current) {
+           saved.server == server, saved.role == role, EnergySnapshot.valid(current: saved.current, max: saved.max) {
             snapshot = saved
             wasFull = saved.current >= saved.max
         }
@@ -157,7 +166,10 @@ final class EnergySession {
         verification = nil
         let cancel = cancelVerification
         cancelVerification = nil
+        let completion = verificationCompletion
+        verificationCompletion = nil
         cancel?()
+        completion?(.failure(CancellationError()))
     }
 
     func setOffline(_ enabled: Bool) {
@@ -192,7 +204,8 @@ final class EnergySession {
         server = "prod_gf_jp"
         snapshot = nil
         wasFull = nil
-        error = nil
+        syncError = nil
+        warning = nil
         vitality = nil
         cardSign = nil
         videoStore = nil
@@ -217,11 +230,21 @@ final class EnergySession {
         }
         let ticket = UUID()
         verification = ticket
+        verificationCompletion = completion
         let cancel = fetch(role, server, id, token) { [weak self] result in
-            guard let self, self.verification == ticket, self.canVerify(role, server, recovering: recovering) else { return }
+            guard let self, self.verification == ticket else { return }
             self.verification = nil
             self.cancelVerification = nil
-            completion(result)
+            self.verificationCompletion = nil
+            guard self.canVerify(role, server, recovering: recovering) else {
+                completion(.failure(CancellationError()))
+                return
+            }
+            if case .success(let note) = result, !EnergySnapshot.valid(current: note.current, max: note.max) {
+                completion(.failure(ZZZNoteError.badResponse))
+            } else {
+                completion(result)
+            }
         }
         if verification == ticket { cancelVerification = cancel }
         return { [weak self] in
@@ -229,10 +252,10 @@ final class EnergySession {
         }
     }
 
-    var confirmedFull: Bool { confirmedFull(at: Date()) }
+    var confirmedFull: Bool { confirmedFull(at: clock()) }
 
     private func confirmedFull(at now: Date) -> Bool {
-        guard linked, !offline, !fetching, error == nil, pause == nil, let value = snapshot,
+        guard linked, !offline, !fetching, syncError == nil, pause == nil, let value = snapshot,
               value.current >= value.max else { return false }
         return [.synced, .estimating].contains(freshness(at: now))
     }
@@ -242,6 +265,7 @@ final class EnergySession {
     func link(role: String, server: String, id: String, token: String, verified: ZZZNote? = nil, remember: Bool = true) throws {
         guard canLink, verification == nil, !role.isEmpty, !server.isEmpty,
               let (uid, secret) = HoYoLABZZZ.credentials(id: id, token: token) else { throw PetKeychain.Failure.invalid }
+        if let verified, !EnergySnapshot.valid(current: verified.current, max: verified.max) { throw ZZZNoteError.badResponse }
         let pair = Credentials(role: role, server: ZZZServer.saved(server), id: uid, token: secret)
         if remember {
             try store.write(Self.account, String(decoding: try JSONEncoder().encode(pair), as: UTF8.self))
@@ -260,7 +284,7 @@ final class EnergySession {
         if let verified {
             accept(verified)
             wasFull = verified.current >= verified.max
-            nextPoll = Date(timeIntervalSinceNow: 600)
+            nextPoll = clock().addingTimeInterval(600)
         }
     }
 
@@ -271,11 +295,13 @@ final class EnergySession {
               let (uid, secret) = HoYoLABZZZ.credentials(id: id, token: token) else {
             throw PetKeychain.Failure.invalid
         }
+        guard EnergySnapshot.valid(current: verified.current, max: verified.max) else { throw ZZZNoteError.badResponse }
         let pair = Credentials(role: role, server: server, id: uid, token: secret)
         let slot = UUID().uuidString
         let key = account(for: slot)
-        try store.insertIfAbsent(key, String(decoding: try JSONEncoder().encode(pair), as: UTF8.self))
+        // Register before the Keychain write so interrupted recovery remains unlinkable.
         defaults.set(recoverySlots + [slot], forKey: Self.recoverySlotsKey)
+        try store.insertIfAbsent(key, String(decoding: try JSONEncoder().encode(pair), as: UTF8.self))
         let saved = try store.read(key)
         guard try JSONDecoder().decode(Credentials.self, from: Data(saved.utf8)) == pair else {
             throw PetKeychain.Failure.invalid
@@ -285,7 +311,7 @@ final class EnergySession {
         defaults.removeObject(forKey: Self.legacyConsent)
         credentials = pair
         accept(verified)
-        nextPoll = Date(timeIntervalSinceNow: 600)
+        nextPoll = clock().addingTimeInterval(600)
         updated?()
     }
 
@@ -300,7 +326,7 @@ final class EnergySession {
         for key in recoverySlots.map({ account(for: $0) }) + [Self.account, HoYoLABZZZ.ltokenAccount, HoYoLABZZZ.ltuidAccount] {
             let result = store.remove(key)
             if !result.ok {
-                error = "鑰匙圈待清理。" + result.error
+                syncError = "鑰匙圈待清理。" + result.error
                 return result
             }
         }
@@ -334,7 +360,7 @@ final class EnergySession {
         credentials = nil
         pause = reason
         if !temporary { defaults.set(reason.rawValue, forKey: Self.pauseKey) }
-        error = message
+        syncError = message
     }
 
     // Run only after the server accepts this account. Keep both legacy items
@@ -351,17 +377,22 @@ final class EnergySession {
             }
             defaults.set(true, forKey: Self.formatKey)
             defaults.removeObject(forKey: Self.legacyConsent)
+            warning = nil
         } catch {
-            self.error = "同步成功，未能驗證合併憑證。舊資料已保留，重開後可能需要授權。"
+            self.warning = "同步成功，未能驗證合併憑證。舊資料已保留，重開後可能需要授權。"
         }
     }
 
     private func accept(_ note: ZZZNote) {
-        error = nil
+        guard EnergySnapshot.valid(current: note.current, max: note.max) else {
+            syncError = ZZZNoteError.badResponse.localizedDescription
+            return
+        }
+        syncError = nil
         pause = nil
         if !temporary { defaults.removeObject(forKey: Self.pauseKey) }
         let value = EnergySnapshot(role: role, server: server, current: note.current,
-                                   max: note.max, restore: note.restore, fetchedAt: Date())
+                                   max: note.max, restore: note.restore, fetchedAt: clock())
         snapshot = value
         vitality = note.vitality
         cardSign = note.cardSignDone
@@ -376,11 +407,11 @@ final class EnergySession {
     // dismiss a pause. No refresh path can request a system password.
     func refresh(force: Bool = false, userInitiated: Bool = false) {
         guard canRefresh, verification == nil, pause == nil || userInitiated, userInitiated || backgroundAllowed,
-              force || userInitiated || Date() >= nextPoll else { return }
+              force || userInitiated || clock() >= nextPoll else { return }
         manualRefresh = userInitiated
         fetching = true
         let ticket = generation
-        nextPoll = Date(timeIntervalSinceNow: 600)
+        nextPoll = clock().addingTimeInterval(600)
         let pair: Credentials
         do {
             pair = try loadCredentials(manual: userInitiated)
@@ -399,7 +430,7 @@ final class EnergySession {
         guard generation == ticket, !offline else { return }
         pause = nil
         if !temporary { defaults.removeObject(forKey: Self.pauseKey) }
-        error = nil
+        syncError = nil
         let cancel = fetch(role, server, pair.id, pair.token) { [weak self] result in
             guard let self, !Safety.staleHoYoLABResponse(ticket: ticket, epoch: self.generation, linked: self.linked) else { return }
             self.generation = UUID()
@@ -409,7 +440,7 @@ final class EnergySession {
             case .success(let note): self.accept(note)
             case .failure(let error):
                 if case ZZZNoteError.notLoggedIn = error { self.suspend(.expired, error.localizedDescription) }
-                else { self.error = (error as? ZZZNoteError ?? .network).localizedDescription }
+                else { self.syncError = (error as? ZZZNoteError ?? .network).localizedDescription }
             }
             self.updated?()
         }
@@ -419,7 +450,7 @@ final class EnergySession {
     func freshness(at now: Date = Date()) -> Polish.EnergyFreshness {
         if offline { return .offline }
         let auth = pause == .expired
-        let offline = error != nil && !auth
+        let offline = syncError != nil && !auth
         return Polish.classifyFreshness(linked: linked, fetching: fetching, hasSnapshot: snapshot != nil,
                                         authExpired: auth, offline: offline,
                                         fetchedAt: snapshot?.fetchedAt.timeIntervalSince1970 ?? 0,
@@ -468,7 +499,7 @@ final class EnergySession {
     }
 
     func consumeFullNotice(visible: Bool, at now: Date = Date()) -> Int? {
-        guard linked, !offline, !fetching, error == nil, pause == nil, let snap = snapshot else { return nil }
+        guard linked, !offline, !fetching, syncError == nil, pause == nil, let snap = snapshot else { return nil }
         let live = snap.live(at: now)
         let full = live.current >= live.max
         if !full { wasFull = false; return nil }
