@@ -18,11 +18,7 @@ struct ClipSnapshot {
 
     func decode() throws -> LoadedClip {
         let mask = try Self.inflateMask(compressedMask, spec)
-        let images = try frames.map { data -> NSImage in
-            guard let image = NSImage(data: data) else { throw PackIssue("無法解碼 PNG 影格") }
-            return image
-        }
-        return LoadedClip(spec: spec, images: images, mask: mask)
+        return LoadedClip(spec: spec, frames: frames, mask: mask)
     }
 
     static func inflateMask(_ data: Data, _ s: PackClipSpec) throws -> Data {
@@ -66,20 +62,20 @@ enum PackFile: String {
 }
 
 struct PackBudget {
-    private var bytesLeft = 192 * 1024 * 1024
-    private var pixelsLeft = 300_000_000
+    private var bytesLeft = 384 * 1024 * 1024
+    private var pixelsLeft = 1_200_000_000
 
     mutating func reserve(bytes: Int, for file: PackFile) throws {
         guard bytes > 0 else { throw PackIssue("\(file.rawValue) 是空檔案") }
         guard bytes <= file.limit else { throw PackIssue("\(file.rawValue) 超過 \(file.limit) 位元組") }
-        guard bytes <= bytesLeft else { throw PackIssue("影格包檔案總量超過 192 MiB") }
+        guard bytes <= bytesLeft else { throw PackIssue("影格包檔案總量超過 384 MiB") }
         bytesLeft -= bytes
     }
 
     mutating func reserve(pixels: Int, maskPixels: Int) throws {
-        guard pixels <= 48_000_000 else { throw PackIssue("單段影像超過 4,800 萬像素") }
-        guard maskPixels <= 16_000_000 else { throw PackIssue("單段遮罩超過 1,600 萬像素") }
-        guard pixels <= pixelsLeft else { throw PackIssue("影格包影像總量超過 3 億像素") }
+        guard pixels <= 192_000_000 else { throw PackIssue("單段影像超過 1 億 9,200 萬像素") }
+        guard maskPixels <= 64_000_000 else { throw PackIssue("單段遮罩超過 6,400 萬像素") }
+        guard pixels <= pixelsLeft else { throw PackIssue("影格包影像總量超過 12 億像素") }
         pixelsLeft -= pixels
     }
 }

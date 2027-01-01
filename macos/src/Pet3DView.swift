@@ -401,7 +401,7 @@ final class Pet3DView: NSView {
         let crop = !downsample && canvas != nil && backing == 2 && !hasPoseTransform && ratio >= 1.25
         let geometry = FrameStore.FilterGeometry(size: bounds.size, backingScale: backing, divisor: divisor, crop: crop)
         let blendStore = prevImage != nil && !hasPoseTransform ? canvas?.store : nil
-        imageCache.limit = canvas == nil ? 36 * 1024 * 1024 : 8 * 1024 * 1024
+        imageCache.limit = canvas == nil ? 64 * 1024 * 1024 : 8 * 1024 * 1024
         if let ready = blendStore?.filtered(input, geometry: geometry) { return ready }
         if let ready = imageCache.get(input, geometry: geometry) { return ready }
         guard let source = sourceImage(input) else { return (input, 0) }

@@ -1,5 +1,5 @@
 #!/bin/sh
-# 桌寵 1.0.1 Windows x64：主機端測試 → 交叉編譯 → PE 相依檢查。
+# 桌寵 1.1.0 Windows x64：主機端測試 → 交叉編譯 → PE 相依檢查。
 set -eu
 cd "$(dirname "$0")"
 PACK="${PACK:-../macos/pack}"
@@ -20,7 +20,7 @@ g++ -std=c++17 -O2 -Wall -Wextra tests/note_requests.cpp -pthread -o tests/note_
 ./tests/note_requests
 g++ -std=c++17 -O2 -Wall -Wextra tests/gait_profiles.cpp ../shared/pack.cpp -pthread -o tests/gait_profiles
 ./tests/gait_profiles ../macos/pack ../macos/Extras ../packs/phoenix-fantasy
-g++ -std=c++17 -O2 -Wall -Wextra ../tests/desktop_layout.cpp -o tests/desktop_layout
+g++ -std=c++17 -O2 -Wall -Wextra ../tests/desktop_layout.cpp ../shared/pack.cpp -pthread -o tests/desktop_layout
 ./tests/desktop_layout
 g++ -std=c++17 -O2 -Wall -Wextra ../tests/pose_cache.cpp ../shared/pack.cpp ../shared/draw.cpp -pthread -o tests/pose_cache
 ./tests/pose_cache ../macos/pack ../macos/Extras ../packs/phoenix-fantasy

@@ -11,7 +11,7 @@ static void check(PetPack& pack,int expected) {
         assert(clip->spec.id==id);
         for(int phase=0;phase<clip->spec.frames;++phase) {
             auto pose=pack.releasePoseFor(id,phase);
-            auto fit=fitReleasePose(clip->images[phase],settle->images);
+            auto fit=fitReleasePose(clip->images[phase],settle->decodeAll());
             assert(fit.enabled==pose.enabled);
             if(pose.enabled) {
                 ++activated;
@@ -26,7 +26,7 @@ static void check(PetPack& pack,int expected) {
                 frame.releaseStrength=ReleasePoseOffset::strength(.20);
                 frame.index=3;
                 frame.draw(a);
-                b.blitSprite(settle->images[3],false,1,false,{});
+                b.blitSprite(settle->displayImage(3, b.w, b.h, true),false,1,false,{});
                 assert(a.px==b.px);
                 assert(ReleasePoseOffset::strength(.20)==0);
             }

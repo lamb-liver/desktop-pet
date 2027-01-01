@@ -29,9 +29,14 @@ struct SpritePose {
         return a * fade + previous->alpha(oldIndex, x, y, oldFlip) * (1 - fade);
     }
     void draw(Canvas& canvas) const {
+        const bool deform = !transform.identity() || (release.enabled && releaseStrength > 0);
+        auto pick = [&](const LoadedClip& clip, int frame) -> RgbaImage {
+            if (deform) return clip.image(frame);
+            return clip.displayImage(frame, canvas.w, canvas.h, true);
+        };
         if (blending() && oldIndex >= 0 && oldIndex < int(previous->images.size()))
-            canvas.blitSprite(previous->images[oldIndex], oldFlip, 1 - fade, false, transform);
+            canvas.blitSprite(pick(*previous, oldIndex), oldFlip, 1 - fade, false, transform);
         if (current && index >= 0 && index < int(current->images.size()))
-            canvas.blitSprite(current->images[index], flip, blending() ? fade : 1, blending(), transform, &release, releaseStrength);
+            canvas.blitSprite(pick(*current, index), flip, blending() ? fade : 1, blending(), transform, &release, releaseStrength);
     }
 };

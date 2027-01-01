@@ -61,7 +61,7 @@ const char *extract(const fs::path& file, const fs::path& dest) {
     auto name = file.filename().u8string();
     const bool looksLikeApp = name.rfind(u8"DesktopPet-", 0) == 0;
     auto size = fs::file_size(file);
-    if (size > 128u*1024*1024) return "ZIP 超過 128 MB";
+    if (size > 256u*1024*1024) return "ZIP 超過 256 MB";
     Bytes zip(size), data;
     PetZip z{};
     if (!std::ifstream(file,std::ios::binary).read(reinterpret_cast<char*>(zip.data()), size) ||

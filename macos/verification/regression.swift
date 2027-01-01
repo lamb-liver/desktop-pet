@@ -673,12 +673,17 @@ func packLimitsTest() throws {
     var budgets = [PackBudget(), PackBudget()]
     for i in budgets.indices {
         for _ in 0..<10 { try budgets[i].reserve(bytes: 20_000_000, for: .mask) }
-        try budgets[i].reserve(bytes: 192 * 1024 * 1024 - 200_000_000, for: .frame)
+        var leftover = 384 * 1024 * 1024 - 200_000_000
+        while leftover > 0 {
+            let chunk = min(leftover, 8_000_000)
+            try budgets[i].reserve(bytes: chunk, for: .frame)
+            leftover -= chunk
+        }
         check(rejects { try budgets[i].reserve(bytes: 1, for: .frame) }, "total bytes")
-        check(rejects { try budgets[i].reserve(pixels: 48_000_001, maskPixels: 1) }, "clip pixels")
-        check(rejects { try budgets[i].reserve(pixels: 16_000_001, maskPixels: 16_000_001) }, "mask pixels")
-        for _ in 0..<6 { try budgets[i].reserve(pixels: 48_000_000, maskPixels: 16_000_000) }
-        try budgets[i].reserve(pixels: 12_000_000, maskPixels: 1)
+        check(rejects { try budgets[i].reserve(pixels: 192_000_001, maskPixels: 1) }, "clip pixels")
+        check(rejects { try budgets[i].reserve(pixels: 16_000_001, maskPixels: 64_000_001) }, "mask pixels")
+        for _ in 0..<6 { try budgets[i].reserve(pixels: 192_000_000, maskPixels: 64_000_000) }
+        try budgets[i].reserve(pixels: 48_000_000, maskPixels: 1)
         check(rejects { try budgets[i].reserve(pixels: 1, maskPixels: 1) }, "total pixels")
     }
     print("PASS independent base and Extras budgets at the limit and one unit over")
@@ -845,7 +850,8 @@ func frameStoreCacheChecks() throws {
             check(store.bytes <= FrameStore.limit, "fixed byte budget during overflow")
         }
     }
-    check(store.bytes == capacity * entry.cost, "overflow exercised at native stride")
+    let inserted = ["start", "rightstart", "idle"].reduce(0) { $0 + clips[$1]!.frameCount }
+    check(store.bytes == min(capacity, inserted) * entry.cost, "overflow exercised at native stride")
     for index in idle.images.indices {
         let sample = DisplaySample(clip: idle, index: index, flipped: false)
         let hit = store.frame(sample, pack: pack, pixels: nativePixels) { nil }

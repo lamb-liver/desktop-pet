@@ -4,6 +4,8 @@ struct FrameKey: Hashable {
     let clip: String
     let index: Int
     let variant: UUID?
+    var pixelWidth: Int = 0
+    var pixelHeight: Int = 0
 }
 struct CachePolicy {
     let pinned: Bool
@@ -81,7 +83,7 @@ final class FrameCache {
     private(set) var renders = 0
     private(set) var rejected = 0
     private var lastDecoded: (FrameKey, Frame)?
-    static let limit = 36 * 1024 * 1024
+    static let limit = 64 * 1024 * 1024
 
     func clear() {
         frames.removeAll()
@@ -104,8 +106,8 @@ final class FrameCache {
         }
         renders += 1
         guard let frame = render() else { return nil }
-        // At 360 and 432 px the seven clips can exceed 36 MiB. Keep the
-        // short walking loops directly displayable and pack the other pixels.
+        // Display-size frames share a 64 MiB budget. Keep short walking loops
+        // directly displayable and pack the other pixels.
         let entry = Entry(frame, compress: policy.compress)
         let cost = entry.cost
         guard cost <= Self.limit else { rejected += 1; return frame }

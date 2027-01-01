@@ -45,20 +45,83 @@ struct PackManifest: Codable {
     let clips: [PackClipSpec]
 }
 
+/// Lazy stand-in for the old decoded `[NSImage]` array. Subscripting decodes one
+/// PNG and keeps only a small LRU of full-resolution images.
+struct ClipFrames: RandomAccessCollection {
+    unowned let clip: LoadedClip
+    var startIndex: Int { 0 }
+    var endIndex: Int { clip.frameCount }
+    subscript(index: Int) -> NSImage { clip.image(at: index) }
+}
+
 final class LoadedClip {
     let spec: PackClipSpec
-    let images: [NSImage]
     let mask: Data
     let renderKey: String
     let frameOverrides: [Int: Data]
     let variantID: UUID?
+    private let png: [Data]
+    private let baked: [NSImage]
+    private let lock = NSLock()
+    private var decoded: [Int: NSImage] = [:]
+    private var order: [Int] = []
+    private let keep = 8
+    var frameCount: Int { baked.isEmpty ? png.count : baked.count }
+    var images: ClipFrames { ClipFrames(clip: self) }
+
     init(spec: PackClipSpec, images: [NSImage], mask: Data, renderKey: String? = nil, frameOverrides: [Int:Data] = [:]) {
-        self.spec = spec; self.images = images; self.mask = mask
+        self.spec = spec; self.baked = images; self.png = []; self.mask = mask
         self.renderKey = renderKey ?? spec.id; self.frameOverrides = frameOverrides
         variantID = frameOverrides.isEmpty ? nil : UUID()
     }
+    convenience init(spec: PackClipSpec, images: ClipFrames, mask: Data, renderKey: String? = nil, frameOverrides: [Int:Data] = [:]) {
+        self.init(spec: spec, images: Array(images), mask: mask, renderKey: renderKey, frameOverrides: frameOverrides)
+    }
+    init(spec: PackClipSpec, frames: [Data], mask: Data, renderKey: String? = nil, frameOverrides: [Int:Data] = [:]) {
+        self.spec = spec; self.png = frames; self.baked = []; self.mask = mask
+        self.renderKey = renderKey ?? spec.id; self.frameOverrides = frameOverrides
+        variantID = frameOverrides.isEmpty ? nil : UUID()
+    }
+
+    func pngData(at index: Int) -> Data? {
+        if let override = frameOverrides[index] { return override }
+        return png.indices.contains(index) ? png[index] : nil
+    }
+
+    func image(at index: Int) -> NSImage {
+        if baked.indices.contains(index) { return baked[index] }
+        lock.lock()
+        if let hit = decoded[index] {
+            if order.last != index {
+                if let at = order.firstIndex(of: index) { order.remove(at: at) }
+                order.append(index)
+            }
+            lock.unlock()
+            return hit
+        }
+        lock.unlock()
+        let data = pngData(at: index) ?? Data()
+        let image = NSImage(data: data) ?? NSImage(size: NSSize(width: spec.width, height: spec.height))
+        lock.lock()
+        decoded[index] = image
+        order.append(index)
+        while order.count > keep, let victim = order.first {
+            order.removeFirst()
+            if victim != index { decoded.removeValue(forKey: victim) }
+        }
+        lock.unlock()
+        return image
+    }
+
+    func dropDecoded(except keepers: Set<Int> = []) {
+        lock.lock()
+        decoded = decoded.filter { keepers.contains($0.key) }
+        order = order.filter { keepers.contains($0) }
+        lock.unlock()
+    }
+
     func alpha(frame: Int, x: CGFloat, y: CGFloat, flipped: Bool) -> UInt8 {
-        guard images.indices.contains(frame), frame < spec.frames, x >= 0, y >= 0, x < 1, y < 1 else { return 0 }
+        guard frame >= 0, frame < spec.frames, frame < frameCount, x >= 0, y >= 0, x < 1, y < 1 else { return 0 }
         let column = Int(x * CGFloat(spec.maskWidth))
         let row = spec.maskHeight - 1 - Int(y * CGFloat(spec.maskHeight))
         let offset = (frame * spec.maskHeight + row) * spec.maskWidth + (flipped ? spec.maskWidth - 1 - column : column)
@@ -116,15 +179,16 @@ final class PetPack {
         guard let snap = snapshots[bank], let bridge = strictClip(bank),
               let original = strictClip("flight") else { return nil }
         let raw = bridge.mask
-        var images = original.images, mask = original.mask, data = [Int:Data]()
+        var mask = original.mask, data = [Int:Data]()
+        var frames = (0..<original.frameCount).map { original.pngData(at: $0) ?? Data() }
         let stride = snap.spec.maskWidth * snap.spec.maskHeight
         for j in 0..<route.prefix {
             let bytes = snap.frames[offset+j]
-            images[j] = bridge.images[offset+j]
+            frames[j] = bytes
             data[j] = bytes
             mask.replaceSubrange(j*stride..<(j+1)*stride, with: raw[(offset+j)*stride..<(offset+j+1)*stride])
         }
-        return LoadedClip(spec:original.spec, images:images, mask:mask, renderKey:"flight/phase/\(source)/\(phase)", frameOverrides:data)
+        return LoadedClip(spec:original.spec, frames:frames, mask:mask, renderKey:"flight/phase/\(source)/\(phase)", frameOverrides:data)
     }
     func releasePose(_ clip: String, _ phase: Int) -> ReleasePoseOffset? { calibrations.releaseProfile?.pose(clip,phase) }
 

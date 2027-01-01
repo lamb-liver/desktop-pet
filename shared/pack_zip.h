@@ -24,7 +24,7 @@ static inline uint32_t pet32(const uint8_t *p) {
 }
 
 static inline int petZipOpen(PetZip *z, const uint8_t *bytes, size_t size) {
-    if (size < 22 || size > 128u*1024*1024) return 0;
+    if (size < 22 || size > 256u*1024*1024) return 0;
     const uint8_t *p = bytes + size - 22;
     if (pet32(p) != 0x06054b50 || pet32(p+4) || pet16(p+20)) return 0;
     z->count = pet16(p+10);
@@ -78,7 +78,7 @@ static inline int petZipNext(PetZip *z, const uint8_t *bytes, PetZipFile *f) {
         pet32(h) != 0x04034b50 || pet16(h+26) != n || pet32(h+6) != pet32(p+8) ||
         memcmp(h+14,p+16,12) || memcmp(h+30,p+46,n) || memchr(p+46,0,n) ||
         (f->method != 8 && (f->method || f->compressed != f->size)) ||
-        f->size > 32u*1024*1024 || (z->total += f->size) > 256u*1024*1024) return 0;
+        f->size > 32u*1024*1024 || (z->total += f->size) > 512u*1024*1024) return 0;
     memcpy(f->name,p+46,n);
     f->name[n] = 0;
     unsigned type = (pet32(p+38) >> 16) & 0170000;
