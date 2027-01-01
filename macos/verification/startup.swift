@@ -85,6 +85,15 @@ func checkStartup() {
         check(ref != nil, "can re-register after termination")
         if let ref { UnregisterEventHotKey(ref) }
     }
-    print("PASS Carbon registration, failures, persistence, replacement, clearing and termination")
+    // A fresh owner releases Carbon resources even without application termination.
+    var temporary: Companion3D? = Companion3D()
+    check(temporary!.installHotkey(a, pass: true, persist: false), "temporary hotkey owner")
+    weak var observer = temporary
+    temporary = nil
+    check(observer == nil, "hotkey owner does not retain controller")
+    let releasedOnDeinit = reserve(a)
+    check(releasedOnDeinit != nil, "deinit releases Carbon shortcut")
+    if let releasedOnDeinit { UnregisterEventHotKey(releasedOnDeinit) }
+    print("PASS Carbon registration, failures, persistence, replacement, clearing, termination and deinit")
 }
 checkStartup()

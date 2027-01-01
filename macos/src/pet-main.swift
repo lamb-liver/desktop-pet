@@ -49,6 +49,8 @@ final class Companion3D: NSObject, NSApplicationDelegate {
 
     var lastAnnounced = ""
 
+    private var menuUpdateDepth = 0
+
     var mode: CompanionMode = .free
 
     var ruleQuiet = false
@@ -347,7 +349,7 @@ final class Companion3D: NSObject, NSApplicationDelegate {
 
     var hoverChromeEnabled = true
 
-    var batteryPillEnabled = PetRuntime.defaults.object(forKey: "pet.hoyolab.hoverPill") as? Bool ?? true
+    var batteryPillEnabled = DesktopFlag.batteryPill.read(PetRuntime.defaults)
 
     var lastStatusIconKey = ""
 
@@ -775,8 +777,12 @@ final class Companion3D: NSObject, NSApplicationDelegate {
         announcePassThroughChange()
     }
 
-    @objc func endTemporaryPass() {
+    func clearTemporaryPassState() {
         temporaryUntil = nil
+    }
+
+    @objc func endTemporaryPass() {
+        clearTemporaryPassState()
         refreshPointerControls()
         announcePassThroughChange()
     }
@@ -822,7 +828,19 @@ final class Companion3D: NSObject, NSApplicationDelegate {
         return input
     }
 
+    // Synchronous compound commands should publish their settled UI once,
+    // even when nested state helpers ask for intermediate menu refreshes.
+    func withBatchedMenuUpdates(_ changes: () -> Void) {
+        menuUpdateDepth += 1
+        defer {
+            menuUpdateDepth -= 1
+            if menuUpdateDepth == 0 { syncMenu() }
+        }
+        changes()
+    }
+
     func syncMenu() {
+        guard menuUpdateDepth == 0 else { return }
         settingsWindow?.updateLifeNotice()
         settingsWindow?.updatePlacement()
         let summary = Product.statusSummary(currentStatusInput())
@@ -831,7 +849,7 @@ final class Companion3D: NSObject, NSApplicationDelegate {
             if !button.title.isEmpty { button.title = "" }
             if button.imagePosition != .imageOnly { button.imagePosition = .imageOnly }
             let banner = reminderBanner.map { " · " + $0.text } ?? ""
-            let waiting = activeReminder.flatMap { !canPresentReminder && $0.fireAt <= Date() ? " · 有到期提醒等待顯示" : nil } ?? ""
+            let waiting = activeReminder.flatMap { !canPresentReminder && $0.fireAt <= PetRuntime.now() ? " · 有到期提醒等待顯示" : nil } ?? ""
             let reason = !status.interactive ? " · " + Safety.recoverySummary(currentRecoveryState()) + " · 設定 → 桌面" : ""
             let info = summary + " · " + activityName + reason + banner + waiting
             if button.toolTip != info {

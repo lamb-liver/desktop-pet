@@ -8,6 +8,18 @@ struct PerchObservation {
     var nextSeattilt = 12.0
 }
 
+private enum SeatMetrics {
+    // Fractional anchors can round either side of an exact boundary.
+    static let anchorEpsilon: CGFloat = 0.000001
+    static let pointerTolerance: CGFloat = 20
+    static let hipTolerance: CGFloat = 28
+    static let soleTolerance: CGFloat = 14
+    static let topEdgeTolerance: CGFloat = 3
+    static let snapTolerance: CGFloat = 24.01
+    static let maxScreenOverflow: CGFloat = 32
+    static let minSeatHeight: CGFloat = 8
+}
+
 extension Companion3D {
     func windowRects(only target: CGWindowID? = nil) -> [(CGWindowID, CGRect)] {
         guard !companionOnly else { return [] }
@@ -15,9 +27,7 @@ extension Companion3D {
         let options: CGWindowListOption = target == nil ? [.optionOnScreenOnly, .excludeDesktopElements] : [.optionIncludingWindow]
         guard let top = PetRuntime.screens().first?.frame.maxY,
               let info = CGWindowListCopyWindowInfo(options, target ?? kCGNullWindowID) else { return [] }
-        let excluded = [panel, closePanel, hoverPanel, hintPanel].compactMap { window in
-            window.flatMap { CGWindowID(exactly: $0.windowNumber) }
-        }
+        let excluded = allPanels.compactMap { CGWindowID(exactly: $0.windowNumber) }
         let settings = settingsWindow?.window
         let settingsID = settings.flatMap { CGWindowID(exactly: $0.windowNumber) }
         return (info as NSArray).compactMap { item in
@@ -38,6 +48,19 @@ extension Companion3D {
         min(box.maxY, area.maxY - size.height * (1-CGFloat(pack.manifest.seatYFrac)))
     }
 
+    private func seatFitsHeight(_ box: CGRect, level y: CGFloat, in area: CGRect) -> Bool {
+        y >= box.minY + SeatMetrics.minSeatHeight && box.maxY <= area.maxY + SeatMetrics.maxScreenOverflow
+    }
+
+    private func horizontalSeatBounds(for box: CGRect, in area: CGRect, size: CGSize,
+                                      insets: Safety.TitlebarInsets) -> ClosedRange<CGFloat>? {
+        let anchor = size.width * CGFloat(pack.manifest.sitXFrac)
+        let left = max(box.minX + CGFloat(insets.left), area.minX + anchor)
+        let right = min(box.maxX - CGFloat(insets.right), area.maxX - size.width + anchor)
+        guard left <= right else { return nil }
+        return left...right
+    }
+
     private func lipLevel(_ box:CGRect, seatY:CGFloat) -> CGFloat {
         // Adjacent tiled windows can overlap by a couple of points.
         min(box.maxY-5,seatY-1)
@@ -46,12 +69,9 @@ extension Companion3D {
     // Preview and tracking must agree even when resizing pushes the seat toward window controls.
     private func visibleSeat(on box: CGRect, preferredX: CGFloat, level y: CGFloat,
                              area: CGRect, size: CGSize, front: [CGRect]) -> (x: CGFloat, line: CGRect)? {
-        let anchor = size.width * CGFloat(pack.manifest.sitXFrac)
         let insets = Safety.titlebarInsets()
-        let left = max(box.minX+CGFloat(insets.left),area.minX+anchor)
-        let right = min(box.maxX-CGFloat(insets.right),area.maxX-size.width+anchor)
-        guard left <= right else { return nil }
-        let x = min(right,max(left,preferredX))
+        guard let bounds = horizontalSeatBounds(for: box, in: area, size: size, insets: insets) else { return nil }
+        let x = min(bounds.upperBound, max(bounds.lowerBound, preferredX))
         guard Safety.seatClearsTitlebar(hipX: Double(x), boxMinX: Double(box.minX), boxMaxX: Double(box.maxX), insets: insets) else { return nil }
         let lip = lipLevel(box,seatY:y)
         if y < box.maxY-0.5 && front.contains(where: { $0.contains(CGPoint(x:x,y:box.maxY-5)) }) { return nil }
@@ -76,7 +96,7 @@ extension Companion3D {
         let ptWidth = screen == disp ? widthPt : rememberedWidth(disp)
         let sz = PetSizes.size(ptWidth)
         let y = seatLevel(box,in:area,size:sz)
-        guard y >= box.minY + 8, box.maxY <= area.maxY + 32 else { return false }
+        guard seatFitsHeight(box, level: y, in: area) else { return false }
         guard let hit = visibleSeat(on: box, preferredX: x, level: y, area: area, size: sz, front: front) else { return false }
         let origin = CGPoint(x:hit.x-sz.width*CGFloat(pack.manifest.sitXFrac),
                              y:y-sz.height*CGFloat(pack.manifest.seatYFrac))
@@ -108,21 +128,25 @@ extension Companion3D {
         let area = display.visibleFrame
         let size = panel.frame.size
         let base = size.height * CGFloat(pack.manifest.seatYFrac)
-        let epsilon:CGFloat = 0.000001 // avoid missing the exact boundary after subtracting fractional anchors
+        let epsilon = SeatMetrics.anchorEpsilon
         var front = [CGRect]()
         for (id,box) in windowRects() {
             defer { front.append(box) }
             let y = seatLevel(box,in:area,size:size)
-            let nearPointer = pointer.map { abs($0.y-box.maxY) <= 20 && $0.x >= box.minX && $0.x <= box.maxX } ?? false
-            let nearHip = abs(point.y-box.maxY) <= 28+epsilon
-            let sole = point.y - base + size.height*CGFloat(pack.manifest.footYFrac)
-            let nearSole = pointer != nil && abs(sole-box.maxY) <= 14
-            let topEdge = pointer != nil && y < box.maxY && abs(point.y-y) <= 3 && box.maxY <= area.maxY+32
-            guard nearPointer || nearHip || nearSole || topEdge, pointer != nil || y >= box.maxY-epsilon,
-                  box.maxY <= area.maxY+32, y >= box.minY+8, y-base >= area.minY-epsilon,
-                  (box.minX <= point.x+epsilon && point.x <= box.maxX+epsilon) || nearPointer else { continue }
+            let nearPointer = pointer.map {
+                abs($0.y - box.maxY) <= SeatMetrics.pointerTolerance && $0.x >= box.minX && $0.x <= box.maxX
+            } ?? false
+            let nearHip = abs(point.y - box.maxY) <= SeatMetrics.hipTolerance + epsilon
+            let sole = point.y - base + size.height * CGFloat(pack.manifest.footYFrac)
+            let nearSole = pointer != nil && abs(sole - box.maxY) <= SeatMetrics.soleTolerance
+            let topEdge = pointer != nil && y < box.maxY && abs(point.y - y) <= SeatMetrics.topEdgeTolerance
+            let nearLedge = nearPointer || nearHip || nearSole || topEdge
+            let horizontallyNear = (box.minX <= point.x + epsilon && point.x <= box.maxX + epsilon) || nearPointer
+            guard nearLedge, pointer != nil || y >= box.maxY - epsilon,
+                  seatFitsHeight(box, level: y, in: area), y - base >= area.minY - epsilon,
+                  horizontallyNear else { continue }
             guard let hit = visibleSeat(on: box, preferredX: point.x, level: y, area: area, size: size, front: front),
-                  nearPointer || abs(hit.x-point.x) <= 24.01 else { continue }
+                  nearPointer || abs(hit.x - point.x) <= SeatMetrics.snapTolerance else { continue }
             return Support(id: id, box: box, x: hit.x, line: hit.line)
         }
         return nil
@@ -173,7 +197,7 @@ extension Companion3D {
         perch.lastSill=id
         perch.nextSwing = PetRuntime.random(1.2...2.8)
         // Keep the existing random sequence. Seated tilt uses a fixed first delay.
-        perch.nextSeattilt = PetRuntime.uptime() + 16
+        perch.nextSeattilt = now + 16
         trackedWindow = box; velocity = .zero; visit = nil
         hop = nil
         invalidSeatSince = nil; stableSince = now; nextWindowCheck = 0
@@ -210,13 +234,16 @@ extension Companion3D {
         mouseWasDown = down
         // Keep the slower occlusion scan. Between scans ask WindowServer about
         // only the seated window. Any change must pass the full visibility test.
+        let probeAt = now + (effectiveLowPower ? 0.105 : 0.055)
         if !changed && now < nextWindowCheck {
             if invalidSeatSince != nil || now < nextSeatProbe { return true }
-            nextSeatProbe = now + (effectiveLowPower ? 0.105 : 0.055)
+            nextSeatProbe = probeAt
             if let match = windowRects(only: seat.id).first(where: { $0.0 == seat.id }),
                match.1 == trackedWindow { return true }
         }
-        nextSeatProbe = now + (effectiveLowPower ? 0.105 : 0.055)
+        // Full scans also restart the probe throttle, including failed samples
+        // that enter the grace period.
+        nextSeatProbe = probeAt
         let windows = windowRects()
         var grace = 0.08
         if let i = windows.firstIndex(where: { $0.0 == seat.id }) {
@@ -230,7 +257,7 @@ extension Companion3D {
             }
         }
         if invalidSeatSince == nil { invalidSeatSince = now }
-        if now - (invalidSeatSince ?? now) < grace {
+        if let since = invalidSeatSince, now - since < grace {
             nextWindowCheck = now + 0.04
             return true
         }
@@ -241,16 +268,16 @@ extension Companion3D {
     func nearbySill(in area: CGRect) -> (CGWindowID, CGPoint)? {
         let windows=windowRects(), size=panel.frame.size
         let base=size.height*CGFloat(pack.manifest.seatYFrac)
-        let ax=size.width*CGFloat(pack.manifest.sitXFrac)
+        let insets = Safety.titlebarInsets()
         var best:(CGWindowID,CGPoint)?
         var bestScore=CGFloat.infinity
         let floor=floorOrigin(in:area)
         for (index,window) in windows.enumerated() {
             let (id,box)=window
             let y=box.maxY, rise=y-base-floor
-            let insets = Safety.titlebarInsets()
-            let left=max(box.minX+CGFloat(insets.left),area.minX+ax), right=min(box.maxX-CGFloat(insets.right),area.maxX-size.width+ax)
-            guard rise>=16 && rise<=2*size.height, y-base+size.height<=area.maxY,left<=right else {continue}
+            guard rise >= 16 && rise <= 2 * size.height, y - base + size.height <= area.maxY,
+                  let bounds = horizontalSeatBounds(for: box, in: area, size: size, insets: insets) else { continue }
+            let left = bounds.lowerBound, right = bounds.upperBound
             let xs=[min(right,max(left,sitPoint.x)),left,right,(left+right)/2,(3*left+right)/4,(left+3*right)/4]
             for x in xs {
                 guard Safety.seatClearsTitlebar(hipX: Double(x), boxMinX: Double(box.minX), boxMaxX: Double(box.maxX), insets: insets) else { continue }

@@ -68,17 +68,19 @@ struct LocalReminder: Equatable, Codable {
         if let first = next(list) { first.save(defaults) } else { clear(defaults) }
     }
 
-    var targetClock: String {
+    var targetClock: String { targetClock(relativeTo: Date()) }
+
+    private func targetClock(relativeTo now: Date) -> String {
         DateFormatter.localizedString(from: fireAt,
-            dateStyle: Calendar.current.isDateInToday(fireAt) ? .none : .short, timeStyle: .short)
+            dateStyle: Calendar.current.isDate(fireAt, inSameDayAs: now) ? .none : .short, timeStyle: .short)
     }
 
-    func statusLine(at now: Date = Date()) -> String {
+    func statusLine(at now: Date = PetRuntime.now()) -> String {
         guard now < fireAt else { return title + "提醒已到" }
         let minutes = max(1, Int(ceil(fireAt.timeIntervalSince(now) / 60)))
         let h = minutes / 60, m = minutes % 60
         let remaining = h > 0 ? "剩 \(h) 時 \(m) 分" : "剩 \(m) 分"
-        return title + " · " + targetClock + " · " + remaining
+        return title + " · " + targetClock(relativeTo: now) + " · " + remaining
     }
 
     static let kindKey = "pet.reminder.kind"

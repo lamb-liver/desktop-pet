@@ -2,6 +2,18 @@ import AppKit
 import Foundation
 import CoreGraphics
 
+// Hint display and behavior travel together so callers cannot leave a stale
+// hover-energy flag when they replace a battery pill with dialogue.
+struct HintOptions {
+    var accent: NSColor = PetIcons.lime
+    var batteryFraction: CGFloat? = nil
+    var speech = false
+    var dialogueFont = false
+    var showsGlyph = true
+    var allowResting = false
+    var isHoverEnergy = false
+}
+
 // Hover bar, hint bubble, speech, and status icon.
 extension Companion3D {
     private func speechOrigin(_ size: CGSize) -> CGPoint? {
@@ -22,7 +34,7 @@ extension Companion3D {
             let size = CGSize(width: PetHintView.width(for: text, dialogue: notice == nil, showsGlyph: false), height: 30)
             if speechOrigin(size) != nil {
                 showHint(text, glyph: .info, seconds: notice == nil ? 3.2 : 6,
-                         accent: .systemPink, speech: true, dialogueFont: notice == nil, showsGlyph: false)
+                         options: .init(accent: .systemPink, speech: true, dialogueFont: notice == nil, showsGlyph: false))
                 view.emote = nil
                 dialogue.shown(text, now: now)
                 return true
@@ -30,7 +42,7 @@ extension Companion3D {
         }
         // Functional notices are never subject to dialogue cooldown.
         if let notice {
-            showHint(notice, glyph: full ? .battery : .info, seconds: 6, batteryFraction: full ? 1 : nil)
+            showHint(notice, glyph: full ? .battery : .info, seconds: 6, options: .init(batteryFraction: full ? 1 : nil))
         }
         return false
     }
@@ -65,7 +77,7 @@ extension Companion3D {
 
     @objc func toggleBatteryPill() {
         batteryPillEnabled.toggle()
-        PetRuntime.defaults.set(batteryPillEnabled, forKey: "pet.hoyolab.hoverPill")
+        DesktopFlag.batteryPill.save(batteryPillEnabled, to: PetRuntime.defaults)
         syncMenu()
     }
 
@@ -145,6 +157,7 @@ extension Companion3D {
         if hintHideAt > 0 && now >= hintHideAt {
             hintHideAt = 0
             talking = false
+            hoverEnergyHint = false
             fade(hintPanel, to: 0, animated: true, orderOutAtEnd: true)
         } else if hintHideAt > 0, hintPanel?.isVisible == true { positionHint() }
     }
@@ -173,17 +186,7 @@ extension Companion3D {
         sample.onBar = onBar
         sample.towardBar = toward
         let show = hoverBar.updateHover(sample)
-        if !onBar {
-            lastBatteryPillAt = 0
-        } else if now >= hintHideAt && batteryPillEnabled && energy.linked && !passThrough && now - lastBatteryPillAt > 8,
-                  hintPanel?.isVisible != true || hintView?.batteryFraction == nil, let snapshot = energy.snapshot {
-            lastBatteryPillAt = now
-            let date = Date()
-            let live = snapshot.live(at: date)
-            showHint(energy.statusLine(at: date, compact: true), glyph: .battery, seconds: 4,
-                     batteryFraction: CGFloat(live.current) / CGFloat(max(1, live.max)))
-            hoverEnergyHint = true
-        }
+        maybeShowHoverBatteryPill(onBar: onBar, now: now)
         if show {
             if !hp.isVisible || hp.ignoresMouseEvents { setHoverBar(visible: true) }
             else if !trackingBar { positionHoverBar() }
@@ -193,11 +196,32 @@ extension Companion3D {
         maybeShowIntroHint()
     }
 
-    func hideHoverChrome() {
+    private func maybeShowHoverBatteryPill(onBar: Bool, now: Double) {
+        guard onBar else {
+            lastBatteryPillAt = 0
+            return
+        }
+        guard now >= hintHideAt, batteryPillEnabled, energy.linked, !passThrough,
+              now - lastBatteryPillAt > 8,
+              hintPanel?.isVisible != true || hintView?.batteryFraction == nil,
+              let snapshot = energy.snapshot else { return }
+        lastBatteryPillAt = now
+        let date = PetRuntime.now()
+        let live = snapshot.live(at: date)
+        showHint(energy.statusLine(at: date, compact: true), glyph: .battery, seconds: 4,
+                 options: .init(batteryFraction: CGFloat(live.current) / CGFloat(max(1, live.max)), isHoverEnergy: true))
+    }
+
+    func hideHint() {
         talking = false
-        setHoverBar(visible: false, animated: false)
-        fade(hintPanel, to: 0, animated: false, orderOutAtEnd: true)
+        hoverEnergyHint = false
         hintHideAt = 0
+        fade(hintPanel, to: 0, animated: false, orderOutAtEnd: true)
+    }
+
+    func hideHoverChrome() {
+        setHoverBar(visible: false, animated: false)
+        hideHint()
     }
 
     func hoverBarActivated(_ index: Int, anchor: NSView) {
@@ -235,19 +259,19 @@ extension Companion3D {
         tp.setFrameOrigin(NSPoint(x: x, y: min(y, area.maxY - size.height - 2)))
     }
 
-    func showHint(_ text: String, glyph: PetGlyph, seconds: Double, accent: NSColor = PetIcons.lime, batteryFraction: CGFloat? = nil, speech: Bool = false, dialogueFont: Bool = false, showsGlyph: Bool = true, allowResting: Bool = false) {
-        guard (status.interactive || (allowResting && refuge != nil && shielded == false && !screensAsleep)),
+    func showHint(_ text: String, glyph: PetGlyph, seconds: Double, options: HintOptions = .init()) {
+        guard (status.interactive || (options.allowResting && refuge != nil && shielded == false && !screensAsleep)),
               let tp = hintPanel, let hintView, panel?.isVisible == true else { return }
-        talking = speech
-        hoverEnergyHint = false
-        hintView.usesDialogueFont = dialogueFont
-        hintView.showsGlyph = showsGlyph
+        talking = options.speech
+        hoverEnergyHint = options.isHoverEnergy
+        hintView.usesDialogueFont = options.dialogueFont
+        hintView.showsGlyph = options.showsGlyph
         hintView.text = text
         hintView.glyph = glyph
-        hintView.accent = accent
-        hintView.batteryFraction = showsGlyph ? batteryFraction : nil
+        hintView.accent = options.accent
+        hintView.batteryFraction = options.showsGlyph ? options.batteryFraction : nil
         let limit = (screen?.visibleFrame.width ?? 540) - 8
-        let width = min(PetHintView.width(for: text, dialogue: dialogueFont, showsGlyph: showsGlyph), max(80, limit))
+        let width = min(PetHintView.width(for: text, dialogue: options.dialogueFont, showsGlyph: options.showsGlyph), max(80, limit))
         tp.setContentSize(NSSize(width: width, height: 30))
         hintView.frame = NSRect(x: 0, y: 0, width: width, height: 30)
         hintView.needsDisplay = true
@@ -261,7 +285,7 @@ extension Companion3D {
         if passThrough {
             let pass = Safety.advertisedLabel(passHotkey)
             let how = ruleQuiet ? "目前 App 規則生效中" : (pass.isEmpty ? "從狀態列選單恢復" : "按 \(pass) 或從狀態列選單恢復")
-            showHint("穿透中 · " + how, glyph: .passThrough, seconds: 3.0, accent: NSColor(srgbRed: 1.0, green: 0.72, blue: 0.25, alpha: 1))
+            showHint("穿透中 · " + how, glyph: .passThrough, seconds: 3.0, options: .init(accent: PetIcons.passThroughHint))
         } else {
             showHint("已恢復互動", glyph: .check, seconds: 1.6)
         }
@@ -270,17 +294,22 @@ extension Companion3D {
     func updateStatusIcon() {
         guard let button = statusItem?.button else { return }
         let indicator: NSColor?
-        if status.interactive && passThrough { indicator = NSColor(srgbRed: 1.0, green: 0.62, blue: 0.15, alpha: 1) }
+        if status.interactive && passThrough { indicator = PetIcons.passThroughIndicator }
         else if activeReminder != nil { indicator = PetIcons.lime }
         else if energy.confirmedFull { indicator = PetIcons.limeSoft }
         else { indicator = nil }
         let key = (indicator?.description ?? "-") + "|" + (status.interactive ? "1" : "0")
-        guard key != lastStatusIconKey else { return }
-        lastStatusIconKey = key
-        let image = PetIcons.statusIcon(indicator: indicator)
-        image.accessibilityDescription = Product.statusSummary(currentStatusInput())
-        button.image = image
-        button.imagePosition = .imageOnly
+        let summary = Product.statusSummary(currentStatusInput())
+        if key != lastStatusIconKey || button.image == nil {
+            lastStatusIconKey = key
+            // Do not mutate the appearance cache with a controller-specific label.
+            let cached = PetIcons.statusIcon(indicator: indicator)
+            button.image = (cached.copy() as? NSImage) ?? cached
+            button.imagePosition = .imageOnly
+        }
+        if button.image?.accessibilityDescription != summary {
+            button.image?.accessibilityDescription = summary
+        }
     }
 
 }

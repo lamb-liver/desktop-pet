@@ -53,17 +53,12 @@ extension Companion3D {
         picker.allowedContentTypes = [.application]
         guard picker.runModalOnSettings(settingsWindow?.window) == .OK, let url = picker.url,
               let id = Bundle(url: url)?.bundleIdentifier?.lowercased() else { return }
-        let alert = NSAlert()
-        alert.messageText = "設定「\(url.deletingPathExtension().lastPathComponent)」"
-        alert.informativeText = "安靜穿透和收起只在前景生效。避開所在螢幕會偵測可見視窗，沒有合適的位置時暫時收起。"
-        let options = NSPopUpButton(frame:NSRect(x:0,y:0,width:265,height:26))
-        options.addItems(withTitles: AppRule.allCases.map { $0.title })
-        options.selectItem(at:AppRule.allCases.firstIndex(of:appRules[id] ?? .rest) ?? 0)
-        alert.accessoryView = options
-        alert.addButton(withTitle:"儲存")
-        alert.addButton(withTitle:"取消")
-        if alert.runModalOnSettings(settingsWindow?.window) == .alertFirstButtonReturn {
-            setRule(id,AppRule.allCases[options.indexOfSelectedItem])
+        if let rule = presentAppRuleAlert(
+            title: "設定「\(url.deletingPathExtension().lastPathComponent)」",
+            info: "安靜穿透和收起只在前景生效。避開所在螢幕會偵測可見視窗，沒有合適的位置時暫時收起。",
+            current: appRules[id] ?? .rest
+        ) {
+            setRule(id, rule)
         }
     }
 
@@ -80,11 +75,7 @@ extension Companion3D {
             queuedAction = nil
             view.emote = nil
             visit = nil
-            if held != nil {
-                let wasDragged = dragged
-                held = nil; dragged = false; grabSpeech.end()
-                if wasDragged { dropToFloor(now:now,cause:.release) }
-            }
+            cancelGrab(dropIfDragged: true, cause: .release, now: now)
             if hop != nil { dropToFloor(now:now) }
             else if state == .walk || state == .startWalk { beginStopWalk(now: now) }
         } else if !quiet {
@@ -110,19 +101,7 @@ extension Companion3D {
         if companionOnly && Self.appNotifications.contains(note.name) { return }
         nextWindowCheck = 0
         if note.name == NSWorkspace.screensDidSleepNotification {
-            if held != nil {
-                held = nil
-                grabSpeech.end()
-                view.dragTiltDeg = 0
-                if dragged { dragged = false; dropToFloor(now:PetRuntime.uptime()) }
-            }
-            screensAsleep = true
-            // Withdraw every panel before wake can expose the previous desktop.
-            if panel != nil {
-                if shielded == false { revealAfterScan = true }
-                applyProtection(true, now: PetRuntime.uptime())
-            }
-            scheduleTickTimer(); scheduleActivity()
+            handleScreenSleep()
             return
         }
         if note.name == NSWorkspace.didWakeNotification || note.name == NSWorkspace.screensDidWakeNotification {
@@ -143,24 +122,33 @@ extension Companion3D {
         refreshActivity()
     }
 
+    private func handleScreenSleep() {
+        cancelGrab(dropIfDragged: true)
+        screensAsleep = true
+        // Withdraw every panel before wake can expose the previous desktop.
+        if panel != nil {
+            if shielded == false { revealAfterScan = true }
+            applyProtection(true, now: PetRuntime.uptime())
+        }
+        scheduleTickTimer()
+        scheduleActivity()
+    }
+
     private func prepareDesktopChange() {
-        guard shielded == false else { return }
+        guard let panel, shielded == false else { return }
         desktopChangePending = true
-        closePanel.orderOut(nil)
+        closePanel?.orderOut(nil)
         hideHoverChrome()
         // Keep AppKit's mouse capture when another display is connected.
         if !PetRuntime.screens().contains(where: { $0 == screen }) {
-            held = nil
-            dragged = false
-            grabSpeech.end()
-            view.dragTiltDeg = 0
+            cancelGrab()
             clearPreview()
         }
         if held == nil { panel.orderOut(nil) }
     }
 
     @objc func displayChanged() {
-        checkSessionScreen()
+        guard checkSessionScreen() else { return }
         prepareDesktopChange()
         settingsWindow?.reloadDesktop()
         refreshActivity()
@@ -170,26 +158,33 @@ extension Companion3D {
 
 
     func evaluateActivity(endingSnooze cancel: Bool, windowList: CFArray? = nil, usedPrefetch: Bool = false) {
+        // Notifications may arrive before the startup pack and panels are ready.
+        guard panel != nil, closePanel != nil else { return }
         let now = PetRuntime.uptime()
         // An asynchronous scan re-enters here. Update timers and menus once,
         // after the result, instead of rebuilding them on both passes.
         var waitingForScan = false
+        var checkDueNotices = false
         defer {
-            if !waitingForScan { scheduleTickTimer(); scheduleActivity(); syncMenu() }
+            if !waitingForScan {
+                // Preserve the former LIFO order: notices before clocks and menu.
+                if checkDueNotices {
+                    checkReminders(now: now)
+                    if energy.linked { checkHoYoLABFull() }
+                }
+                scheduleTickTimer()
+                scheduleActivity()
+                syncMenu()
+            }
         }
         guard !screensAsleep else { return }
-        checkSessionScreen()
+        guard checkSessionScreen() else { return }
         expirePass(at: PetRuntime.now())
         if now >= nextBatteryCheck {
             nextBatteryCheck = now + 15
             onBatteryPower = isRunningOnBatteryPower()
         }
-        defer {
-            if !waitingForScan {
-                checkReminders(now: now)
-                if energy.linked { checkHoYoLABFull() }
-            }
-        }
+        checkDueNotices = true
         if let until = snoozeUntil {
             if !cancel && PetRuntime.now() < until {
                 revealAfterScan = false
@@ -227,16 +222,12 @@ extension Companion3D {
         }
         let screens = PetRuntime.screens()
         let list = usedPrefetch ? windowList : PetRuntime.activityWindows()
-        guard let list, let top = screens.first?.frame.maxY else { applyProtection(true, now: now); return }
-        let displays = screens.map { CGRect(x: $0.frame.minX, y: top - $0.frame.maxY, width: $0.frame.width, height: $0.frame.height) }
-        let fits = screens.map { display in
-            let size = display == screen ? panelSize : PetSizes.size(rememberedWidth(display))
-            return allowed(display) && display.visibleFrame.width >= max(size.width,closePanel.frame.width)+24 &&
-                display.visibleFrame.height >= size.height+closePanel.frame.height+24
+        guard let list, let layout = makeDisplayLayout(screens: screens) else {
+            applyProtection(true, now: now)
+            return
         }
-        let preferred = screens.firstIndex { $0 == screen }
         let route = desktopMonitor.destination(for: list, frontApp: frontApp, ruleQuiet: ruleQuiet,
-            extraGames: extraGames, displays: displays, fits: fits, preferred: preferred,
+            extraGames: extraGames, displays: layout.displays, fits: layout.fits, preferred: layout.preferred,
             now: now, avoidFullscreen: avoidFullscreen)
         let reveal = revealAfterScan
         revealAfterScan = false
@@ -248,7 +239,21 @@ extension Companion3D {
         keepPetFrontIfNeeded()
     }
 
+    private func makeDisplayLayout(screens: [NSScreen]) -> (displays: [CGRect], fits: [Bool], preferred: Int?)? {
+        guard let top = screens.first?.frame.maxY, let closePanel else { return nil }
+        let displays = screens.map {
+            CGRect(x: $0.frame.minX, y: top - $0.frame.maxY, width: $0.frame.width, height: $0.frame.height)
+        }
+        let fits = screens.map { display in
+            let size = display == screen ? panelSize : PetSizes.size(rememberedWidth(display))
+            return allowed(display) && display.visibleFrame.width >= max(size.width, closePanel.frame.width) + 24 &&
+                display.visibleFrame.height >= size.height + closePanel.frame.height + 24
+        }
+        return (displays, fits, screens.firstIndex { $0 == screen })
+    }
+
     func applyProtection(_ hide: Bool, now: Double, immediate: Bool = false) {
+        guard let panel else { return }
         defer { updateEnergySchedule() }
         if !hide && !immediate && (shielded == true || refuge != nil) {
             if clearSince == nil { clearSince = now }
@@ -266,36 +271,45 @@ extension Companion3D {
         guard shielded != hide || refuge != nil else { return }
         let wasResting = refuge != nil
         refuge = nil; shielded = hide
-        if hide {
-            if activeClipID == "seatpat" {
-                enterState(.perched, clip:"perch", now:now)
-                view.endBlend()
-            }
-            cancelAllInteraction()
-            view.emote = nil
-            clearPreview()
-            cancelPendingTurn()
-            panel.orderOut(nil); closePanel.orderOut(nil)
-            hideHoverChrome()
-            hintPanel?.orderOut(nil)
-            pack.trimCache(); view.clearDetail()
-            held = nil; dragged = false; grabSpeech.end()
-            if hop != nil || wasResting { dropToFloor(now: now) }
-            visit = nil; nextWindowCheck = 0
-        } else {
-            resetSeatObservation()
-            if placement.beforeRefuge != nil { returnFromRefuge() }
-            else if let cur = screen, !PetRuntime.screens().contains(cur) { restoreLastPlacement() }
-            else if wasResting || (!freeRoamDesktop && seat == nil && position.y > (screen.map { floorOrigin(in:$0.visibleFrame) } ?? 4) + 0.5 && state != .falling) {
-                dropToFloor(now: now)
-            }
-            nextWindowCheck = 0
-            positionCloseButton()
-            previousTime = now
-            reconcileDisplays()
-            panel.orderFrontRegardless()
-            keepPetFrontIfNeeded()
-        }
+        if hide { enterProtection(now: now, wasResting: wasResting) }
+        else { exitProtection(now: now, wasResting: wasResting) }
     }
 
+    private func enterProtection(now: Double, wasResting: Bool) {
+        if activeClipID == "seatpat" {
+            enterState(.perched, clip: "perch", now: now)
+            view.endBlend()
+        }
+        cancelAllInteraction()
+        view.emote = nil
+        clearPreview()
+        cancelPendingTurn()
+        panel?.orderOut(nil)
+        closePanel?.orderOut(nil)
+        hideHoverChrome()
+        hintPanel?.orderOut(nil)
+        pack.trimCache()
+        view.clearDetail()
+        if hop != nil || wasResting { dropToFloor(now: now) }
+        visit = nil
+        nextWindowCheck = 0
+    }
+
+    private func exitProtection(now: Double, wasResting: Bool) {
+        resetSeatObservation()
+        if placement.beforeRefuge != nil { returnFromRefuge() }
+        else if let cur = screen, !PetRuntime.screens().contains(cur) { restoreLastPlacement() }
+        else {
+            let floor = screen.map { floorOrigin(in: $0.visibleFrame) } ?? 4
+            let isFloatingAboveFloor = !freeRoamDesktop && seat == nil &&
+                position.y > floor + 0.5 && state != .falling
+            if wasResting || isFloatingAboveFloor { dropToFloor(now: now) }
+        }
+        nextWindowCheck = 0
+        positionCloseButton()
+        previousTime = now
+        reconcileDisplays()
+        panel?.orderFrontRegardless()
+        keepPetFrontIfNeeded()
+    }
 }

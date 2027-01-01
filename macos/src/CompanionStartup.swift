@@ -43,7 +43,7 @@ extension Companion3D {
 
         applySavedCharacterPack()
         applyPackDialogue()
-        checkSessionScreen()
+        guard checkSessionScreen() else { return }
         loadPlacement(PetRuntime.defaults)
         panel = PetChromePanel(size: panelSize, hasShadow: false)
         panel.colorSpace = pack.hasPoses ? .sRGB : nil

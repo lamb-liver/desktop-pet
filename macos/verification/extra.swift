@@ -21,6 +21,7 @@ func verifySillChanges(_ width: Int) {
     let anchor = CGPoint(x: box.minX+116, y: box.maxY)
     mockWindows = [(140, box)]
     check(p.tryPerch(at: anchor), "initial wide seat")
+    check(abs(p.perch.nextSeattilt - p.stableSince - 16) < 0.01, "seat tilt uses shared start time")
     tick(85)
     // A press can arrive between the previous opaque hit and the next display tick.
     let head = point(0.4,0.68)
@@ -78,7 +79,8 @@ func verifySillChanges(_ width: Int) {
     let tiny = CGRect(x: narrow.minX, y: narrow.minY, width: 130, height: narrow.height)
     mockWindows = [(140, tiny)]
     _ = p.trackSeat(now: start+1)
-    check(p.invalidSeatSince != nil && p.state == .perched, "too narrow begins grace period")
+    check(p.invalidSeatSince != nil && p.state == .perched && p.nextSeatProbe > start + 1,
+          "too narrow begins grace period without immediate rescan")
     mockWindows = [(140, box)]
     _ = p.trackSeat(now: start+1.1)
     check(p.invalidSeatSince == nil && abs(p.sitPoint.x-anchor.x) < 0.01, "recover original fraction after resize")
@@ -592,7 +594,36 @@ func verifyPackQueueReset() throws {
     RunLoop.main.run(until:Date(timeIntervalSinceNow:NSEvent.doubleClickInterval+0.05))
     tick(12)
     check(p.state == .idle && p.queuedAction == nil && p.view.sample?.clip.spec.id == "idle", "no tap replay after restore")
-    print("PASS pack reload clears queued gesture, menu and pending single-click timer")
+    resetPose()
+    let grab = point(0.5,0.55)
+    p.grab(grab)
+    p.drag(CGPoint(x:grab.x+40,y:grab.y+160))
+    check(p.dragged && p.held != nil, "active drag before reloading")
+    p.view.releasePose = ReleasePoseOffset([0.04,0,0,0,0,0,0,0])!
+    p.view.releaseStrength = 0.7
+    p.view.dragTiltDeg = 2
+    mockCursor = CGPoint(x:-9000,y:-9000)
+    p.installPack(loaded,persist:false)
+    check(p.held == nil && !p.dragged && p.view.dragTiltDeg == 0 &&
+          p.view.releasePose == nil && p.view.releaseStrength == 0,
+          "pack reload clears active drag and stale release pose state")
+    check(p.panel.ignoresMouseEvents == (!p.status.interactive || p.passThrough || !p.acceptsPointer(at:mockCursor)),
+          "pack reload uses new hit state at transparent pointer")
+    let box = p.panel.frame
+    var opaque: CGPoint?
+    outer: for y in stride(from:box.minY, to:box.maxY, by:2) {
+        for x in stride(from:box.minX, to:box.maxX, by:2) {
+            let point = CGPoint(x:x,y:y)
+            if p.acceptsPointer(at:point) { opaque = point; break outer }
+        }
+    }
+    guard let opaque else { check(false, "new pack has opaque pointer target"); return }
+    mockCursor = opaque
+    p.installPack(original,persist:false)
+    check(p.panel.ignoresMouseEvents == (!p.status.interactive || p.passThrough || !p.acceptsPointer(at:mockCursor)),
+          "restored pack refreshes hit state at opaque pointer")
+    resetPose()
+    print("PASS pack reload clears queued gesture, menu, pending single-click timer and stale release/drag state")
 }
 try verifyPackQueueReset()
 

@@ -1,6 +1,6 @@
 // Opt-in AppKit smoke test. Only operates on this process's mock-account dialog.
 func views(_ root: NSView) -> [NSView] {
-    [root] + root.subviews.flatMap(views)
+    root.descendants(of: NSView.self)
 }
 // Use private pasteboards and AppKit destination dispatch without touching Finder or the real clipboard.
 final class FixtureDrag: NSObject, NSDraggingInfo {
@@ -62,21 +62,17 @@ func verifyPackChanges() {
     let missing = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let previous = p.pack!
     func waitForPack(_ button: String?) {
-        let deadline = Date(timeIntervalSinceNow: 15)
         var clicked = false
-        let timer = Timer(timeInterval: 0.05, repeats: true) { _ in
+        withModalPoll(timeout: 15, label: "pack decision", poll: { _ in
             guard let root = NSApp.modalWindow?.contentView else { return }
             guard let button, let control = views(root).compactMap({ $0 as? NSButton }).first(where: { $0.title == button })
             else { fatalError("unexpected pack alert") }
             clicked = true
             control.performClick(nil)
-        }
-        RunLoop.main.add(timer, forMode: .modalPanel)
-        while p.packCheck != nil && Date() < deadline {
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
-        }
-        timer.invalidate()
-        check(p.packCheck == nil && clicked == (button != nil), "expected pack decision")
+        }, action: {
+            waitUntil(15) { p.packCheck == nil }
+            check(p.packCheck == nil && clicked == (button != nil), "expected pack decision")
+        })
     }
     p.checkPack(missing)
     waitForPack("保留目前版本")
@@ -557,7 +553,7 @@ verifyMenuAndPlacement()
 p.settingsWindow = nil
 print("PASS settings, three companion modes, menu state and reminder shortcuts")
 
-let legacy = LocalReminder(kind:.rest,fireAt:Date(timeIntervalSinceNow:1500))
+let legacy = LocalReminder(kind:.rest,fireAt:PetRuntime.now() + 1500)
 prefs.removeObject(forKey:LocalReminder.listKey)
 legacy.save(prefs)
 p.reminders = LocalReminder.restore(prefs)
@@ -595,20 +591,26 @@ p.cancelReminder()
 check(LocalReminder.restore(prefs).isEmpty && LocalReminder.load(prefs) == nil, "no resurrection")
 print("PASS independent reminders, pause, resume and downgrade")
 
-let manual = ManualEnergyInput()
-for value in ["", "-1", "x", "240", "241", "239", "0"] {
-    manual.field.stringValue = value
-    NotificationCenter.default.post(name:NSControl.textDidChangeNotification, object:manual.field)
-    let valid = value == "239" || value == "0"
-    check((manual.reminder != nil) == valid && manual.field.stringValue == value, "inline energy validation")
-    if let due = manual.reminder {
-        let expected = value == "239" ? 360.0 : 86400.0
-        check(abs(due.fireAt.timeIntervalSinceNow - expected) < 2, "deadline follows entered energy")
-        let labels = views(manual).compactMap { ($0 as? NSTextField)?.stringValue }
-        check(labels.contains { $0.contains("輸入時間") && $0.contains(due.targetClock) }, "visible deadline")
+do {
+    let savedClock = PetRuntime.now
+    PetRuntime.now = { Date() }
+    defer { PetRuntime.now = savedClock }
+    let manual = ManualEnergyInput()
+    for value in ["", "-1", "x", "240", "241", "239", "0"] {
+        manual.field.stringValue = value
+        NotificationCenter.default.post(name:NSControl.textDidChangeNotification, object:manual.field)
+        let valid = value == "239" || value == "0"
+        check((manual.reminder != nil) == valid && manual.field.stringValue == value, "inline energy validation")
+        if let due = manual.reminder {
+            let expected = value == "239" ? 360.0 : 86400.0
+            check(abs(due.fireAt.timeIntervalSinceNow - expected) < 2, "deadline follows entered energy")
+            let labels = views(manual).compactMap { ($0 as? NSTextField)?.stringValue }
+            check(labels.contains { $0.contains("輸入時間") && $0.contains(due.targetClock) }, "visible deadline")
+        }
     }
+    print("PASS corrected manual energy, input time, 6 minutes and next day")
 }
-print("PASS corrected manual energy, input time, 6 minutes and next day")
+
 
 p.setMode(.stay)
 p.togglePin()

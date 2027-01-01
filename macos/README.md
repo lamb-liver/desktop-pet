@@ -53,7 +53,10 @@ python3 verification/test.py "$PWD/pack" --dialog
 python3 verification/test.py "$PWD/pack" --startup
 python3 verification/test.py "$PWD/pack" --desktop
 python3 verification/test.py "$PWD/pack" --replay
+python3 verification/test.py "$PWD/pack" --body-scale
 ```
+
+每次只能選一組測試；也可用 `--suite recovery` 等等。連續測試時可選填 `--object-cache "$TMPDIR/desktop-pet-tests"`，依完整編譯輸入重用 C++ 物件；Swift 錯誤會指向原始驗證檔案。預設依本機 CPU 選擇 macOS 13 目標，也可指定 `--target`。骨架程序曲線的獨立回歸測試（需要 Node.js）為 `node --test rig/contact.test.mjs`。
 
 控制器測試使用隔離偏好。`--real`、`--desktop` 需要已登入的桌面。這些測試以程式事件操作面板，不涵蓋完整 VoiceOver 或實體滑鼠操作。
 

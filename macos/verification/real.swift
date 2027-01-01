@@ -166,7 +166,8 @@ verifyMixedScaleGrips()
 // The clear test panel never takes focus or receives clicks.
 func verifyFullscreenBounds() {
     let screens = NSScreen.screens
-    let displays = screens.map { CGRect(x:$0.frame.minX,y:screens[0].frame.maxY-$0.frame.maxY,
+    guard let primary = screens.first else { print("SKIP fullscreen bounds without screen"); return }
+    let displays = screens.map { CGRect(x:$0.frame.minX,y:primary.frame.maxY-$0.frame.maxY,
                                         width:$0.frame.width,height:$0.frame.height) }
     for (index, screen) in screens.enumerated() {
         let window = PetChromePanel(size: screen.frame.size)
