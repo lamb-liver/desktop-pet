@@ -1,7 +1,31 @@
 import AppKit
 import Darwin
 
+// Deployment --self-test runs the same executable, but never reads or
+// migrates the player's normal settings or installed-pack catalog.
+private enum SelfTestIsolation {
+    static var domain: String?
+    static var support: URL?
+    static func begin() {
+        let token = UUID().uuidString
+        let name = "local.dereqina.selftest." + token
+        guard let isolated = UserDefaults(suiteName: name) else { fatalError("Cannot isolate self-test preferences") }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("desktop-pet-selftest-" + token, isDirectory: true)
+        domain = name; support = root
+        PetRuntime.defaults = isolated
+        CharacterPackCatalog.supportRootOverride = root
+        CharacterPackCatalog.packsRootOverride = root.appendingPathComponent("packs", isDirectory: true)
+        atexit { SelfTestIsolation.finish() }
+        print("PASS isolated self-test preferences and support root")
+    }
+    static func finish() {
+        if let domain { PetRuntime.defaults.removePersistentDomain(forName: domain) }
+        if let support, FileManager.default.fileExists(atPath: support.path) { try? FileManager.default.removeItem(at: support) }
+    }
+}
+
 setbuf(stdout, nil)
+if CommandLine.arguments.contains("--self-test") { SelfTestIsolation.begin() }
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let companion = Companion3D()

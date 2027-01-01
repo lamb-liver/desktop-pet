@@ -68,7 +68,7 @@ extension Companion3D {
         loadPreferences(defaults)
         // A command-line launch override is session-only, never a saved manual setting.
         launchPassThrough = launchOptions.startPassThrough && !lockClickThrough
-        refreshLoginItemStatus()
+        if !testing { refreshLoginItemStatus() }
         if #available(macOS 12.0, *) { lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled }
         onBatteryPower = isRunningOnBatteryPower()
         reminders = LocalReminder.restore(defaults)

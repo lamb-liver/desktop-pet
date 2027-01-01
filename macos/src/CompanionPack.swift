@@ -267,7 +267,7 @@ extension Companion3D {
         let legacy = [user?.appendingPathComponent("Dereqina3D/pack-pmx-0.5.11"),
                       user?.appendingPathComponent("Dereqina3D/pack")].compactMap { $0 }
         return StartupPackRequest(options: launchOptions, defaults: defaults, resources: PetRuntime.resources,
-                                  packsRoot: CharacterPackCatalog.packsRoot, legacy: legacy)
+                                  packsRoot: CharacterPackCatalog.packsRoot, legacy: testing ? [] : legacy)
     }
 
     // Synchronous helper for isolated verification; production launches use

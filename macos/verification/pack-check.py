@@ -6,6 +6,7 @@ app = root.parent / '桌寵.app/Contents'
 exe = app/'MacOS/DesktopPet'
 def run(folder, valid=True, specs=29, reason=None):
     r = subprocess.run([str(exe),'--self-test','--pack',str(folder)],text=True,capture_output=True,timeout=30)
+    assert 'PASS isolated self-test preferences and support root' in r.stdout, 'self-test must use isolated state'
     if valid:
         assert r.returncode == 0 and f'specs={specs},' in r.stdout and '完整播放' in r.stdout, r.returncode
     else:
