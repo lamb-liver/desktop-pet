@@ -1,4 +1,5 @@
 #include "../../shared/companion.hpp"
+#include "../../shared/panel_frame.hpp"
 #include "../../shared/energy.hpp"
 #include "../../shared/json.hpp"
 #include "../../shared/motion.hpp"
@@ -10,6 +11,8 @@
 #include "../../shared/pack_catalog.hpp"
 #include "../../shared/crypto.hpp"
 #include <chrono>
+#include <future>
+#include <thread>
 #include <filesystem>
 #include "../../shared/product.hpp"
 #include "../../shared/safety.hpp"
@@ -26,6 +29,58 @@
 static int fail(const char* msg) {
     std::fprintf(stderr, "ERROR: %s\n", msg);
     return 1;
+}
+
+static bool canvasChecks() {
+    Canvas c, src;
+    c.resize(-1, 4);
+    if (c.w != 0 || c.h != 4 || !c.px.empty()) return false;
+    c.resize(3, -2);
+    if (c.w != 3 || c.h != 0 || !c.px.empty()) return false;
+    src.resize(2, 1);
+    src.blendPixel(1, 0, 210, 90, 30, 255);
+    c.resize(1, 1);
+    c.blitCanvas(src, -1, 0, 128);
+    c.blitCanvas(src, -1, 0, 0);
+    if (c.px != std::vector<uint8_t>{15,45,105,128}) return false;
+    RgbaImage image{1, 1, {230,100,80,255}};
+    for (double scale : {1., 1.1}) {
+        SpriteXform xf;
+        xf.scaleX = scale;
+        c.blendPixel(0, 0, 90, 35, 50, 255);
+        c.blitSprite(image, false, 1, true, xf);
+        if (c.px != std::vector<uint8_t>{130,135,255,255}) return false;
+    }
+    c.resize(Product::kHoverBarWidth, Product::kHoverBarHeight);
+    const int cx = 4 + Product::kHoverButtonWidth * 3 / 2;
+    auto blue = [&](int dx, int dy) { return c.px[4 * ((c.h/2 + dy) * c.w + cx + dx)]; };
+    drawHoverBar(c, -1, false);
+    const auto cursor = blue(-4, -5), background = blue(5, -5);
+    drawHoverBar(c, -1, true);
+    return cursor > 160 && blue(-4, -5) == cursor && blue(5, -5) > background;
+}
+
+static bool adoptionChecks(PetPack& loaded) {
+    const auto idle = loaded.acquire("idle");
+    const auto count = loaded.specCount();
+    loaded.adopt(loaded);
+    if (!count || loaded.specCount() != count || loaded.acquire("idle") != idle) return false;
+
+    PetPack a, b;
+    a.hasPoses = true;
+    b.hasPoses = false;
+    std::promise<void> start;
+    auto gate = start.get_future().share();
+    auto transfer = [&](PetPack& target, PetPack& source) {
+        gate.wait();
+        for (int i = 0; i < 500; ++i) target.adopt(source);
+    };
+    std::thread forward(transfer, std::ref(a), std::ref(b));
+    std::thread reverse(transfer, std::ref(b), std::ref(a));
+    start.set_value();
+    forward.join();
+    reverse.join();
+    return a.hasPoses == b.hasPoses;
 }
 
 int main(int argc, char** argv) {
@@ -395,7 +450,7 @@ int main(int argc, char** argv) {
     route = GameShield::destination(7, false, {full, full2}, displays, fits, 0, {}, true);
     if (route.kind != GameShield::Destination::Hidden) return fail("both screens fullscreen hide");
 
-    Product::PassSources pass{true, false, true, false};
+    Product::PassSources pass{true, false, true};
     if (!Product::effectivePass(pass) || Product::passAnnotation(pass) != "此 App 仍要求穿透")
         return fail("manual pass annotation");
     pass = Product::clearManualPass(pass);
@@ -404,10 +459,23 @@ int main(int argc, char** argv) {
     pass.timed = true;
     pass = Product::clearTimedPass(pass);
     if (pass.timed || !pass.rule) return fail("timer expiry keeps rule");
-    Product::PassSources quiet{true, false, false, true};
-    quiet = Product::clearQuietMode(quiet);
-    if (!quiet.preferenceManual || !Product::effectivePass(quiet)) return fail("clearing quiet keeps manual");
+    if (Product::effectivePass({}) || Product::effectiveLife({true, false, true}))
+        return fail("quiet pauses autonomy without forcing pass-through");
 
+    Product::StatusInput overlap;
+    overlap.hiddenManual = overlap.pass.preferenceManual = true;
+    overlap.queuedAction = "收步後揮手";
+    const Product::MenuControls hidden(overlap);
+    if (Product::statusSummary(overlap) != "已收起" || hidden.primary() != Product::MenuCommand::Show ||
+        hidden.shortcuts != std::vector<Product::MenuCommand>{Product::MenuCommand::CancelQueued})
+        return fail("hidden wins while queue cancellation remains available");
+    overlap.hiddenManual = false;
+    if (Product::MenuControls(overlap).shortcuts != std::vector<Product::MenuCommand>{
+            Product::MenuCommand::RestoreInteraction, Product::MenuCommand::CancelQueued})
+        return fail("restore interaction before queue cancellation");
+    if (!Product::isInToolbarCorridor({90, 30}, {0, 0, 100, 100}, {110, 20, 110, 32}) ||
+        Product::isInToolbarCorridor({210, 94}, {0, 0, 100, 100}, {110, 20, 110, 32}))
+        return fail("toolbar corridor contains paths but excludes outside corners");
     Product::LifeSources lifeSrc{true, true, false};
     if (Product::effectiveLife(lifeSrc) || Product::lifeAnnotation(lifeSrc) != "使用電池，暫停自主動作")
         return fail("battery annotation");
@@ -563,6 +631,8 @@ int main(int argc, char** argv) {
 
     Polish::ActionQueue queue;
     if (!queue.offer("greeting", Polish::ActionPriority::User, Polish::ActionPriority::Autonomous)) return fail("queue user");
+    if (queue.offer("look", Polish::ActionPriority::Autonomous, Polish::ActionPriority::Autonomous) ||
+        queue.pending != "greeting") return fail("preserve queued user action while autonomous");
     if (!queue.offer("stretch", Polish::ActionPriority::User, Polish::ActionPriority::Autonomous) || queue.pending != "stretch")
         return fail("replace pending");
     if (queue.offer("look", Polish::ActionPriority::Autonomous, Polish::ActionPriority::User)) return fail("autonomy overrides user");
@@ -606,6 +676,9 @@ int main(int argc, char** argv) {
     if (Polish::classifyFreshness(true, false, true, false, true, 0, 20) != Polish::EnergyFreshness::Offline) return fail("offline freshness");
     EnergySnapshot staleSnap{"1", "prod_gf_jp", 200, 240, 40 * 360, 0};
     if (Polish::mayAnnounceFull(staleSnap, 40 * 360, Polish::EnergyFreshness::Offline, false)) return fail("stale full announce");
+    EnergySnapshot estimated{"1", "prod_gf_jp", 239, 240, 30, 0};
+    if (Polish::mayAnnounceFull(estimated, 40, Polish::EnergyFreshness::Synced, false))
+        return fail("estimated refill is not a confirmed full snapshot");
     EnergySnapshot fullSnap{"1", "prod_gf_jp", 240, 240, 0, 0};
     if (Polish::mayAnnounceFull(fullSnap, 10, Polish::EnergyFreshness::Synced, true)) return fail("repeat full announce");
     if (!Polish::mayAnnounceFull(fullSnap, 10, Polish::EnergyFreshness::Synced, false)) return fail("fresh full announce");
@@ -627,6 +700,7 @@ int main(int argc, char** argv) {
     }
     PetPack bad;
     if (bad.load((scratch / "dereqina-missing-pack-dir").u8string(), extras)) return fail("missing pack dir");
+    if (!canvasChecks()) return fail("canvas clipping, blending or pass-through glyph");
     // 2x2 -> 1x1 samples the midpoint of all four neighbours.
     {
         RgbaImage image{2, 2, {20,40,60,255, 40,60,80,255, 60,80,100,255, 80,100,120,255}};
@@ -779,8 +853,8 @@ int main(int argc, char** argv) {
     for (auto* code : servers) {
         Companion saved;
         saved.hoyolabServer = code;
-        saved.hoyolabRole = "1500123489";
-        saved.hoyolabLinked = true;
+        saved.hoyolab.role = "1500123489";
+        saved.hoyolab.linked = true;
         saved.prefs.path = (scratch / "dereqina-hoyolab-server.json").u8string();
         saved.savePrefs();
         Companion loaded;
@@ -806,12 +880,14 @@ int main(int argc, char** argv) {
         std::vector<ActivityWindow> wins;
         std::vector<ScreenInfo> moreScreens;
         std::optional<int> front;
-        double uptime() override { return now; }
+        int uptimeCalls = 0, redraws = 0;
+        double uptime() override { ++uptimeCalls; return now; }
         double unixNow() override { return unix; }
         Pt pointer{40, 40};
         Pt cursor() override { return pointer; }
-        int buttonQueries = 0;
-        int buttons() override { ++buttonQueries; return 0; }
+        int buttonQueries = 0, pressedButtons = 0;
+        bool passing = false;
+        int buttons() override { ++buttonQueries; return pressedButtons; }
         std::vector<ScreenInfo> screens() override {
             std::vector<ScreenInfo> out{ScreenInfo{"0", "螢幕", {0, 0, 1920, 1080}, {0, 0, 1920, 1040}, 1}};
             out.insert(out.end(), moreScreens.begin(), moreScreens.end());
@@ -824,8 +900,8 @@ int main(int argc, char** argv) {
         bool onBattery() override { return false; }
         void place(Rect) override {}
         void setVisible(bool v) override { visible = v; }
-        void setPassThrough(bool) override {}
-        void requestRedraw() override {}
+        void setPassThrough(bool pass) override { passing = pass; }
+        void requestRedraw() override { ++redraws; }
         void showHint(const std::string&, const std::string&, double, bool, double) override {}
         std::vector<std::string> lines;
         bool showDialogue(const std::string& line, bool, bool) override {
@@ -864,6 +940,25 @@ int main(int argc, char** argv) {
     };
 
     {
+        Companion empty;
+        StubHost clock;
+        empty.host = &clock;
+        empty.tick();
+        if (empty.renderState.shown) return fail("empty pack must skip invalid frame");
+        auto& manifest = empty.pack.manifest;
+        manifest.body.heightCm = 140;
+        manifest.frameWidth = manifest.frameHeight = 0;
+        if (empty.headXFrac() != .5 || empty.headYFrac() != .87) return fail("missing head dimensions");
+
+        empty.reminders = {{1, "water", clock.unix + 30}, {2, "rest", clock.unix - 1}};
+        if (!empty.reminderDueAt(clock.unix) || empty.nearestReminder()->id != 2)
+            return fail("direct reminder update");
+        empty.reminders[1].remaining = 15;
+        if (empty.reminderDueAt(clock.unix) || !empty.nearestReminder() || empty.nearestReminder()->id != 1)
+            return fail("paused reminder excluded without synchronization");
+    }
+
+    {
         Rules::Dialogue lines;
         auto dir = std::filesystem::temp_directory_path() /
             ("dereqina-lines-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -883,13 +978,14 @@ int main(int argc, char** argv) {
         if (badPreview.first || badPreview.second.find("第 1 行") == std::string::npos || lines.custom != saved)
             return fail("dialogue check failure preserves active lines");
 
-        for (auto bad : {"", "#disabled", "head|*|ok\nbad|*|x", "head|no|a", "head|*|\xff"}) {
+        for (auto bad : {"", "#disabled", "head|*|ok\nbad|*|x", "head|no|a", "head|*|\xff", "head|*|a\u2028b"}) {
             std::ofstream(path, std::ios::binary) << bad;
-            if (DialogueFile::load(lines, path) || !lines.custom.empty()) return fail("invalid dialogue");
+            if (DialogueFile::load(lines, path) || lines.custom != saved) return fail("invalid reload replaced dialogue");
         }
         std::filesystem::remove(path);
         std::filesystem::remove(dir);
-        if (DialogueFile::load(lines, path)) return fail("missing dialogue");
+        if (DialogueFile::load(lines, path) || lines.custom != saved) return fail("missing dialogue replaced lines");
+        lines.custom.clear(); // Explicitly restore the built-in pool before testing rotation.
         for (int i = 0; i < 12; ++i) {
             double now = i * 6;
             auto line = lines.candidate("head", 12, now, i);
@@ -968,7 +1064,12 @@ int main(int argc, char** argv) {
         hat.start(hatHost.now);
         Canvas beforeTap, onTap;
         hat.render(beforeTap);
-        clickAt(hat, 0.50, 0.90, 1);
+        const Pt beret{hat.position.x + hat.panelW() * .5, hat.position.y + hat.panelH() * .90};
+        hatHost.uptimeCalls = hatHost.redraws = 0;
+        hat.grab(beret);
+        if (hatHost.uptimeCalls != 1 || hat.interaction.dragMotion.stamp != hatHost.now || hatHost.redraws != 1 ||
+            hat.emoteAge != .06 || hat.emoteDuration != .36) return fail("grab clock or immediate feedback");
+        hat.release(1, beret);
         hat.render(onTap);
         if (beforeTap.px == onTap.px) return fail("hat feedback invisible before first tick");
         if (hat.emoteGlyph != "heart") return fail("instant beret feedback");
@@ -986,19 +1087,19 @@ int main(int argc, char** argv) {
             hat.tick();
         }
         clickAt(hat, 0.50, 0.899, 1);
-        if (hat.nearTapAnchor({hat.grabStart.x + 16, hat.grabStart.y})) return fail("anchor too wide");
+        if (hat.nearTapAnchor({hat.interaction.grabStart.x + 16, hat.interaction.grabStart.y})) return fail("anchor too wide");
         if (hat.activeClipID != "nuzzle" || hat.clipTime <= 0) return fail("first click immediate nuzzle");
         hatHost.now += .1;
         clickAt(hat, 0.50, 0.901, 2);
-        if (hat.activeClipID != "stretch" || hat.queuedAction || hat.grabbedZone != PetTouch::Head)
+        if (hat.activeClipID != "stretch" || hat.queuedAction || hat.interaction.grabbedZone != PetTouch::Head)
             return fail("double click retains initial head across brim");
         clickAt(hat, 0.50, 0.90, 1);
-        if (hat.singleTapUntil || hat.queuedAction || hat.activeClipID != "stretch") return fail("third click guard");
+        if (hat.interaction.singleTapUntil || hat.queuedAction || hat.activeClipID != "stretch") return fail("third click guard");
         confirm(hat, hatHost);
         if (hatHost.lines.size() != 1) return fail("double click stays silent");
-        if (hat.tapRepeat.count != 0) return fail("double click clears repeat");
+        if (hat.interaction.tapRepeat.count != 0) return fail("double click clears repeat");
         clickAt(hat, 0.50, 0.84, 1);
-        if (hat.grabbedDialogue != "face" || hat.grabbedZone != PetTouch::Head || hat.queuedAction)
+        if (hat.interaction.grabbedDialogue != "face" || hat.interaction.grabbedZone != PetTouch::Head || hat.queuedAction)
             return fail("face feedback while busy");
         confirm(hat, hatHost);
 
@@ -1006,12 +1107,12 @@ int main(int argc, char** argv) {
         confirm(hat, hatHost);
         clickAt(hat, 0.50, 0.90, 1);
         confirm(hat, hatHost);
-        if (hat.tapRepeat.count != 2) return fail("same zone counts confirmed taps");
+        if (hat.interaction.tapRepeat.count != 2) return fail("same zone counts confirmed taps");
         hat.dialogue.memory.cooldown = 0;
         hat.dialogue.lastShown = -1e9;
         clickAt(hat, 0.50, 0.90, 1);
         confirm(hat, hatHost);
-        if (hat.tapRepeat.count != 3) return fail("third tap counted");
+        if (hat.interaction.tapRepeat.count != 3) return fail("third tap counted");
         const std::string tease = hatHost.lines.back();
         if (tease != "我還在這裡喔。" && tease != "嗯，我有注意到。" &&
             tease != "慢慢來，不用一直點。" && tease != "怎麼了，還有事嗎？")
@@ -1022,13 +1123,13 @@ int main(int argc, char** argv) {
         hatHost.now += 3.01;
         clickAt(hat, 0.50, 0.90, 1);
         confirm(hat, hatHost);
-        if (hat.tapRepeat.count != 1) return fail("repeat timeout resets");
+        if (hat.interaction.tapRepeat.count != 1) return fail("repeat timeout resets");
 
         clickAt(hat, 0.50, 0.90, 1);
         confirm(hat, hatHost);
         clickAt(hat, 0.50, 0.55, 1);
         confirm(hat, hatHost);
-        if (hat.tapRepeat.count != 1 || hat.tapRepeat.zone != "coat") return fail("zone change resets");
+        if (hat.interaction.tapRepeat.count != 1 || hat.interaction.tapRepeat.zone != "coat") return fail("zone change resets");
 
         clickAt(hat, 0.50, 0.90, 1);
         confirm(hat, hatHost);
@@ -1036,7 +1137,7 @@ int main(int argc, char** argv) {
         hat.grab(dragFrom);
         hat.drag({dragFrom.x + 40, dragFrom.y + 20});
         hat.release(1, {dragFrom.x + 40, dragFrom.y + 20});
-        if (hat.tapRepeat.count != 0) return fail("drag clears repeat");
+        if (hat.interaction.tapRepeat.count != 0) return fail("drag clears repeat");
     }
 
     {
@@ -1308,7 +1409,6 @@ int main(int argc, char** argv) {
         blocked.host = &host;
         blocked.start(host.now);
         blocked.reminders = {{1,"zzzBattery",host.unix - 1}};
-        blocked.syncReminder();
         blocked.refreshActivity();
         if (blocked.reminders.size() != 1 || !blocked.reminderBanner.empty() ||
             blocked.recoverySummary().find("有到期提醒") == std::string::npos)
@@ -1325,8 +1425,8 @@ int main(int argc, char** argv) {
         Companion pet;
         StubHost host;
         pet.host = &host;
-        pet.hoyolabLinked = true;
-        pet.energy = EnergySnapshot{"1","prod_gf_jp",240,240,0,host.unix};
+        pet.hoyolab.linked = true;
+        pet.hoyolab.energy = EnergySnapshot{"1","prod_gf_jp",240,240,0,host.unix};
         pet.refreshHoYoLAB(true);
         if (pet.energyFreshness() != Polish::EnergyFreshness::AuthExpired ||
             pet.hoyolabStatus(true).find("已回滿") != std::string::npos)
@@ -1339,46 +1439,46 @@ int main(int argc, char** argv) {
         host.holdNote = true;
         // A pre-upgrade account must remain usable through failed reauthorization.
         host.secrets = {{"ltuid_v2", "111"}, {"ltoken_v2", "old-token"}};
-        hoyo.hoyolabLinked = true;
-        hoyo.hoyolabRole = "1500123489";
+        hoyo.hoyolab.linked = true;
+        hoyo.hoyolab.role = "1500123489";
         hoyo.hoyolabServer = "prod_gf_eu";
         const auto old = host.secrets;
         const ZZZNote good{80, 240, 57600};
         if (!hoyo.linkHoYoLAB("1500123490", "prod_gf_jp", "222", "new-token") ||
             !hoyo.hoyolabLinkPending || host.secrets != old) return fail("validate before storing");
         host.noteCallbacks[0](false, {}, "offline");
-        if (hoyo.hoyolabLinkPending || hoyo.hoyolabRole != "1500123489" ||
+        if (hoyo.hoyolabLinkPending || hoyo.hoyolab.role != "1500123489" ||
             host.secrets != old || hoyo.hoyolabLinkStatus.empty()) return fail("failed verification preserves account");
         host.rejectSecretWrite = true;
         hoyo.linkHoYoLAB("1500123490", "prod_gf_jp", "222", "new-token");
         host.noteCallbacks[1](true, good, "");
-        if (hoyo.hoyolabRole != "1500123489" || host.secrets != old) return fail("vault failure preserves both secrets");
+        if (hoyo.hoyolab.role != "1500123489" || host.secrets != old) return fail("vault failure preserves both secrets");
         host.rejectSecretWrite = false;
         hoyo.linkHoYoLAB("1500123491", "prod_gf_us", "333", "obsolete-token");
         hoyo.linkHoYoLAB("1500123492", "prod_gf_sg", "444", "latest-token");
         host.noteCallbacks[2](true, good, "");
         if (!hoyo.hoyolabLinkPending || host.secrets != old) return fail("ignore stale link completion");
         host.noteCallbacks[3](true, good, "");
-        if (!hoyo.hoyolabLinked || hoyo.hoyolabServer != "prod_gf_sg" ||
-            hoyo.hoyolabRole != "1500123492" || !hoyo.energy || hoyo.energy->current != 80 ||
+        if (!hoyo.hoyolab.linked || hoyo.hoyolabServer != "prod_gf_sg" ||
+            hoyo.hoyolab.role != "1500123492" || !hoyo.hoyolab.energy || hoyo.hoyolab.energy->current != 80 ||
             host.secrets.size() != 1 || !host.secrets.count("credentials.v1"))
             return fail("verified migration uses atomic bundle");
         if (hoyo.maskedRole().find("1500123492") != std::string::npos) return fail("uid masked");
         hoyo.refreshHoYoLAB(true);
         if (host.requestedUid != "444" || host.requestedToken != "latest-token") return fail("refresh bundled pair");
         host.noteCallbacks[4](true, good, "");
-        hoyo.hoyolabRole = "1500123493";
+        hoyo.hoyolab.role = "1500123493";
         int before = host.noteCalls;
         hoyo.refreshHoYoLAB(true);
         if (host.noteCalls != before) return fail("bundle bound to account");
         hoyo.linkHoYoLAB("1500123494", "prod_gf_eu", "555", "cancel-token");
         hoyo.cancelHoYoLABLink();
         host.noteCallbacks[5](true, good, "");
-        if (hoyo.hoyolabRole == "1500123494") return fail("cancel discards pending link");
+        if (hoyo.hoyolab.role == "1500123494") return fail("cancel discards pending link");
         hoyo.linkHoYoLAB("1500123495", "prod_gf_eu", "666", "unlink-token");
         if (!hoyo.unlinkHoYoLAB()) return fail("unlink");
         host.noteCallbacks[6](true, good, "");
-        if (hoyo.hoyolabLinked || !hoyo.hoyolabRole.empty() || !host.secrets.empty())
+        if (hoyo.hoyolab.linked || !hoyo.hoyolab.role.empty() || !host.secrets.empty())
             return fail("unlink deletes all secrets and invalidates requests");
     }
 
@@ -1386,26 +1486,26 @@ int main(int argc, char** argv) {
         Companion account;
         StubHost host;
         account.host = &host;
-        account.hoyolabLinked = true;
-        account.hoyolabRole = "1500123489";
+        account.hoyolab.linked = true;
+        account.hoyolab.role = "1500123489";
         account.hoyolabServer = "prod_gf_jp";
         host.secrets = {{"ltuid_v2", "111"}, {"ltoken_v2", "old-token"}};
         host.holdNote = true;
         account.refreshHoYoLAB(true);
         account.linkHoYoLAB("1500123490", "prod_gf_eu", "222", "new-token");
-        if (!account.fetching || !account.hoyolabLinkPending || host.noteCallbacks.size() != 2)
+        if (!account.hoyolab.fetching || !account.hoyolabLinkPending || host.noteCallbacks.size() != 2)
             return fail("refresh and validation independent");
         // A timed-out candidate leaves the current request intact.
         host.noteCallbacks[1](false, {}, "timeout");
-        if (!account.fetching || account.hoyolabLinkPending) return fail("failed candidate does not cancel refresh");
+        if (!account.hoyolab.fetching || account.hoyolabLinkPending) return fail("failed candidate does not cancel refresh");
         host.noteCallbacks[0](true, ZZZNote{80,240,57600}, "");
-        if (account.fetching || !account.energy || account.energy->current != 80)
+        if (account.hoyolab.fetching || !account.hoyolab.energy || account.hoyolab.energy->current != 80)
             return fail("old refresh completes after candidate fails");
         account.refreshHoYoLAB(true);
         account.linkHoYoLAB("1500123490", "prod_gf_eu", "222", "new-token");
         host.noteCallbacks[3](true, ZZZNote{99,240,57600}, "");
         host.noteCallbacks[2](true, ZZZNote{10,240,57600}, "");
-        if (account.fetching || account.hoyolabRole != "1500123490" || !account.energy || account.energy->current != 99)
+        if (account.hoyolab.fetching || account.hoyolab.role != "1500123490" || !account.hoyolab.energy || account.hoyolab.energy->current != 99)
             return fail("old refresh cannot replace verified candidate");
     }
 
@@ -1429,7 +1529,7 @@ int main(int argc, char** argv) {
         rest.refreshActivity();
         if (!rest.refuge) return fail("fullscreen rest uses the other display");
         rest.grab({rest.position.midX(), rest.position.midY()});
-        if (rest.held || rest.canClick() || rest.interactive()) return fail("refuge ignores pointer");
+        if (rest.interaction.held || rest.canClick() || rest.interactive()) return fail("refuge ignores pointer");
         host.now += .033;
         rest.tick();
         auto phase = rest.clipTime;
@@ -1437,7 +1537,7 @@ int main(int argc, char** argv) {
         rest.refreshActivity();
         if (rest.clearSince || phase <= 0 || rest.clipTime != phase)
             return fail("repeated refuge preserves idle and resets recovery grace");
-        if (rest.activeClipID != "idle" || !rest.shown || rest.shown->spec.id != "idle")
+        if (rest.activeClipID != "idle" || !rest.renderState.shown || rest.renderState.shown->spec.id != "idle")
             return fail("refuge stands on the floor");
     }
 
@@ -1454,8 +1554,8 @@ int main(int argc, char** argv) {
         sill.onScreen = true;
         sill.layer = 0;
         host.wins = {sill};
-        fall.shown = fall.pack.acquire("perch");
-        fall.shownIndex = 0;
+        fall.renderState.shown = fall.pack.acquire("perch");
+        fall.renderState.shownIndex = 0;
         fall.activeClipID = "perch";
         fall.state = PetState::Perched;
         fall.seat = Seat{7, 0.5};
@@ -1465,7 +1565,7 @@ int main(int argc, char** argv) {
             host.now += 0.05;
             fall.tick();
         }
-        if (fall.activeClipID != "rise" || !fall.shown || fall.shown->spec.id != "rise")
+        if (fall.activeClipID != "rise" || !fall.renderState.shown || fall.renderState.shown->spec.id != "rise")
             return fail("lost sill support keeps the rise clip");
         if (!fall.drop || fall.drop->pose(0) >= 12) return fail("ledge fall starts seated");
         host.now += 0.20;
@@ -1485,8 +1585,38 @@ int main(int argc, char** argv) {
         host.now += .033;
         lift.tick();
         if (host.buttonQueries != 1) return fail("one pointer button sample per idle tick");
-        lift.shown = lift.pack.acquire("perch");
-        lift.shownIndex = 0;
+        lift.renderState.releaseBridge = "missing";
+        for (int hz : {8, 15, 30}) {
+            lift.interaction.pettingDwell = 0;
+            for (int n = 1; n <= 2; ++n) {
+                host.now += 1.0 / hz;
+                lift.tick();
+                const double expected = double(n) / hz;
+                if (std::abs(lift.interaction.pettingDwell - expected) > 1e-8) return fail("petting uses frame time");
+            }
+        }
+        if (lift.renderState.releaseBridge || lift.renderState.releaseBridgeClip || !lift.renderState.shown) return fail("missing bridge fallback");
+        lift.refuge = lift.position;
+        host.pointer.x += 30;
+        host.now += .04;
+        lift.tick();
+        lift.refuge.reset();
+        host.now += .04;
+        lift.tick();
+        if (lift.interaction.lastCursorSpeed != 0) return fail("early return preserves cursor sample");
+        host.pointer.x -= 30;
+        host.now += 1;
+        const auto priorTime = lift.clipTime;
+        lift.tick();
+        if (lift.interaction.lastCursorSpeed != 0 || lift.clipTime != priorTime)
+            return fail("wake must not inject cursor speed or clip time");
+        host.pressedButtons = 1;
+        host.now += .033;
+        lift.tick();
+        if (!host.passing) return fail("do not acquire an external drag");
+        host.pressedButtons = 0;
+        lift.renderState.shown = lift.pack.acquire("perch");
+        lift.renderState.shownIndex = 0;
         lift.activeClipID = "perch";
         lift.state = PetState::Perched;
         lift.seat = Seat{7, 0.5};
@@ -1494,9 +1624,9 @@ int main(int argc, char** argv) {
         lift.drag({96, 96});
         host.now += 0.02;
         lift.tick();
-        if (!lift.shown || lift.shown->spec.id == "perch" || lift.shown->spec.id == "sit")
+        if (!lift.renderState.shown || lift.renderState.shown->spec.id == "perch" || lift.renderState.shown->spec.id == "sit")
             return fail("lift from seat must not keep a seated pose");
-        if (lift.prevShown) return fail("lift from seat must not blend a seated pose");
+        if (lift.renderState.prevShown) return fail("lift from seat must not blend a seated pose");
     }
 
     {
@@ -1511,14 +1641,14 @@ int main(int argc, char** argv) {
             pose.tick();
         }
         if (pose.activeClipID != "idle") return fail("tuck returns to idle");
-        if (std::abs(pose.crossfadeDuration - 0.06) > 1e-9) return fail("tuck return uses one frame blend");
+        if (std::abs(pose.renderState.crossfadeDuration - 0.06) > 1e-9) return fail("tuck return uses one frame blend");
         pose.trigger("look");
         for (int i = 0; i < 160 && pose.activeClipID != "idle"; i++) {
             host.now += 0.05;
             pose.tick();
         }
         if (pose.activeClipID != "idle") return fail("look returns to idle");
-        if (pose.crossfadeDuration < 0.14) return fail("finished look keeps longer blend");
+        if (pose.renderState.crossfadeDuration < 0.14) return fail("finished look keeps longer blend");
         if (std::abs(pose.emoteX - 0.78) > 1e-9 || std::abs(pose.emoteY - 0.62) > 1e-9)
             return fail("emote sits beside the head");
     }
@@ -1631,7 +1761,6 @@ int main(int argc, char** argv) {
         busy.nextLifeAt = 1e18;
         busy.nextVisitAt = 1e18;
         busy.reminders = {{1,"rest",busyHost.unix - 1}};
-        busy.syncReminder();
         busyHost.now += 0.05;
         busy.tick();
         if (busyHost.lines.empty() || busyHost.lines.back().find(" · ") != std::string::npos)
@@ -1650,7 +1779,6 @@ int main(int argc, char** argv) {
             return fail("silent reminder keeps drop glyph");
 
         scheduled.reminders = {{1, "water", scheduledHost.unix - 1}};
-        scheduled.syncReminder();
         scheduled.refreshActivity();
         if (scheduled.reminderStatus().empty() || scheduled.reminderStatus() != scheduled.reminderBanner)
             return fail("last delivered reminder remains visible");
@@ -1664,25 +1792,25 @@ int main(int argc, char** argv) {
         if (!scheduled.hasRecurringReminder("water",2700) || scheduled.remind("water",45,true) || scheduled.reminders.size() != 2)
             return fail("duplicate recurring reminder rejected");
         if (!scheduled.applyManualEnergy("239") || scheduled.reminders.size() != 3 ||
-            scheduled.reminderKind != "zzzBattery") return fail("parallel manual reminder");
+            !scheduled.nearestReminder() || scheduled.nearestReminder()->kind != "zzzBattery") return fail("parallel manual reminder");
         int battery = scheduled.reminders.back().id;
         scheduled.editReminder(battery,false);
-        if (scheduled.reminderKind != "water" || scheduled.reminders.back().summary().find("剩") == std::string::npos)
+        if (!scheduled.nearestReminder() || scheduled.nearestReminder()->kind != "water" || scheduled.reminders.back().summary().find("剩") == std::string::npos)
             return fail("paused mirror and remaining duration");
         scheduledHost.unix += 10800;
         scheduledHost.now += 10800;
         scheduled.tick();
-        if (scheduled.reminderKind != "rest" || scheduled.reminders[0].fire != scheduledHost.unix+2700)
+        if (!scheduled.nearestReminder() || scheduled.nearestReminder()->kind != "rest" || scheduled.reminders[0].fire != scheduledHost.unix+2700)
             return fail("wake delivers one missed interval");
         scheduled.tick();
-        if (scheduled.reminderKind != "rest") return fail("no notification overwrite");
+        if (!scheduled.nearestReminder() || scheduled.nearestReminder()->kind != "rest") return fail("no notification overwrite");
         scheduledHost.now += 6.1;
         scheduledHost.unix += 6;
         scheduled.tick();
         if (scheduled.reminders[1].fire != scheduledHost.unix+3594)
             return fail("second repeat anchored at wake");
         scheduled.editReminder(battery,false);
-        if (scheduled.reminderKind != "zzzBattery" || scheduled.reminderFireAt != scheduledHost.unix+360)
+        if (!scheduled.nearestReminder() || scheduled.nearestReminder()->kind != "zzzBattery" || scheduled.nearestReminder()->fire != scheduledHost.unix+360)
             return fail("resumed remaining time");
         scheduled.cancelReminder();
         Settings downgraded;
@@ -1694,7 +1822,7 @@ int main(int argc, char** argv) {
         Companion upgraded;
         upgraded.host = &scheduledHost;
         upgraded.loadPrefs(reminderPath);
-        if (upgraded.reminders.size()!=1 || upgraded.reminderKind!="rest") return fail("downgrade cancellation");
+        if (upgraded.reminders.size()!=1 || !upgraded.nearestReminder() || upgraded.nearestReminder()->kind != "rest") return fail("downgrade cancellation");
         upgraded.cancelReminder();
         upgraded.loadPrefs(reminderPath);
         if (!upgraded.reminders.empty() || upgraded.prefs.root.get("pet.reminder.kind"))
@@ -1840,6 +1968,22 @@ int main(int argc, char** argv) {
 
         auto root = std::filesystem::temp_directory_path() /
             std::filesystem::u8path(u8"桌寵 測試-packfw-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        const auto zones = root / "bounds";
+        writePack(zones, 24, 32, R"({"zones":[{"name":"head"},{"name":"leftShoe"},{"name":"coat"},
+            {"name":"wing","maxX":0.2},{"name":"wing","minX":0.8}]})", "");
+        PetPack bounds;
+        if (!bounds.load(zones.u8string(), "") || bounds.characterZones.size() != 5 ||
+            bounds.characterZones[0].standMinY != HitZones{}.standHeadY ||
+            bounds.characterZones[1].standMaxY != HitZones{}.standShoeY || bounds.characterZones[1].maxX != .5 ||
+            bounds.characterZones[2].standMinY != 0 || bounds.characterZones[2].standMaxY != 1)
+            return fail("semantic defaults keep coat and both wings");
+        for (const auto* data : {"{", R"({"zones":[{"name":"head","standMinY":0}]})",
+                                 R"({"zones":[{"name":"leftShoe","seatMaxY":1}]})",
+                                 R"({"zones":[{"name":"coat","minX":0.7,"maxX":0.3}]})"}) {
+            std::ofstream(zones / "character.json") << data;
+            if (bounds.load(zones.u8string(), "")) return fail("invalid character metadata or bounds");
+        }
+        std::filesystem::remove_all(zones);
         auto square = root / "square";
         writePack(square, 24, 32, R"({
           "id": "squarecat",
@@ -1853,6 +1997,7 @@ int main(int argc, char** argv) {
         })", R"({"hat":["帽子專用句"],"general":["方塊貓在這裡"]})");
         PetPack loaded;
         if (!loaded.load(square.u8string(), "")) return fail("non 12:13 pack loads");
+        if (!adoptionChecks(loaded)) return fail("pack self-adoption or opposing transfers");
         if (loaded.manifest.frameWidth != 24 || loaded.manifest.frameHeight != 32) return fail("manifest size kept");
         if (loaded.characterId != "squarecat" || loaded.characterName != "方塊貓") return fail("character metadata");
         if (loaded.characterZones.size() != 3) return fail("data driven zones");
@@ -1870,21 +2015,21 @@ int main(int argc, char** argv) {
             Pt start{gesture.position.x + gesture.panelW() * 0.50,
                      gesture.position.y + gesture.panelH() * 0.65};
             gesture.grab(start);
-            if (!gesture.grabMayStroke) return fail("custom head press");
+            if (!gesture.interaction.grabMayStroke) return fail("custom head press");
             gestureHost.now += 0.15;
             gesture.drag({start.x + gesture.panelW() * 0.08, start.y});
-            if (gesture.dragged) return fail("small horizontal head movement is not a drag");
+            if (gesture.interaction.dragged) return fail("small horizontal head movement is not a drag");
             gestureHost.now += 0.15;
             gesture.drag(start);
-            if (!gesture.grabStrokeReply || gesture.dragged) return fail("head return stroke wins");
+            if (!gesture.interaction.grabStrokeReply || gesture.interaction.dragged) return fail("head return stroke wins");
             gesture.release(1, start);
-            if (gesture.state != PetState::Action || gesture.activeClipID != "look" || gesture.singleTapUntil != 0)
+            if (gesture.state != PetState::Action || gesture.activeClipID != "look" || gesture.interaction.singleTapUntil != 0)
                 return fail("stroke releases into reaction without tap");
             gesture.start(gestureHost.now);
             gesture.grab(start);
             gestureHost.now += 0.2;
             gesture.drag({start.x, start.y + 40});
-            if (!gesture.dragged) return fail("vertical head motion still drags");
+            if (!gesture.interaction.dragged) return fail("vertical head motion still drags");
             gesture.release(1, {start.x, start.y + 40});
         }
 
@@ -2030,14 +2175,14 @@ int main(int argc, char** argv) {
         pet2.requestPack(mismatched);
         if (!finishSelection() || pet2.packError.empty() || pet2.packDir != pack)
             return fail("only the original builtin path is trusted");
-        pet2.singleTapUntil = 42;
-        pet2.pendingClicks = 1;
+        pet2.interaction.singleTapUntil = 42;
+        pet2.interaction.pendingClicks = 1;
         pet2.requestPack(listed.front());
         pet2.requestPack(pet2.builtinListing());
         pet2.requestPack(listed.front());
         if (pet2.currentPackId != "dereqina" || !finishSelection() || !pet2.packError.empty())
             return fail("background latest selection");
-        if (pet2.singleTapUntil != 0 || pet2.pendingClicks) return fail("clear stale tap");
+        if (pet2.interaction.singleTapUntil != 0 || pet2.interaction.pendingClicks) return fail("clear stale tap");
         if (pet2.currentPackId != "squarecat" || pet2.pack.manifest.frameWidth != 24) return fail("switched pack active");
         if (pet2.pack.specCount() != 12 || pet2.pack.hasClip("tilt") || pet2.pack.hasClip("twirl"))
             return fail("custom pack stays independent of builtin extras");
@@ -2066,9 +2211,12 @@ int main(int argc, char** argv) {
         std::filesystem::remove(customPath);
         auto fixture = packs / "squarecat";
         std::ofstream(customPath) << "# comment\r\n\r\nhat|bad|oops\r\n";
+        pet2.dialogue.custom = "hat|*|active override\n";
+        const auto previousSelection = pet2.prefs.flag(pet2.dialoguePreferenceKey(), false);
         pet2.selectDialogue(false);
-        if (pet2.dialogueError.find("dialogue.txt 第 3 行") == std::string::npos ||
-            pet2.dialogue.candidate("hat",12,10,0) != "帽子專用句") return fail("custom issue and fallback");
+        if (pet2.prefs.flag(pet2.dialoguePreferenceKey(), false) != previousSelection ||
+            pet2.dialogueError.find("dialogue.txt 第 3 行") == std::string::npos ||
+            pet2.dialogue.candidate("hat",12,10,0) != "active override") return fail("reload preserves active dialogue");
         std::filesystem::remove(customPath);
         pet2.requestExternalPack(brokenDialogue.u8string());
         if (!pet2.packLoader.ready(std::chrono::seconds(12))) return fail("pack worker timeout");
@@ -2094,11 +2242,21 @@ int main(int argc, char** argv) {
         auto first = raw.find("{\"id\":\"idle\"");
         auto end = raw.find("]}", first);
         auto one = raw.substr(first,end+2-first);
+        for (const std::string transition : {"rightstart", "rightstop"}) {
+            std::ofstream(ext / "manifest.json") << raw.substr(0,first) << std::string(one).replace(7, 4, transition) << "]}";
+            PetPack invalid;
+            if (invalid.load(fixture.u8string(), "") || invalid.error.find(transition) == std::string::npos)
+                return fail("looping right gait transition must be rejected");
+        }
         for (int bits = 0; bits < 8; ++bits) for (std::string other : {"", "wriggle", "nuzzle", "wind"}) {
             std::string clips;
             auto add = [&](const std::string& name) {
                 if (!clips.empty()) clips += ",";
-                clips += std::string(one).replace(7, 4, name);
+                auto entry = one;
+                entry.replace(7, 4, name);
+                if (name == "rightstart" || name == "rightstop")
+                    entry.replace(entry.find("\"loop\":true"), 11, "\"loop\":false");
+                clips += entry;
             };
             if (!other.empty()) add(other);
             if (bits & 1) add("rightstart");
@@ -2110,32 +2268,32 @@ int main(int argc, char** argv) {
             pet2.facingLeft = true;
             if (!pet2.switchCharacterPack("squarecat") || pet2.pack.hasRightGait() != (bits == 7))
                 return fail("right gait matrix");
-            if (pet2.squash.scaleY != 1 || pet2.walkSpeed || pet2.facingLeft || pet2.prevShown)
+            if (pet2.squash.scaleY != 1 || pet2.walkSpeed || pet2.facingLeft || pet2.renderState.prevShown)
                 return fail("pose leaked into next character");
             if (pet2.pack.hasDragWind() != (other == "wind") ||
                 pet2.pack.externalGrab != (other == "wind" || other == "wriggle"))
                 return fail("independent held clips");
             if (other == "wind" && bits == 7) {
                 pet2.pack.acquire("wind");
-                pet2.held = Pt{10, 10};
-                pet2.dragged = true;
-                pet2.liftTime = host2.now - 1;
-                pet2.dragMotion.begin({}, host2.now);
+                pet2.interaction.held = Pt{10, 10};
+                pet2.interaction.dragged = true;
+                pet2.interaction.liftTime = host2.now - 1;
+                pet2.interaction.dragMotion.begin({}, host2.now);
                 bool sawWind = false;
                 for (int tick = 1; tick <= 60; ++tick) {
                     host2.now += 1./30;
-                    if (tick <= 16) pet2.dragMotion.sample({tick * 32., 0}, host2.now);
+                    if (tick <= 16) pet2.interaction.dragMotion.sample({tick * 32., 0}, host2.now);
                     pet2.tick();
-                    if (pet2.shown && pet2.shown->spec.id == "wind" && pet2.shownIndex == 0) sawWind = true;
+                    if (pet2.renderState.shown && pet2.renderState.shown->spec.id == "wind" && pet2.renderState.shownIndex == 0) sawWind = true;
                 }
-                if (!sawWind || !pet2.shown || pet2.shown->spec.id != "idle" || pet2.prevShown)
+                if (!sawWind || !pet2.renderState.shown || pet2.renderState.shown->spec.id != "idle" || pet2.renderState.prevShown)
                     return fail("wind without wriggle must return to idle");
-                pet2.held.reset();
-                pet2.dragged = false;
+                pet2.interaction.held.reset();
+                pet2.interaction.dragged = false;
             }
             pet2.facingLeft = false;
             pet2.trigger("walk");
-            if (pet2.shownFlip != (bits != 7) || !pet2.shown || pet2.shown->spec.id != (bits == 7 ? "rightwalk" : "walk"))
+            if (pet2.renderState.shownFlip != (bits != 7) || !pet2.renderState.shown || pet2.renderState.shown->spec.id != (bits == 7 ? "rightwalk" : "walk"))
                 return fail("right gait playback");
         }
         pet2.squash.impact(720, 1);
@@ -2161,12 +2319,12 @@ int main(int argc, char** argv) {
             pet2.pack.hasRightGait()) return fail("partial extras fixture");
         pet2.facingLeft = false;
         pet2.trigger("walk");
-        if (!pet2.shownFlip || pet2.activeClipID != "walk") return fail("mirror partial gait");
+        if (!pet2.renderState.shownFlip || pet2.activeClipID != "walk") return fail("mirror partial gait");
         auto png = fixture / "frames" / "walk" / "000.png";
         std::ofstream(png) << "broken";
-        auto previous = pet2.shown;
+        auto previous = pet2.renderState.shown;
         pet2.requestPack(listed.front());
-        if (!finishSelection() || pet2.shown != previous || pet2.packError.find("000.png") == std::string::npos)
+        if (!finishSelection() || pet2.renderState.shown != previous || pet2.packError.find("000.png") == std::string::npos)
             return fail("corrupt PNG keeps live sample");
         std::filesystem::copy_file(square / "frames" / "walk" / "000.png", png, std::filesystem::copy_options::overwrite_existing);
         pet2.requestPack(listed.front());

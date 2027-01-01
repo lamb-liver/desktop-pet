@@ -66,7 +66,6 @@ inline bool load(Rules::Dialogue& dialogue, const fs::path& path, std::string* i
         std::error_code ec;
         *issue = fs::exists(path, ec) ? "dialogue.txt 無法讀取、超過 64 KiB 或非 UTF-8" : "";
     }
-    dialogue.custom.clear();
     if (!regular(path)) return false;
     std::ifstream file(path, std::ios::binary);
     if (!file) return false;
@@ -77,6 +76,7 @@ inline bool load(Rules::Dialogue& dialogue, const fs::path& path, std::string* i
     if (!validUtf8(data)) return false;
     if (data.compare(0, 3, "\xef\xbb\xbf") == 0) data.erase(0, 3);
     std::set<std::string> groups(dialogue.zoneEvents.begin(), dialogue.zoneEvents.end());
+    groups.insert("general");
     std::istringstream defaults(std::string(Rules::Dialogue::builtIn) + dialogue.packDefault);
     for (std::string row; std::getline(defaults, row); )
         if (row.find('|') != std::string::npos) groups.insert(row.substr(0, row.find('|')));
@@ -101,12 +101,15 @@ inline bool load(Rules::Dialogue& dialogue, const fs::path& path, std::string* i
         if (part != "*" && part != "morning" && part != "day" && part != "evening" && part != "night") return invalid("無效時段");
         auto line = row.substr(b + 1);
         if (line.empty() || line.size() > 96) return invalid("台詞空白或超過 96 位元組");
-        for (unsigned char c : line) if (c < 32 || c == 127) return invalid("台詞含控制字元");
+        if (!dialogueFieldSafe(line)) return invalid("台詞含控制字元或換行");
         result += row + "\n";
     }
     if (issue) issue->clear();
     if (result.empty()) {
-        if (dialogue.defaults().empty() && data.find('#') != std::string::npos) return true;
+        if (dialogue.defaults().empty() && data.find('#') != std::string::npos) {
+            dialogue.custom.clear();
+            return true;
+        }
         if (issue) *issue = "dialogue.txt 沒有有效台詞";
         return false;
     }

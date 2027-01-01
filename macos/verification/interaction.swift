@@ -56,6 +56,33 @@ func checkSeatedTransitions() {
 }
 checkSeatedTransitions()
 
+func checkTapAndFeedback() {
+    resetPose()
+    let preference = p.reduceMotionPreference
+    defer { p.reduceMotionPreference = preference; p.view.emote = nil; p.cancelTap() }
+    p.reduceMotionPreference = true
+    p.respond("♪", .systemPink)
+    check(p.view.emote?.driftX == 0, "reduced motion stops emote drift")
+    let timer = Timer(timeInterval: 1, repeats: false) { _ in }
+    p.tapState = .init(timer: timer, zone: .coat, anchor: .zero, seatID: 7, deadline: 42,
+                       actionID: "look", interruptOnRelease: "look", dialogue: "coat")
+    p.cancelTap()
+    check(!timer.isValid && p.tapState.timer == nil && p.tapState.zone == nil &&
+          p.tapState.anchor == nil && p.tapState.seatID == nil && p.tapState.deadline == 0 &&
+          p.tapState.actionID == nil && p.tapState.interruptOnRelease == nil &&
+          p.tapState.dialogue.isEmpty, "cancel tap invalidates timer and forgets pending action")
+    let unmounted = Companion3D()
+    unmounted.pack = p.pack
+    let expected = CGPoint(x: unmounted.panelSize.width * CGFloat(p.pack.manifest.sitXFrac),
+                           y: unmounted.panelSize.height * CGFloat(p.pack.manifest.seatYFrac))
+    check(unmounted.sitPoint == expected, "sit point before mounting the panel")
+    let sample = EnergySnapshot(role: "test", server: "test", current: 99, max: 240, restore: nil, fetchedAt: PetRuntime.now())
+    check(ReminderPresentation.energyText(confirmedFull: false, current: sample, fallback: "?") == "目前電量 99/240" &&
+          ReminderPresentation.energyText(confirmedFull: true, current: nil, fallback: "?") == "絕區零電量已回滿" &&
+          ReminderPresentation.energyText(confirmedFull: false, current: nil, fallback: "?") == "?", "energy reminder text")
+}
+checkTapAndFeedback()
+
 func checkPointerDwell() {
     var dwell = PointerDwell()
     for i in 0...12 {
@@ -109,7 +136,7 @@ func checkClickWindow() {
     p.release(clicks:1,at:head)
     p.grab(head,clicks:2)
     settleDoubleClick()
-    check(p.activeClipID == "nuzzle" && p.pendingTap == nil, "second press cancels speech and retains immediate reaction")
+    check(p.activeClipID == "nuzzle" && p.tapState.zone == nil, "second press cancels speech and retains immediate reaction")
     p.release(clicks:0,at:head)
     settleDoubleClick()
     check(p.activeClipID == "nuzzle" && p.queuedAction == nil, "invalid second release cannot trigger stretch")
@@ -117,12 +144,12 @@ func checkClickWindow() {
     let actualFace = point(0.50,0.84)
     p.grab(actualFace,clicks:1)
     p.release(clicks:1,at:actualFace)
-    check(p.pendingDialogue == "face" && p.activeClipID == "nuzzle", "face dialogue and head response")
+    check(p.tapState.dialogue == "face" && p.activeClipID == "nuzzle", "face dialogue and head response")
     check(!p.nearTapAnchor(CGPoint(x:actualFace.x+16,y:actualFace.y)), "anchor is local")
     let shoe = point(0.46,0.08)
     p.grab(shoe,clicks:2)
     p.release(clicks:2,at:shoe)
-    check(p.activeClipID == "nuzzle" && p.pendingTap == .leftShoe && p.queuedAction == nil, "different target gives feedback only while busy")
+    check(p.activeClipID == "nuzzle" && p.tapState.zone == .leftShoe && p.queuedAction == nil, "different target gives feedback only while busy")
     p.cancelAllInteraction()
     resetPose()
     let face = point(0.50,0.899)
@@ -132,10 +159,10 @@ func checkClickWindow() {
     let brim = CGPoint(x:face.x,y:face.y+2)
     p.grab(brim,clicks:2)
     p.release(clicks:2,at:brim)
-    check(p.activeClipID == "stretch" && p.queuedAction == nil && p.pendingTap == nil, "second click crossing brim interrupts only the first response")
+    check(p.activeClipID == "stretch" && p.queuedAction == nil && p.tapState.zone == nil, "second click crossing brim interrupts only the first response")
     p.grab(brim,clicks:1)
     p.release(clicks:1,at:brim)
-    check(p.pendingTap == nil && p.tapRepeat.count == 0 && p.activeClipID == "stretch", "third click is suppressed")
+    check(p.tapState.zone == nil && p.tapRepeat.count == 0 && p.activeClipID == "stretch", "third click is suppressed")
     resetPose()
     print("PASS click boundaries, cross-zone singles, longest unchanged ticks at 30 Hz", longest)
 }
@@ -421,7 +448,7 @@ func checkLiveSpeechBubbles() {
         clock.advance(0.3)
         _ = p.tapRepeat.note("beret", now: clock.now)
         clock.advance(0.3)
-        p.pendingTap = .beret
+        p.tapState.zone = .beret
         p.confirmTap()
         check(p.tapRepeat.count == 3, "third beret tap")
         let tease = p.hintView?.text ?? ""

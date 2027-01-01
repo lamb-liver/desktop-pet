@@ -16,7 +16,7 @@ void sweepLeg(Companion& p, StrideLab& lab, double& clock, int width, bool left,
     p.cancelPendingTurn();
     p.rest(clock);
     p.facingLeft=left;
-    p.prevShown=nullptr;
+    p.renderState.prevShown=nullptr;
     auto area=p.screen.visible;
     double start=area.midX()-p.panelW()*.5,sign=left?-1:1;
     p.position={start,p.floorOrigin(area),p.panelW(),p.panelH()};
@@ -28,7 +28,7 @@ void sweepLeg(Companion& p, StrideLab& lab, double& clock, int width, bool left,
     double began=clock;
     auto mark=[&](int event){
         auto frame=submit(lab.x(p));
-        int i=p.shownIndex;
+        int i=p.renderState.shownIndex;
         auto& s=lab.feet.side[p.facingLeft];
         const FootProfile::Point* point=nullptr;
         if(p.state==PetState::Walk) point=&s.walk[i];
@@ -36,11 +36,11 @@ void sweepLeg(Companion& p, StrideLab& lab, double& clock, int width, bool left,
         if(p.state==PetState::StartWalk && i>=15) point=&s.start[i-15];
         double k=(p.facingLeft?1:-1)*p.panelW()/288.;
         records.push_back({frame.second,(clock-began)*1000,point?frame.first+k*point->x:0.,
-            point?frame.first+k*point->check:0.,frame.first,i,p.shownFlip,event,p.shown->spec.id});
+            point?frame.first+k*point->check:0.,frame.first,i,p.renderState.shownFlip,event,p.renderState.shown->spec.id});
     };
     mark(0);
     for(int n=0;n<900;n++) {
-        if(!turned && !pending && p.state==PetState::Walk && p.walkElapsed>=1.19 && p.shownIndex==trigger) {
+        if(!turned && !pending && p.state==PetState::Walk && p.walkElapsed>=1.19 && p.renderState.shownIndex==trigger) {
             pending=true;
             records.back().event=1;
         }

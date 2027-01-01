@@ -2,6 +2,7 @@
 #include "win_surface.hpp"
 #include "note_requests.hpp"
 #include "../../shared/companion.hpp"
+#include "../../shared/panel_frame.hpp"
 #include <shellapi.h>
 
 struct LaunchOptions;

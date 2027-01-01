@@ -76,22 +76,22 @@ void Companion::loadPrefs(const std::string& file) {
     // Compare the legacy mirror before rewriting it, including after a downgrade.
     const auto legacy = prefs.str("pet.reminder.kind");
     double when = prefs.num("pet.reminder.fireAt", 0);
-    int old = nearestReminder();
+    int old = nearestReminderIndex();
     if (old < 0 || legacy != reminders[old].kind || std::abs(when - reminders[old].fire) > .001) {
         if (old >= 0) reminders.erase(reminders.begin() + old);
         if ((legacy == "rest" || legacy == "water" || legacy == "zzzBattery") && when > 0)
             reminders.push_back({nextReminderId++, legacy, when});
     }
-    syncReminder();
+    reconcileReminderRefresh();
     if (!applySavedCharacterPack()) packFallbackNotice = true;
-    hoyolabBundledCredentials = prefs.flag("pet.hoyolab.bundledCredentials", false);
-    hoyolabRole = prefs.str("pet.hoyolab.role");
+    hoyolab.bundledCredentials = prefs.flag("pet.hoyolab.bundledCredentials", false);
+    hoyolab.role = prefs.str("pet.hoyolab.role");
     hoyolabServer = prefs.str("pet.hoyolab.server", "prod_gf_jp");
-    hoyolabLinked = prefs.flag("pet.hoyolab.enabled", false) && !hoyolabRole.empty();
-    if (hoyolabLinked) {
+    hoyolab.linked = prefs.flag("pet.hoyolab.enabled", false) && !hoyolab.role.empty();
+    if (hoyolab.linked) {
         EnergySnapshot snap;
-        if (parseEnergySnapshot(prefs.str("pet.hoyolab.snapshot.v2"), snap) && snap.role == hoyolabRole && snap.server == hoyolabServer)
-            energy = snap;
+        if (parseEnergySnapshot(prefs.str("pet.hoyolab.snapshot.v2"), snap) && snap.role == hoyolab.role && snap.server == hoyolabServer)
+            hoyolab.energy = snap;
     }
 }
 
@@ -138,11 +138,12 @@ void Companion::savePrefs() {
     for (const auto& r : reminders)
         list << r.id << ' ' << r.kind << ' ' << r.fire << ' ' << r.interval << ' ' << r.remaining << '\n';
     prefs.setStr("pet.reminders.v1", list.str());
-    if (!reminderKind.empty()) {
-        prefs.setStr("pet.reminder.kind", reminderKind);
-        prefs.setNum("pet.reminder.fireAt", reminderFireAt);
-        prefs.setFlag("pet.reminder.due", reminderDue);
-        prefs.setFlag("pet.reminder.delivered", reminderDelivered);
+    if (const auto* next = nearestReminder()) {
+        prefs.setStr("pet.reminder.kind", next->kind);
+        prefs.setNum("pet.reminder.fireAt", next->fire);
+        prefs.setFlag("pet.reminder.due", host && next->fire <= host->unixNow());
+        // The legacy fields describe the pending item, never the previous banner.
+        prefs.setFlag("pet.reminder.delivered", false);
     } else {
         prefs.remove("pet.reminder.kind");
         prefs.remove("pet.reminder.fireAt");
@@ -157,11 +158,11 @@ void Companion::savePrefs() {
             prefs.setStr("pet.activePackId", "dereqina");
         else prefs.setStr("pet.activePackId", sanitizePackId(currentPackId));
     }
-    prefs.setFlag("pet.hoyolab.enabled", hoyolabLinked);
-    prefs.setFlag("pet.hoyolab.bundledCredentials", hoyolabBundledCredentials);
-    prefs.setStr("pet.hoyolab.role", hoyolabRole);
+    prefs.setFlag("pet.hoyolab.enabled", hoyolab.linked);
+    prefs.setFlag("pet.hoyolab.bundledCredentials", hoyolab.bundledCredentials);
+    prefs.setStr("pet.hoyolab.role", hoyolab.role);
     prefs.setStr("pet.hoyolab.server", hoyolabServer);
-    if (energy) prefs.setStr("pet.hoyolab.snapshot.v2", energySnapshotJson(*energy));
+    if (hoyolab.energy) prefs.setStr("pet.hoyolab.snapshot.v2", energySnapshotJson(*hoyolab.energy));
     else prefs.remove("pet.hoyolab.snapshot.v2");
     if (!prefs.path.empty() && !prefs.save() && host && interactive())
         host->showHint("設定未儲存，請檢查設定目錄權限與磁碟空間", "info", 5, false, 1);

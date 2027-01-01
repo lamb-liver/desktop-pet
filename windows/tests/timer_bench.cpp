@@ -164,11 +164,11 @@ int main(int argc,char** argv) {
     pet.hideFor(.03);
     // Expiry is polled once per second, followed by the fullscreen clear grace period.
     double hiddenAt = mono();
-    while (mono() - hiddenAt < 9 && (!pet.reminderDelivered || !app.animationTimer))
+    while (mono() - hiddenAt < 9 && (pet.reminderBanner.empty() || !app.animationTimer))
         pump(.05);
     printf("timed_restore_ms %.1f delivered=%d active=%d\n",
-           1000*(mono()-hiddenAt),int(pet.reminderDelivered),int(app.animationTimer));
-    if(!pet.reminderDelivered || !pet.reminderKind.empty()) return 11;
+           1000*(mono()-hiddenAt),int(!pet.reminderBanner.empty()),int(app.animationTimer));
+    if(pet.reminderBanner.empty() || pet.nearestReminder()) return 11;
     if(!IsWindowVisible(app.panel)||!app.animationTimer) return 10;
 #endif
     puts("PASS");

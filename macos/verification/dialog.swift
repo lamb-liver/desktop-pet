@@ -146,7 +146,7 @@ final class MockEnergyHarness {
                     let fields = content.descendants(of: NSTextField.self).filter { $0.isEditable }
                     check(fields.count==3 && fields.filter { $0 is NSSecureTextField }.count == 2,"two masked credential fields")
                     for field in fields {
-                        check(field.stringValue.isEmpty,"no prefilling")
+                        check(field.stringValue.isEmpty, "no prefilling in \(scenario) · \(field.placeholderString ?? "field")")
                         field.stringValue = field.placeholderString=="ltoken_v2" ? "mock" : (field.placeholderString=="ltuid_v2" ? "123" : "1300000000")
                     }
                     step = 1

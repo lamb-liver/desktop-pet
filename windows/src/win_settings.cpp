@@ -128,7 +128,7 @@ static INT_PTR CALLBACK settingsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         CheckDlgButton(dlg, IDC_FULLSCREEN, pet.avoidFullscreen ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(dlg, IDC_SILL, pet.seekSill ? BST_CHECKED : BST_UNCHECKED);
         std::wstring status = pet.pinned ? L"永遠置頂已開啟" : L"永遠置頂已關閉";
-        status += pet.hoyolabLinked ? L"\nHoYoLAB 已連動 · " + W(pet.maskedRole()) + L" · " + W(zzzServerTitle(pet.hoyolabServer))
+        status += pet.hoyolab.linked ? L"\nHoYoLAB 已連動 · " + W(pet.maskedRole()) + L" · " + W(zzzServerTitle(pet.hoyolabServer))
                                    : L"\nHoYoLAB 尚未連動";
         SetDlgItemTextW(dlg, IDC_STATUS, status.c_str());
         return TRUE;

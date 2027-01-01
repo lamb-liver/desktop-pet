@@ -30,7 +30,9 @@
 
 | 檔案 | 職責 |
 | --- | --- |
-| `shared/rules.hpp` | 純規則 |
+| `shared/rules.hpp` | 台詞、連點與時段規則 |
+| `shared/visibility.hpp`、`shared/product.hpp` | 穿透來源、自主活動暫停原因、狀態摘要和選單順序 |
+| `shared/pack_path.hpp` | UTF-8 檔案路徑與包內相對路徑檢查 |
 | `shared/dialogue_file.hpp` | 自訂台詞檔 |
 | `shared/pack.cpp`、`draw.cpp` | 影格包與軟體繪製 |
 | `shared/body_scale.h` | 驗證本體校準、依相對大小與 DPI 計算視窗尺寸，無校準時保留舊規格 |
@@ -105,6 +107,14 @@
 | `windows/src/win_dialogs_common.cpp`、`win_settings.cpp`、`win_hoyolab_ui.cpp` | 共用對話框、設定與連動表單 |
 | `windows/src/win_menu.cpp`、`win_menu_packs.hpp` | 選單建構、指令分派與可攜角色包去重 |
 | `windows/src/win_input.cpp`、`win_hotkeys.cpp` | 視窗程序、計時器、快捷鍵擷取與註冊 |
+
+## 重構要求
+
+1. 先修可重現的錯誤，補上回歸測試，再整理程式。優先檢查鎖、空片段、時間取樣和跨平台行為。
+2. 優先拆分超過 150 行且混合多個職責的函式。若拆開後看不出事件順序，就保留直接呼叫。主迴圈要看得出取樣、重繪與狀態推進的順序。
+3. 只把一起重置的資料放在同一個結構，並同步更新呼叫端。取消點擊先停掉計時器，切換角色清除舊姿勢與手勢，解除連動保留用來辨識逾期回覆的序號。獨立設定維持原有儲存方式。
+4. 同一項跨平台行為以 macOS 規則為準，用 `shared/tests/motion_vectors.json` 讓 Swift 和 C++ 驗證相同輸入與預期結果。桌面座標、視窗事件和憑證儲存仍由各平台處理。
+5. 不為分檔或欄位整齊增加轉發屬性、協定、事件匯流排或觀察者。效能改善需有量測依據。
 
 ## 改動時要維持的契約
 

@@ -36,6 +36,13 @@ std::pair<bool,std::string> Companion::inspectDialogue() const {
 
 void Companion::selectDialogue(bool builtin) {
     const auto key = dialoguePreferenceKey();
+    auto candidate = dialogue;
+    std::string issue;
+    if (!builtin && !DialogueFile::load(candidate, std::filesystem::u8path(dialogueFilePath()), &issue)) {
+        dialogueError = issue.empty() ? pack.dialogueWarning : issue;
+        host->showHint((issue.empty() ? "缺少 dialogue.txt" : issue) + "，保留目前台詞", "info", 5, false, 1);
+        return;
+    }
     const bool previous = prefs.flag(key, false);
     prefs.setFlag(key, builtin);
     if (!prefs.path.empty() && !prefs.save()) {
@@ -43,13 +50,10 @@ void Companion::selectDialogue(bool builtin) {
         host->showHint("無法儲存台詞設定，請檢查設定目錄權限與磁碟空間", "info", 5, false, 1);
         return;
     }
-    dialogue.custom.clear();
+    if (builtin) dialogue.custom.clear();
+    else dialogue.custom = std::move(candidate.custom);
     dialogueError = pack.dialogueWarning;
-    std::string issue;
-    bool valid = !builtin && DialogueFile::load(dialogue, std::filesystem::u8path(dialogueFilePath()), &issue);
-    if (!issue.empty()) dialogueError = issue;
     host->showHint(builtin ? "已恢復角色預設台詞，自訂檔仍保留" :
-        !valid ? (issue.empty() ? "缺少 dialogue.txt" : issue) + "，已回到角色預設" :
         dialogue.custom.empty() ? "尚未填寫自訂台詞" : "已載入自訂台詞", "info", 5, false, 1);
 }
 
@@ -74,7 +78,8 @@ std::string Companion::localDayKey(const LocalClock& clock) {
 }
 
 bool Companion::reminderHoldsSpeech() const {
-    return Rules::reminderHoldsSpeech(reminderDue, !reminderBanner.empty());
+    const auto* next = nearestReminder();
+    return Rules::reminderHoldsSpeech(next && host && next->fire <= host->unixNow(), !reminderBanner.empty());
 }
 
 bool Companion::maybeMorningGreet(double now) {
@@ -95,8 +100,11 @@ bool Companion::maybeMorningGreet(double now) {
 }
 
 bool Companion::speak(const std::string& event, const std::string& notice, bool full) {
+    return host && speakAt(host->uptime(), event, notice, full);
+}
+
+bool Companion::speakAt(double now, const std::string& event, const std::string& notice, bool full) {
     if (!host || !interactive() || refuge) return false;
-    const double now = host->uptime();
     if (!quiet() && !passThrough() && !menuOpen) {
         // Dialogue must not consume the motion scheduler's random sequence.
         static thread_local std::mt19937 choices{std::random_device{}()};
@@ -119,8 +127,8 @@ bool Companion::speak(const std::string& event, const std::string& notice, bool 
 }
 
 void Companion::speakHeld(double now) {
-    auto event = grabSpeech.takeHeldEvent(now, dialogue.custom.empty() && dialogue.speech.oncePerPhase);
-    if (!event.empty()) speak(event);
+    auto event = interaction.grabSpeech.takeHeldEvent(now, dialogue.custom.empty() && dialogue.speech.oncePerPhase);
+    if (!event.empty()) speakAt(now, event);
 }
 
 std::string Companion::nextLifeAction() {
@@ -142,63 +150,70 @@ std::string Companion::Reminder::summary() const {
     return title + " · " + clock;
 }
 
-int Companion::nearestReminder() const {
+int Companion::nearestReminderIndex() const {
     int best = -1;
     for (int i = 0; i < int(reminders.size()); ++i)
         if (reminders[i].remaining < 0 && (best < 0 || reminders[i].fire < reminders[best].fire)) best = i;
     return best;
 }
 
-void Companion::syncReminder() {
-    int i = nearestReminder();
-    reminderKind = i < 0 ? "" : reminders[i].kind;
-    reminderFireAt = i < 0 ? 0 : reminders[i].fire;
-    reminderDue = reminderDelivered = false;
-    if (i < 0 || refreshingReminder != reminders[i].id) refreshingReminder = 0;
+const Companion::Reminder* Companion::nearestReminder() const {
+    const int i = nearestReminderIndex();
+    return i < 0 ? nullptr : &reminders[i];
+}
+
+bool Companion::reminderDueAt(double wall) const {
+    const auto* next = nearestReminder();
+    return next && next->fire <= wall;
+}
+
+void Companion::reconcileReminderRefresh() {
+    const auto* next = nearestReminder();
+    if (!next || refreshingReminder != next->id) refreshingReminder = 0;
 }
 
 void Companion::checkReminders(double now) {
     if (!reminderBanner.empty() && now >= reminderBannerUntil) reminderBanner.clear();
-    int i = nearestReminder();
-    if (i < 0 || !host || reminderFireAt > host->unixNow()) { reminderWake = 0; return; }
+    int i = nearestReminderIndex();
+    if (i < 0 || !host) { reminderWake = 0; return; }
+    const double wall = host->unixNow();
+    if (reminders[i].fire > wall) { reminderWake = 0; return; }
     if (now < reminderGate) return;
-    auto r = reminders[i];
-    double wall = host->unixNow();
+    const auto r = reminders[i];
     bool blocked = !interactive() || refuge.has_value() || (shielded && *shielded);
     auto policy = Polish::missedReminderPolicy(r.kind, r.interval ? 0 : wall - r.fire, blocked, false);
-    reminderDue = true;
     if (policy == Polish::MissedReminder::Hold) return;
     if (!reminderWake) reminderWake = wall;
     bool battery = r.kind == "zzzBattery";
-    if (battery && hoyolabLinked && !energyOffline) {
-        if (refreshingReminder != r.id) { refreshingReminder = r.id; refreshHoYoLAB(true); }
-        if (fetching) return;
+    if (battery && hoyolab.linked && !hoyolab.offline) {
+        if (refreshingReminder != r.id) { refreshingReminder = r.id; refreshHoYoLABAt(true, wall); }
+        if (hoyolab.fetching) return;
     }
     if (r.interval > 0) {
         double next = reminderWake + r.interval;
         reminders[i].fire = next > wall && r.fire <= reminderWake ? next : wall + r.interval;
     } else reminders.erase(reminders.begin() + i);
-    syncReminder();
+    reconcileReminderRefresh();
     savePrefs();
     if (policy == Polish::MissedReminder::SkipStale) return;
-    if (!reminderKind.empty() && reminderFireAt < wall + 6) reminderGate = now + 6;
-    if (reminderKind.empty() || reminderFireAt > wall) reminderWake = 0;
-    reminderDelivered = true;
+    const auto* next = nearestReminder();
+    if (next && next->fire < wall + 6) reminderGate = now + 6;
+    if (!next || next->fire > wall) reminderWake = 0;
     reminderBanner = r.kind == "rest" ? "該起來休息一下囉" : r.kind == "water" ? "記得補充水分" : "估計電量回滿了，上去看一下吧！";
     reminderBannerUntil = now + 60;
-    if (battery && hoyolabLinked && energy && energyFreshness() == Polish::EnergyFreshness::Synced) {
-        auto live = energy->live(wall);
-        reminderBanner = "目前電量 " + std::to_string(live.current) + "/" + std::to_string(live.max) + "，上去看一下吧！";
+    if (battery && hoyolab.linked && hoyolab.energy && energyFreshnessAt(wall) == Polish::EnergyFreshness::Synced) {
+        const auto& snapshot = *hoyolab.energy;
+        reminderBanner = "目前電量 " + std::to_string(snapshot.current) + "/" + std::to_string(snapshot.max);
     }
-    if (battery && hoyolabLinked && !energyOffline && energy &&
-        Polish::mayAnnounceFull(*energy, wall, energyFreshness(), false)) {
+    if (battery && hoyolab.linked && !hoyolab.offline && hoyolab.energy &&
+        Polish::mayAnnounceFull(*hoyolab.energy, wall, energyFreshnessAt(wall), false)) {
         reminderBanner = "絕區零電量已回滿";
-        if (energyAnnouncedFull) return;
-        energyAnnouncedFull = true;
+        if (hoyolab.announcedFull) return;
+        hoyolab.announcedFull = true;
     }
-    if (state == PetState::Idle && !seat && canClick())
+    if (state == PetState::Idle && !seat && canClick() && !quiet() && !motionReduced())
         enterState(PetState::Action, battery ? "greeting" : "look", now);
-    speak(r.kind, reminderBanner, battery && energyAnnouncedFull);
+    speakAt(now, r.kind, reminderBanner, battery && hoyolab.announcedFull);
     emoteGlyph.clear();
 }
 
@@ -215,7 +230,7 @@ bool Companion::remind(const std::string& kind, double minutes, bool repeat) {
         return false;
     }
     reminders.push_back({nextReminderId++, kind, host->unixNow() + seconds, repeat ? seconds : 0});
-    syncReminder();
+    reconcileReminderRefresh();
     savePrefs();
     respond(kind == "rest" ? "coffee" : kind == "water" ? "drop" : "battery");
     return true;
@@ -227,23 +242,25 @@ void Companion::editReminder(int id, bool remove) {
     if (remove) reminders.erase(r);
     else if (r->remaining >= 0) { r->fire = host->unixNow() + r->remaining; r->remaining = -1; }
     else r->remaining = std::max(0., r->fire - host->unixNow());
-    syncReminder();
+    reconcileReminderRefresh();
     savePrefs();
 }
 
 void Companion::cancelReminder() {
-    int i = nearestReminder();
+    int i = nearestReminderIndex();
     if (i >= 0) editReminder(reminders[i].id, true);
     reminderBanner.clear();
 }
 
 std::string Companion::reminderStatus() const {
     if (!host) return "";
-    if (reminderKind.empty()) return host->uptime() < reminderBannerUntil ? reminderBanner : "";
-    if (reminderFireAt <= host->unixNow() && (!interactive() || refuge || (shielded && *shielded)))
-        return Polish::reminderTitle(reminderKind) + " · 已到期，待顯示後提醒";
-    int left = std::max(0, int(std::ceil((reminderFireAt - host->unixNow()) / 60.0)));
-    return Polish::reminderTitle(reminderKind) + " · 約 " + std::to_string(std::max(1, left)) + " 分後";
+    const auto* next = nearestReminder();
+    if (!next) return host->uptime() < reminderBannerUntil ? reminderBanner : "";
+    const double wall = host->unixNow();
+    if (next->fire <= wall && (!interactive() || refuge || (shielded && *shielded)))
+        return Polish::reminderTitle(next->kind) + " · 已到期，待顯示後提醒";
+    int left = std::max(0, int(std::ceil((next->fire - wall) / 60.0)));
+    return Polish::reminderTitle(next->kind) + " · 約 " + std::to_string(std::max(1, left)) + " 分後";
 }
 
 Polish::ManualEnergyCheck Companion::previewManualEnergy(const std::string& text, bool cancelled) const {

@@ -481,7 +481,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         stack.addArrangedSubview(NSStackView(views:[repeatWater, repeatRest]))
         let running = pet.reminders.filter { $0.remaining == nil }.count
         stack.addArrangedSubview(NSTextField(labelWithString:"提醒：進行中 \(running) 筆 · 暫停 \(pet.reminders.count - running) 筆"))
-        if !pet.canPresentReminder, let active = pet.activeReminder, active.fireAt <= Date() {
+        if !pet.canPresentReminder, let active = pet.activeReminder, active.fireAt <= PetRuntime.now() {
             stack.addArrangedSubview(note("有到期提醒等待角色恢復顯示，不會打擾避讓中的螢幕。"))
         }
         for r in pet.reminders.sorted(by: { $0.fireAt < $1.fireAt }) {

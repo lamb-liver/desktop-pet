@@ -1,5 +1,7 @@
 #pragma once
 #include "settings.hpp"
+#include "visibility.hpp"
+#include "geom.hpp"
 #include "version.hpp"
 #include <algorithm>
 #include <cmath>
@@ -19,56 +21,6 @@ inline std::string bundledVersionLabel() {
     return DEREQINA_VERSION_LABEL;
 }
 
-struct PassSources {
-    bool preferenceManual = false;
-    bool timed = false;
-    bool rule = false;
-    bool quietMode = false;
-};
-
-inline bool effectivePass(const PassSources& s) {
-    return s.preferenceManual || s.timed || s.rule || s.quietMode;
-}
-
-inline PassSources clearManualPass(PassSources s) {
-    s.preferenceManual = false;
-    return s;
-}
-
-inline PassSources clearTimedPass(PassSources s) {
-    s.timed = false;
-    return s;
-}
-
-inline PassSources clearQuietMode(PassSources s) {
-    s.quietMode = false;
-    return s;
-}
-
-inline std::string passAnnotation(const PassSources& s) {
-    if (s.preferenceManual && (s.rule || s.quietMode)) return "此 App 仍要求穿透";
-    if (!s.preferenceManual && s.rule) return "此 App 仍要求穿透";
-    if (!s.preferenceManual && s.quietMode) return "安靜陪伴暫停互動";
-    if (s.timed && !s.preferenceManual) return "計時穿透尚未結束";
-    return "";
-}
-
-struct LifeSources {
-    bool preference = true;
-    bool batteryPause = false;
-    bool quietPause = false;
-};
-
-inline bool effectiveLife(const LifeSources& s) {
-    return s.preference && !s.batteryPause && !s.quietPause;
-}
-
-inline std::string lifeAnnotation(const LifeSources& s) {
-    if (s.preference && s.batteryPause) return "使用電池，暫停自主動作";
-    if (s.preference && s.quietPause) return "安靜陪伴暫停自主動作";
-    return "";
-}
-
 struct StatusInput {
     std::string modeTitle = "原地陪伴";
     std::string screenName = "主螢幕";
@@ -78,10 +30,9 @@ struct StatusInput {
     bool hiddenManual = false;
     bool hiddenByApp = false;
     bool hiddenByAvoidance = false;
-    bool passManual = false;
-    bool passTimed = false;
-    bool passRule = false;
-    bool quietMode = false;
+    PassSources pass{};
+    int passMinutesLeft = 0;
+    bool quiet = false, powerPaused = false;
     bool originalScreenMissing = false;
     bool onMainAfterFallback = false;
     bool perched = false;
@@ -104,34 +55,63 @@ inline std::string clipScreenName(const std::string& name, size_t maxChars = 18)
 }
 
 inline std::string statusSummary(const StatusInput& in) {
-    if (!in.queuedAction.empty()) return "收步後" + in.queuedAction;
     if (in.hiddenManual) {
         if (in.hideMinutesLeft > 0) return "已收起 · " + std::to_string(in.hideMinutesLeft) + " 分鐘後顯示";
         return "已收起";
     }
-    if (in.hiddenByApp) return "因 " + (in.appName.empty() ? std::string("App") : in.appName) + " 暫停顯示";
+    if (in.hiddenByApp) return "因 " + (in.appName.empty() ? std::string("App") : clipScreenName(in.appName)) + " 暫停顯示";
     if (in.hiddenByAvoidance) return "遊戲或全螢幕避讓中";
-    if (in.passManual && in.passRule) return "已解除手動穿透 · 此 App 仍要求穿透";
-    if (in.passManual || in.passTimed || in.passRule || in.quietMode) return "滑鼠穿透中";
+    if (in.pass.rule) return "滑鼠穿透中 · 依 App 規則";
+    if (in.pass.preferenceManual) return "滑鼠穿透中 · 手動開啟";
+    if (in.pass.timed) return in.passMinutesLeft > 0 ?
+        "滑鼠穿透中 · 剩餘 " + std::to_string(in.passMinutesLeft) + " 分鐘" : "滑鼠穿透中";
     if (in.onMainAfterFallback || in.originalScreenMissing) return "目前位於主螢幕 · 原位置已保留";
+    if (in.powerPaused) return "省電中 · 暫停自主活動";
+    if (in.quiet) return "安靜陪伴中";
+    if (!in.queuedAction.empty()) return in.queuedAction;
     if (in.stayOnSill && in.perched) return "留在這個窗沿 · " + clipScreenName(in.screenName);
     return in.modeTitle + " · " + clipScreenName(in.screenName);
 }
 
+enum class MenuCommand { Show, Hide, EditRule, Rules, RestoreInteraction, CancelQueued, Place };
+
+inline const char* title(MenuCommand cmd) {
+    switch (cmd) {
+    case MenuCommand::Show: return "顯示角色";
+    case MenuCommand::Hide: return "立即收起";
+    case MenuCommand::EditRule: return "編輯此規則…";
+    case MenuCommand::Rules: return "查看生效規則…";
+    case MenuCommand::RestoreInteraction: return "恢復互動";
+    case MenuCommand::CancelQueued: return "取消下一個動作";
+    case MenuCommand::Place: return "移到此螢幕";
+    }
+    return "";
+}
+
+struct MenuControls {
+    MenuCommand visibility;
+    std::vector<MenuCommand> shortcuts;
+    explicit MenuControls(const StatusInput& in) : visibility(in.hiddenManual ? MenuCommand::Show : MenuCommand::Hide) {
+        if (!in.hiddenManual) {
+            if (in.hiddenByApp) shortcuts.push_back(MenuCommand::EditRule);
+            else if (in.hiddenByAvoidance || in.pass.rule) shortcuts.push_back(MenuCommand::Rules);
+            else if (in.pass.preferenceManual || in.pass.timed) shortcuts.push_back(MenuCommand::RestoreInteraction);
+            else if (in.queuedAction.empty() && (in.originalScreenMissing || in.onMainAfterFallback))
+                shortcuts.push_back(MenuCommand::Place);
+        }
+        if (!in.queuedAction.empty()) shortcuts.push_back(MenuCommand::CancelQueued);
+    }
+    MenuCommand primary() const {
+        return visibility == MenuCommand::Show || shortcuts.empty() ? visibility : shortcuts.front();
+    }
+};
+
 inline std::string recoveryAction(const StatusInput& in) {
-    if (!in.queuedAction.empty()) return "取消下一個動作";
-    if (in.hiddenManual) return "顯示角色";
-    if (in.hiddenByApp) return "編輯此規則…";
-    if (in.hiddenByAvoidance) return "查看生效規則…";
-    if (in.passManual && in.passRule) return "查看生效規則…";
-    if (in.passManual || in.passTimed) return "恢復互動";
-    if (in.passRule || in.quietMode) return "查看生效規則…";
-    if (in.originalScreenMissing || in.onMainAfterFallback) return "移到此螢幕";
-    return "立即收起";
+    return title(MenuControls(in).primary());
 }
 
 inline std::string hideShowTitle(bool hiddenManual) {
-    return hiddenManual ? "顯示角色" : "立即收起";
+    return title(hiddenManual ? MenuCommand::Show : MenuCommand::Hide);
 }
 
 // 頂層選單永遠保留「立即收起／顯示角色」；其他恢復動作另列，且不重複。
@@ -229,14 +209,21 @@ inline int hoverRelease(HoverMachine& m, int index, bool inside) {
     return pressed;
 }
 
-inline bool towardToolbar(double cursorX, double cursorY, double charMidX, double charMaxY,
-                          double barMinX, double barMinY, double barMaxX, double barMaxY) {
-    if (cursorX >= barMinX && cursorX <= barMaxX && cursorY >= barMinY && cursorY <= barMaxY) return true;
-    double left = std::min(charMidX, barMinX) - 8;
-    double right = std::max(charMidX, barMaxX) + 8;
-    double bottom = std::min(charMaxY, barMinY) - 8;
-    double top = std::max(charMaxY, barMaxY) + 8;
-    return cursorX >= left && cursorX <= right && cursorY >= bottom && cursorY <= top;
+// A segment between the character and any toolbar button, padded by 8 points.
+inline bool isInToolbarCorridor(Pt cursor, Rect character, Rect bar) {
+    double lower = 0, upper = 1;
+    auto insideEdge = [&](double start, double end, double point) {
+        const double distance = point + 8 - start;
+        const double delta = end - start;
+        if (delta == 0) return distance >= 0;
+        if (delta > 0) upper = std::min(upper, distance / delta);
+        else lower = std::max(lower, distance / delta);
+        return lower <= upper;
+    };
+    return insideEdge(character.minX(), bar.minX(), cursor.x) &&
+           insideEdge(-character.maxX(), -bar.maxX(), -cursor.x) &&
+           insideEdge(character.minY(), bar.minY(), cursor.y) &&
+           insideEdge(-character.maxY(), -bar.maxY(), -cursor.y);
 }
 
 struct IntroGate {

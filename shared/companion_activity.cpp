@@ -19,18 +19,10 @@ void Companion::cancelInteraction() {
         seat.reset();
         insideShelf = false;
     }
-    held.reset();
-    dragged = false;
-    pendingClicks = 0;
+    interaction = {};
     preview.reset();
     sillGuide.reset();
-    grabSpeech.end();
-    grabStrokeReply.reset();
-    grabMayStroke = false;
-    strokes.interrupt();
     queuedAction.reset();
-    singleTapUntil = 0;
-    tapRepeat.reset();
     host->cancelCapture();
     host->setPassThrough(true);
     host->hideChrome();
@@ -72,7 +64,7 @@ void Companion::restOnDisplay(const ScreenInfo& display, double now) {
     insideShelf = false;
     cancelPendingTurn();
     sway = DragSway{};
-    dragTilt = 0;
+    interaction.dragTilt = 0;
     emoteGlyph.clear();
     refuge = display.visible;
     screen = display;
@@ -93,13 +85,13 @@ void Companion::refreshActivity(bool immediate) {
     if (screens.empty()) { applyProtection(true, now); checkReminders(now); return; }
     const double priorUnit = panelUnit(screen);
     // Pointer-driven migration rescales the grab offset in drag().
-    if (!held) {
+    if (!interaction.held) {
         screen = screens.front();
         for (auto& s : screens)
             if (s.visible.contains(position.midX(), position.minY() + 4) ||
                 s.frame.contains(position.midX(), position.midY())) screen = s;
     }
-    if (panelUnit(screen) != priorUnit && !held && !screen.visible.empty()) {
+    if (panelUnit(screen) != priorUnit && !interaction.held && !screen.visible.empty()) {
         position = DesktopLayout::resize(position, screen.visible, panelW(), panelH(),
             seat ? pack.manifest.sitXFrac : pack.manifest.soleXFrac(),
             seat ? pack.manifest.seatYFrac : pack.manifest.footYFrac,

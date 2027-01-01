@@ -1,8 +1,7 @@
 #pragma once
 #include "contact_clock.hpp"
-#include "draw.hpp"
 #include "desktop_layout.hpp"
-#include "panel_frame.hpp"
+#include "release_pose.hpp"
 #include "energy.hpp"
 #include "geom.hpp"
 #include "motion.hpp"
@@ -15,11 +14,14 @@
 #include "settings.hpp"
 #include "shield.hpp"
 #include <functional>
-#include <future>
 #include <memory>
 #include <optional>
 #include <string>
 #include <vector>
+
+struct Canvas;
+struct PanelFrame;
+struct SpritePose;
 
 enum class PetState { Idle, StartWalk, Walk, StopWalk, Action, SitDown, Perched, Rising, Hopping, Falling, Landing };
 enum class CompanionMode { Free, Stay, Quiet };
@@ -64,6 +66,58 @@ struct Host {
 };
 
 struct Companion {
+    struct InteractionState {
+        bool dragged = false;
+        std::optional<Pt> held;
+        Pt grabStart, lastPointer;
+        DragMotion dragMotion;
+        FollowThrough motion;
+        HeldVariantGate windGate;
+        double liftTime = 0, dragTilt = 0, lastGrabUpdate = 0;
+        PettingDetector petting;
+        std::optional<Pt> lastUserCursor;
+        HeadStroke strokes;
+        bool grabMayStroke = false, grabMoved = false;
+        std::optional<std::string> grabStrokeReply;
+        PetTouch grabbedZone = PetTouch::Coat;
+        std::string grabbedDialogue = "coat";
+        bool secondAtAnchor = false;
+        std::string tapActionID;
+        Rules::TapRepeat tapRepeat;
+        Rules::GrabSpeech grabSpeech;
+        double singleTapUntil = 0;
+        std::optional<unsigned long long> tapSeatID;
+        int pendingClicks = 0;
+        double lastCursorSpeed = 0;
+        double pettingDwell = 0;
+        double grabPanelW = 144, grabPanelH = 156;
+    } interaction;
+
+    struct RenderState {
+        std::optional<std::string> releaseBridge;
+        ClipHandle releaseBridgeClip;
+        ReleasePoseOffset releasePose;
+        ClipHandle shown, prevShown;
+        int shownIndex = 0, prevIndex = 0;
+        bool shownFlip = false, prevFlip = false;
+        double crossfade = 1, crossfadeElapsed = 1, crossfadeDuration = 0.18;
+        int lastDrawnReleaseWarp = 0;
+        int lastDrawnIndex = -1, lastDrawnFade = -1, lastDrawnTilt = 0, lastDrawnSquash = -1;
+        bool lastDrawnFlip = false;
+    } renderState;
+
+    struct HoYoLABState {
+        bool linked = false;
+        std::string role, error;
+        std::optional<EnergySnapshot> energy;
+        double nextPoll = 0;
+        bool fetching = false;
+        bool bundledCredentials = false;
+        bool announcedFull = false;
+        bool offline = false;
+        bool authExpired = false;
+    } hoyolab;
+
     Host* host = nullptr;
     PetPack pack;
     Settings prefs;
@@ -79,24 +133,15 @@ struct Companion {
     std::optional<std::string> queuedAction;
     Rect position; // origin + size, y-up
     ScreenInfo screen;
-    bool dragged = false;
-    std::optional<Pt> held;
-    Pt grabStart, lastPointer;
-    DragMotion dragMotion;
-    FollowThrough motion;
-    HeldVariantGate windGate;
-    double liftTime = 0, dragTilt = 0, lastGrabUpdate = 0;
     LandingSquash squash;
     DragSway sway;
     GazeHysteresis gazeGate;
     BehaviorScheduler life;
-    PettingDetector petting;
     InactivityWatch inactivity;
     GlanceWatch glance;
     double walkSpeed = 0;
     std::optional<Gait::Turn> deferredWalk;
     bool midWalkPaused = false;
-    std::optional<Pt> lastUserCursor;
     std::optional<DropPlan> drop;
     std::optional<SillHop> hop;
     std::optional<Seat> seat;
@@ -110,27 +155,12 @@ struct Companion {
     std::optional<double> walkGoal;
     int walkCycles = 0;
     double walkElapsed = 0, walkSpan = 0, walkOrigin = 0, gaitClipTime = 0;
-    std::optional<std::string> releaseBridge;
-    ClipHandle releaseBridgeClip;
-    ReleasePoseOffset releasePose;
     double releasePoseStrength() const;
     Curiosity curiosity;
     SocialState social;
-    HeadStroke strokes;
-    bool grabMayStroke = false, grabMoved = false;
-    std::optional<std::string> grabStrokeReply;
-    PetTouch grabbedZone = PetTouch::Coat;
-    std::string grabbedDialogue = "coat";
-    bool secondAtAnchor = false;
-    std::string tapActionID;
     double stretchGuardUntil = 0;
     Rules::Dialogue dialogue;
-    Rules::TapRepeat tapRepeat;
-    Rules::GrabSpeech grabSpeech;
-    double singleTapUntil = 0;
-    std::optional<unsigned long long> tapSeatID;
-    bool sameTapSeat() const { return seat ? tapSeatID == seat->id : !tapSeatID; }
-    int pendingClicks = 0;
+    bool sameTapSeat() const { return seat ? interaction.tapSeatID == seat->id : !interaction.tapSeatID; }
     bool emotesEnabled = true, lifeEnabled = true, strokesEnabled = true, responsive = true;
     bool approachCursor = true, seekSill = true, stayOnSill = false, reduceMotion = false, systemReduceMotion = false, followAllSpaces = true;
     bool lockClickThrough = false, hoverChrome = true, freeRoamDesktop = false, avoidFullscreen = true;
@@ -151,12 +181,8 @@ struct Companion {
     std::string emoteGlyph;
     double emoteAge = 0, emoteDuration = 1.35, emoteX = 0.78, emoteY = 0.62, emoteDrift = 3;
     mutable double batteryFrac = 1;
-    std::string reminderKind;
-    double reminderFireAt = 0;
     std::string reminderBanner;
     double reminderBannerUntil = 0;
-    bool reminderDue = false;
-    bool reminderDelivered = false;
     struct Reminder {
         int id;
         std::string kind;
@@ -166,23 +192,15 @@ struct Companion {
     std::vector<Reminder> reminders;
     int nextReminderId = 1, refreshingReminder = 0;
     double reminderGate = 0, reminderWake = 0;
-    int nearestReminder() const;
-    void syncReminder();
+    const Reminder* nearestReminder() const;
+    bool reminderDueAt(double wall) const;
     void editReminder(int id, bool remove);
 
-    bool hoyolabLinked = false;
-    std::string hoyolabRole, hoyolabServer = "prod_gf_jp", hoyolabError;
-    std::optional<EnergySnapshot> energy;
-    double nextPoll = 0;
-    bool fetching = false;
+    std::string hoyolabServer = "prod_gf_jp";
     int hoyolabEpoch = 0;
     int hoyolabLinkEpoch = 0;
     bool hoyolabLinkPending = false;
-    bool hoyolabBundledCredentials = false;
     std::string hoyolabLinkStatus;
-    bool energyAnnouncedFull = false;
-    bool energyOffline = false;
-    bool energyAuthExpired = false;
     std::string packError, packProgress, dialogueError;
     PackLoader packLoader;
     PackListing builtinListing() const;
@@ -199,9 +217,6 @@ struct Companion {
     bool preservePackChoice = false;
     std::string builtinPackDir, builtinExtrasDir;
     std::string currentPackId = "dereqina";
-    double lastCursorSpeed = 0;
-    double pettingDwell = 0;
-    double grabPanelW = 144, grabPanelH = 156;
 
     // Only measured profiles opt in. Other external packs retain their timing.
     const Gait::Profile* packGait = nullptr;
@@ -214,13 +229,6 @@ struct Companion {
     double walkCycleSeconds() const;
     double gaitTransitionScale(const std::string& clip, bool left) const;
     double nominalWalkTransitions(bool left) const;
-    ClipHandle shown, prevShown;
-    int shownIndex = 0, prevIndex = 0;
-    bool shownFlip = false, prevFlip = false;
-    double crossfade = 1, crossfadeElapsed = 1, crossfadeDuration = 0.18;
-    int lastDrawnReleaseWarp = 0;
-    int lastDrawnIndex = -1, lastDrawnFade = -1, lastDrawnTilt = 0, lastDrawnSquash = -1;
-    bool lastDrawnFlip = false;
     std::optional<Rect> sillGuide;
     std::string lastMorning;
     bool seenIntro = false, seenDragTip = false;
@@ -289,6 +297,8 @@ struct Companion {
     bool passThrough() const;
     bool quiet() const;
     bool canClick() const;
+    Product::StatusInput statusInput(double now) const;
+    Product::LifeSources lifeSources() const;
     bool canAutonomous() const;
     bool motionReduced() const;
     bool lowPower() const;
@@ -311,8 +321,8 @@ struct Companion {
     }
     double anatomyWidth() const { return pack.manifest.body.heightCm > 0 ? 144 * bodyScale() : panelW(); }
     double anatomyHeight() const { return pack.manifest.body.heightCm > 0 ? 156 * bodyScale() : panelH(); }
-    double headXFrac() const { return pack.manifest.body.heightCm > 0 ? pack.manifest.body.crownX/pack.manifest.frameWidth : .5; }
-    double headYFrac() const { return pack.manifest.body.heightCm > 0 ? 1-pack.manifest.body.crownY/pack.manifest.frameHeight : .87; }
+    double headXFrac() const { return pack.manifest.body.heightCm > 0 && pack.manifest.frameWidth > 0 ? pack.manifest.body.crownX / pack.manifest.frameWidth : .5; }
+    double headYFrac() const { return pack.manifest.body.heightCm > 0 && pack.manifest.frameHeight > 0 ? 1 - pack.manifest.body.crownY / pack.manifest.frameHeight : .87; }
     double floorOrigin(const Rect& area) const;
     Pt sitPoint() const;
     std::string selfTest();
@@ -351,15 +361,24 @@ private:
     void advanceGait(const std::string& clip, const Rect& area);
     std::optional<Support> sill(Pt point, std::optional<Pt> pointer);
     bool land(const Rect& box, double x);
-    bool tryPerch(Pt point, std::optional<unsigned long long> expected, const Support* shown, std::optional<Pt> pointer);
+    bool tryPerch(Pt point, std::optional<unsigned long long> expected, const Support* shownSupport, std::optional<Pt> pointer);
     bool trackSeat(double now);
     std::optional<std::pair<unsigned long long, Pt>> nearbySill(const Rect& area);
     void startVisit(std::pair<unsigned long long, Pt> planned, const Rect& area, double now);
     void launch(const Rect& area, double now);
     std::optional<Pt> visitTarget(const Rect& area);
     void tap(int count);
-    void respond(const std::string& glyph);
+    void respond(const std::string& glyph, double duration = 1.35, double initialAge = 0);
+    bool nearTapAnchorAt(Pt cursor, double now) const;
+    bool usesStableWind() const { return modernMotion() || contactClock(); }
+    bool usesSuspendedDrag() const { return pack.externalGrab || usesStableWind(); }
+    void beginDrag(double now);
+    void beginHeldFade(const LoadedClip& next, int index, bool variant);
+    void advanceFade(double dt);
+    void applyHeldClip(double elapsed, int level, int windPeriod);
     std::string nextLifeAction();
+    int nearestReminderIndex() const;
+    void reconcileReminderRefresh();
     void checkReminders(double now);
     void updateHeldPose(double now);
     void updatePreview();
@@ -381,8 +400,27 @@ private:
     bool maybeMorningGreet(double now);
     bool speak(const std::string& event, const std::string& notice = {}, bool full = false);
     void speakHeld(double now);
-    void confirmTap();
-    bool handlePetting(Pt cursor, double now, bool buttonDown);
-    bool handleWelcome(Pt cursor, double now, bool buttonDown);
+    bool speakAt(double now, const std::string& event, const std::string& notice = {}, bool full = false);
+    void confirmTap(double now);
+    struct ClipSample {
+        bool finished;
+        double duration, travelTime;
+        std::optional<double> contactDistance;
+    };
+    ClipSample advanceClipSample(const LoadedClip& clip, double dt);
+    void sampleReleaseBridge();
+    void updateGaze(Pt cursor, double dt);
+    void updateHoYoLABEnergy(double now);
+    void refreshHoYoLABAt(bool force, double wall);
+    Polish::EnergyFreshness energyFreshnessAt(double wall) const;
+    void syncRedrawState(const ClipHandle& previousSample);
+    bool handlePetting(Pt cursor, double now, double dt, bool buttonDown);
+    bool handleHeadStrokes(Pt cursor, double now, bool buttonDown);
+    bool handleWelcome(double now, bool active);
+    bool triggerReturnGreeting(double now, bool recordLife);
+    void advanceStateMachine(Rect area, Pt cursor, double now, double dt, const LoadedClip& clip,
+                             const ClipSample& sample, bool exploring);
+    void advanceWalk(Rect area, double now, double dt, double fps, const ClipSample& sample);
+    void advanceIdle(Rect area, Pt cursor, double now, double dt, bool exploring);
     bool titlebarBlocksHit(Pt cursor) const;
 };

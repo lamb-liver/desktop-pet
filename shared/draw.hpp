@@ -18,6 +18,7 @@ struct Canvas {
     void fillRoundRect(double x, double y, double rw, double rh, double radius, uint8_t r, uint8_t g, uint8_t b, uint8_t a);
     void strokeRoundRect(double x, double y, double rw, double rh, double radius, double lw, uint8_t r, uint8_t g, uint8_t b, uint8_t a);
     void fillEllipse(double cx, double cy, double rx, double ry, uint8_t r, uint8_t g, uint8_t b, uint8_t a);
+    void blitCanvas(const Canvas& src, int dstX, int dstY, uint8_t alpha = 255);
     void blitScaled(const RgbaImage& img, bool flipX, double alpha, bool plusLighter);
     void blitSprite(const RgbaImage& img, bool flipX, double alpha, bool plusLighter, const SpriteXform& xf,
                     const ReleasePoseOffset* release = nullptr, double strength = 0);

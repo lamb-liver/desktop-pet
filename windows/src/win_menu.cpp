@@ -50,18 +50,18 @@ HMENU buildRemindMenu(const Companion& pet) {
     AppendMenuW(remind, MF_STRING, CMD_REST, L"25 分鐘後提醒休息");
     AppendMenuW(remind, MF_STRING, CMD_WATER, L"45 分鐘後提醒喝水");
     AppendMenuW(remind, MF_STRING, CMD_MANUAL_ENERGY, L"手動輸入目前電量…");
-    if (pet.hoyolabLinked) {
+    if (pet.hoyolab.linked) {
         AppendMenuW(remind, MF_STRING | MF_GRAYED, 0, W("UID " + pet.maskedRole() + " · " + zzzServerTitle(pet.hoyolabServer)).c_str());
         AppendMenuW(remind, MF_STRING, CMD_LINK, L"更改 HoYoLAB 連動…");
         AppendMenuW(remind, MF_STRING, CMD_UNLINK, L"解除 HoYoLAB 連動");
     } else {
         AppendMenuW(remind, MF_STRING, CMD_LINK, L"連動 HoYoLAB 即時電量…");
-        if (!pet.hoyolabError.empty()) AppendMenuW(remind, MF_STRING, CMD_UNLINK, L"重試清除 HoYoLAB 憑證");
+        if (!pet.hoyolab.error.empty()) AppendMenuW(remind, MF_STRING, CMD_UNLINK, L"重試清除 HoYoLAB 憑證");
     }
     if (!pet.hoyolabLinkStatus.empty()) AppendMenuW(remind, MF_STRING | MF_GRAYED, 0, W(pet.hoyolabLinkStatus).c_str());
     if (pet.hoyolabLinkPending) AppendMenuW(remind, MF_STRING, CMD_CANCEL_LINK, L"取消待驗證的 HoYoLAB 連動");
     if (!pet.reminderStatus().empty()) AppendMenuW(remind, MF_STRING | MF_GRAYED, 0, W(pet.reminderStatus()).c_str());
-    if (pet.hoyolabLinked) AppendMenuW(remind, MF_STRING | MF_GRAYED, 0, W(pet.hoyolabStatus(true)).c_str());
+    if (pet.hoyolab.linked) AppendMenuW(remind, MF_STRING | MF_GRAYED, 0, W(pet.hoyolabStatus(true)).c_str());
     return remind;
 }
 
@@ -117,18 +117,18 @@ HMENU buildMenu(const Companion& pet, std::vector<MenuPack>& choices) {
     HMENU m = CreatePopupMenu();
     auto status = buildWinStatus(pet);
     AppendMenuW(m, MF_STRING | MF_GRAYED, 0, W(Product::statusSummary(status)).c_str());
-    std::string recovery = Product::recoveryAction(status);
-    std::string hideTitleUtf8 = Product::hideShowTitle(status.hiddenManual);
-    if (recovery != hideTitleUtf8) {
-        if (recovery == "恢復互動") AppendMenuW(m, MF_STRING, CMD_RECOVER_INTERACTION, L"恢復互動");
-        else if (recovery == "查看生效規則…" || recovery == "編輯此規則…") AppendMenuW(m, MF_STRING, CMD_RULES, W(recovery).c_str());
-        else if (recovery == "取消下一個動作") AppendMenuW(m, MF_STRING, CMD_CANCEL_ACTION, L"取消下一個動作");
+    const Product::MenuControls controls(status);
+    for (auto command : controls.shortcuts) {
+        const auto title = W(Product::title(command));
+        if (command == Product::MenuCommand::RestoreInteraction) AppendMenuW(m, MF_STRING, CMD_RECOVER_INTERACTION, title.c_str());
+        else if (command == Product::MenuCommand::Rules || command == Product::MenuCommand::EditRule) AppendMenuW(m, MF_STRING, CMD_RULES, title.c_str());
+        else if (command == Product::MenuCommand::CancelQueued) AppendMenuW(m, MF_STRING, CMD_CANCEL_ACTION, title.c_str());
     }
-    std::wstring hideTitle = W(hideTitleUtf8);
-    if (hideTitleUtf8 == "顯示角色") AppendMenuW(m, MF_STRING, CMD_SHOW_PET, hideTitle.c_str());
+    const auto hideTitle = W(Product::title(controls.visibility));
+    if (controls.visibility == Product::MenuCommand::Show) AppendMenuW(m, MF_STRING, CMD_SHOW_PET, hideTitle.c_str());
     else AppendMenuW(m, MF_STRING, CMD_TOGGLE_HIDE, hideTitle.c_str());
     AppendMenuW(m, MF_STRING | (pet.passThrough() ? MF_CHECKED : 0), CMD_TOGGLE_PASS, W(Safety::menuTitle("滑鼠穿透", pet.passHotkey)).c_str());
-    auto note = Product::passAnnotation({pet.lockClickThrough, pet.temporaryUntil.has_value(), false, false});
+    auto note = Product::passAnnotation(status.pass);
     if (!note.empty()) AppendMenuW(m, MF_STRING | MF_GRAYED, 0, W(note).c_str());
     AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(buildTimedMenu()), L"計時選項");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
@@ -276,7 +276,7 @@ struct OpenMenu {
 void showMenu(WinApp& app, HWND hwnd) {
     auto& pet = app.pet;
     if (pet.menuOpen || app.hotkeys.capturing) return;
-    pet.singleTapUntil = 0;
+    pet.interaction.singleTapUntil = 0;
     std::vector<MenuPack> choices;
     int cmd;
     {

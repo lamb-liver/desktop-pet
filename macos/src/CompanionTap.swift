@@ -13,7 +13,7 @@ extension Companion3D {
         let now = PetRuntime.uptime()
         if state == .action && activeClipID == "stretch" && now < stretchGuardUntil { return }
         if count == 2 {
-            let interrupt = interruptTapOnRelease == activeClipID && state == .action
+            let interrupt = tapState.interruptOnRelease == activeClipID && state == .action
             cancelTap()
             tapRepeat.reset()
             guard pack.stretchEnabled else { return }
@@ -40,18 +40,18 @@ extension Companion3D {
                 enterState(.perched, clip:reply, now:now)
             } else if seat == nil && state == .idle {
                 triggerAction(reply, startAt:reply == "nuzzle" ? 2 : 0)
-                if state == .action && activeClipID == reply { tapActionID = reply }
+                if state == .action && activeClipID == reply { tapState.actionID = reply }
             }
         }
-        pendingTap = zone
-        pendingDialogue = grabbedDialogue.isEmpty ? zone.name : grabbedDialogue
-        tapAnchor = grabStart
-        tapSeatID = seat?.id
-        tapDeadline = now + NSEvent.doubleClickInterval
+        tapState.zone = zone
+        tapState.dialogue = grabbedDialogue.isEmpty ? zone.name : grabbedDialogue
+        tapState.anchor = grabStart
+        tapState.seatID = seat?.id
+        tapState.deadline = now + NSEvent.doubleClickInterval
         let timer = Timer(timeInterval:NSEvent.doubleClickInterval,repeats:false) { [weak self] _ in
             self?.confirmTap()
         }
-        singleTap = timer
+        tapState.timer = timer
         RunLoop.main.add(timer,forMode:.common)
     }
 }

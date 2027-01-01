@@ -247,7 +247,7 @@ extension Companion3D {
     }
 
     func canPatHead(buttons: Int? = nil) -> Bool {
-        guard queuedAction == nil, singleTap == nil, patAt == nil, !menuOpen,
+        guard queuedAction == nil, tapState.timer == nil, patAt == nil, !menuOpen,
               !dragged, held != nil || (buttons ?? PetRuntime.buttons()) == 0 else { return false }
         if (state == .idle || autonomousAction) && seat == nil { return true }
         return seat != nil && activeClipID != "seatpat" && (state == .perched || state == .sitDown)
@@ -255,7 +255,7 @@ extension Companion3D {
 
     func handleStroke(at cursor: CGPoint, now: Double, buttons: Int? = nil) -> Bool {
         let pressed = held != nil
-        guard hoverBar?.tracking != true, pendingTap == nil, strokesEnabled, !quiet, !reduceMotionEnabled, canRespond, canPatHead(buttons: buttons),
+        guard hoverBar?.tracking != true, tapState.zone == nil, strokesEnabled, !quiet, !reduceMotionEnabled, canRespond, canPatHead(buttons: buttons),
               pressed || !effectiveLowPower, view.prevImage == nil, panel.frame.contains(cursor) else {
             interaction.interrupt()
             return false
@@ -470,7 +470,7 @@ extension Companion3D {
             } else { releaseBridge = nil; releaseBridgeClip = nil }
         }
         if state != .idle || quiet || !canRespond { gazeReference=nil; social.gaze.x=0; social.gaze.y=0 }
-        if singleTap == nil && state == .idle && !quiet && canRespond && pack.hasClip("gaze") && view.prevImage == nil && !effectiveLowPower && !reduceMotionEnabled {
+        if tapState.timer == nil && state == .idle && !quiet && canRespond && pack.hasClip("gaze") && view.prevImage == nil && !effectiveLowPower && !reduceMotionEnabled {
             let box = panel.frame
             let dx = cursor.x-(box.minX+box.width*headXFrac), dy = cursor.y-(box.minY+box.height*headYFrac)
             let range = anatomyWidth * (social.contacts >= 3 ? 2.2 : 1.65)
@@ -512,7 +512,7 @@ extension Companion3D {
         if let area=screen?.visibleFrame {
             let intent = CompanionBrain.approachIntent(input: input, frame: panel.frame, aim: approaching,
                 exploring: exploring, enabled: approachCursor, held: held != nil, phase: state,
-                seated: seat != nil, tapping: singleTap != nil, stage: social.absence.stage,
+                seated: seat != nil, tapping: tapState.timer != nil, stage: social.absence.stage,
                 awaitingReturn: interaction.awaitingReturn(at: now))
             if intent.abort != .none {
                 approaching = nil
@@ -541,7 +541,7 @@ extension Companion3D {
             let intent = CompanionBrain.nearbyReturnIntent(
                 moved: social.absence.lastCursor != nil && input.motion.distance > 2,
                 nearby: cursorNearby, stage: social.absence.stage, phase: state, clip: logicalClipID,
-                queued: queuedAction != nil, tapping: singleTap != nil,
+                queued: queuedAction != nil, tapping: tapState.timer != nil,
                 awaitingReturn: interaction.awaitingReturn(at: now), reminder: reminderHoldsSpeech(at: input.date))
             social.absence.lastCursor = cursor
             switch intent {
@@ -592,7 +592,7 @@ extension Companion3D {
                 }
                 return
             }
-            if singleTap != nil { return }
+            if tapState.timer != nil { return }
             if let patAt {
                 if !canRespond { self.patAt = nil }
                 else if clipTime >= patAt { enterState(.perched,clip:"seatpat",now:now) }
@@ -693,7 +693,7 @@ extension Companion3D {
     private func advanceIdle(in rect: CGRect, input: InputSnapshot, dt: Double) {
         let now = input.now
         if deferredWalk != nil || turnDelay.remaining > 0 { return }
-        if !canAutonomous || singleTap != nil || interaction.awaitingReturn(at:now) { return }
+        if !canAutonomous || tapState.timer != nil || interaction.awaitingReturn(at:now) { return }
         switch CompanionBrain.awayIntent(away: social.absence.away, stage: social.absence.stage,
                                          hour: localClock(at: input.date).hour) {
         case .drowsy:

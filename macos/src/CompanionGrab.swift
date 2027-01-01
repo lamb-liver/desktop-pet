@@ -37,21 +37,15 @@ extension Companion3D {
 
     func cancelTap() {
         patAt = nil
-        pendingTap = nil
-        pendingDialogue = ""
-        tapAnchor = nil
-        tapSeatID = nil
-        tapActionID = nil
-        interruptTapOnRelease = nil
+        tapState.timer?.invalidate()
+        tapState = TapState()
         candidate = nil
-        singleTap?.invalidate()
-        singleTap = nil
     }
 
     func confirmTap() {
-        guard let zone = pendingTap else { return }
-        let sameSeat = tapSeatID == seat?.id
-        let key = pendingDialogue.isEmpty ? zone.name : pendingDialogue
+        guard let zone = tapState.zone else { return }
+        let sameSeat = tapState.seatID == seat?.id
+        let key = tapState.dialogue.isEmpty ? zone.name : tapState.dialogue
         cancelTap()
         guard sameSeat, status.interactive, held == nil, !passThrough, !menuOpen else { return }
         if canRespond {
@@ -63,7 +57,7 @@ extension Companion3D {
     // AppKit supplies the system click count. Only retain a small target
     // around the first opaque hit during the double-click interval.
     func nearTapAnchor(_ point: CGPoint) -> Bool {
-        guard pendingTap != nil, tapSeatID == seat?.id, let anchor = tapAnchor, PetRuntime.uptime() <= tapDeadline else { return false }
+        guard tapState.zone != nil, tapState.seatID == seat?.id, let anchor = tapState.anchor, PetRuntime.uptime() <= tapState.deadline else { return false }
         return abs(anchor.x - point.x) <= 4 && abs(anchor.y - point.y) <= 4
     }
 
@@ -82,11 +76,11 @@ extension Companion3D {
         let optionalReply = seat != nil ? pack.hasClip(shoe ? "swing" : "seatpat") :
             (shoe && pack.hasClip(hit.0.reply))
         let useZone = canRespond && (pack.hasPoses || !pack.characterZones.isEmpty || optionalReply)
-        let zone: PetTouch = matching ? (pendingTap ?? hit.0) : (useZone ? hit.0 : .coat)
-        let interrupt = matching ? tapActionID : nil
+        let zone: PetTouch = matching ? (tapState.zone ?? hit.0) : (useZone ? hit.0 : .coat)
+        let interrupt = matching ? tapState.actionID : nil
         if !matching { confirmTap() }
         cancelTap()
-        interruptTapOnRelease = interrupt
+        tapState.interruptOnRelease = interrupt
         grabbedDialogue = hit.1
         curiosity.reset(5)
         motionResponse=FollowThrough()
@@ -344,7 +338,7 @@ extension Companion3D {
             saveRecent(at:drop.map { $0.horizontal(at:$0.contactTime) })
             return
         }
-        defer { candidate = nil; interruptTapOnRelease = nil }
+        defer { candidate = nil; tapState.interruptOnRelease = nil }
         guard !consumed, !inDescent, state != .rising, let candidate,
               let count = candidate.count(reported:clicks, released:now, interval:NSEvent.doubleClickInterval)
         else { return }

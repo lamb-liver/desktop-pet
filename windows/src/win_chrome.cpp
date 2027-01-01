@@ -9,7 +9,7 @@ void WinHost::syncSettingsLevel() {
     HWND window = app->settings;
     if (!window) return;
     const bool supporting = app->pet.seat && app->pet.seat->id == reinterpret_cast<unsigned long long>(window);
-    const bool raise = !app->pet.dragged && !supporting;
+    const bool raise = !app->pet.interaction.dragged && !supporting;
     if (((GetWindowLongW(window, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0) == raise) return;
     if (SetWindowPos(window, raise ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
                      SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE)) {
@@ -25,8 +25,7 @@ void WinHost::announcePass(bool passing) {
     std::string how = "系統匣選單恢復";
     auto pass = app->pet.advertisedPassShortcut();
     if (!pass.empty()) how = pass + "、" + how;
-    else if (app->pet.hoverChrome) how = "懸停工具列或" + how;
-    showHint(passing ? "穿透中 · " + how : "已恢復互動", "info", 3, false, 1);
+    showHint(passing ? "穿透中 · " + how : "已恢復互動", "info", passing ? 3 : 1.6, false, 1);
 }
 void WinHost::syncChrome() {
     if (!app->panel) return;
@@ -43,7 +42,7 @@ void WinHost::syncHoverBar() {
     auto overlay = Safety::resolveOverlay(app->pet.lockClickThrough,
                                           app->pet.temporaryUntil && app->pet.host && app->pet.host->unixNow() < *app->pet.temporaryUntil,
                                           false, !app->pet.interactive(), app->pet.hoverChrome, app->pet.interactive(),
-                                          app->pet.held.has_value(), app->pet.menuOpen);
+                                          app->pet.interaction.held.has_value(), app->pet.menuOpen);
     MONITORINFO monitor{};
     monitor.cbSize = sizeof(monitor);
     GetMonitorInfoW(MonitorFromWindow(app->panel, MONITOR_DEFAULTTONEAREST), &monitor);
@@ -60,10 +59,12 @@ void WinHost::syncHoverBar() {
         hx = hr.left;
         hy = hr.top;
     }
-    bool toward = Product::towardToolbar(p.x, p.y, (r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0, hx, hy, hx + Product::kHoverBarWidth, hy + Product::kHoverBarHeight);
+    const bool toward = Product::isInToolbarCorridor({double(p.x), double(p.y)},
+        {double(r.left), double(r.top), double(r.right - r.left), double(r.bottom - r.top)},
+        {double(hx), double(hy), Product::kHoverBarWidth, Product::kHoverBarHeight});
     Product::HoverSample sample;
     sample.now = app->pet.host ? app->pet.host->uptime() : 0;
-    sample.allowed = overlay.showHoverBar && !app->pet.dragged;
+    sample.allowed = overlay.showHoverBar && !app->pet.interaction.dragged;
     sample.nearCharacter = nearby;
     sample.onBar = onBar;
     sample.towardBar = toward;

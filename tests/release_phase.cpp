@@ -1,5 +1,6 @@
 #include <set>
 #include "companion.hpp"
+#include "draw.hpp"
 #include "gait_profiles.hpp"
 #include "energy.hpp"
 #include "motion.hpp"
@@ -148,12 +149,12 @@ int main(int argc, char** argv) {
                 natural.midWalkPaused=true;
                 int ticks=0;
                 while (natural.walking() && ++ticks < 1400) {
-                    const auto before=natural.shown;
-                    const int index=natural.shownIndex;
+                    const auto before=natural.renderState.shown;
+                    const int index=natural.renderState.shownIndex;
                     const double x=natural.position.x;
                     h.now+=1./hz;
                     natural.tick();
-                    if (natural.shown==before && natural.shownIndex==index) {
+                    if (natural.renderState.shown==before && natural.renderState.shownIndex==index) {
                         ++stable;
                         if (std::abs(natural.position.x-x)>eps) {
                             std::fprintf(stderr,"same-frame movement %s %d size=%d hz=%d dir=%d: %.9f\n",
@@ -186,45 +187,45 @@ int main(int argc, char** argv) {
             int switches=0, fades=0, briefFades=0;
             double lastSwitch=-1e9;
             bool sawWind=false, sawWriggleAfter=false;
-            auto group=[&]() { return natural.shown && natural.shown->spec.id=="wind" ? natural.shownIndex/24 :
-                natural.shown && natural.shown->spec.id=="wriggle" ? -1 : -2; };
+            auto group=[&]() { return natural.renderState.shown && natural.renderState.shown->spec.id=="wind" ? natural.renderState.shownIndex/24 :
+                natural.renderState.shown && natural.renderState.shown->spec.id=="wriggle" ? -1 : -2; };
             auto update=[&](Pt pointer) {
                 const int before=group();
-                const double beforeFade=natural.crossfadeElapsed;
-                const auto previous=natural.prevShown;
+                const double beforeFade=natural.renderState.crossfadeElapsed;
+                const auto previous=natural.renderState.prevShown;
                 h.now+=1./30;
                 natural.drag(pointer);
                 natural.tick();
                 int after=group();
                 if (after>=-1 && before>=-1 && after!=before) {
                     ++switches;
-                    if (h.now-lastSwitch<.11-1e-7 || !natural.prevShown) return false;
+                    if (h.now-lastSwitch<.11-1e-7 || !natural.renderState.prevShown) return false;
                     lastSwitch=h.now;
                     // Check the actual outgoing and incoming silhouette masks,
                     // not a role name or synthetic fixture.
                     int different=0,either=0;
                     for (int y=0;y<32;++y) for (int x=0;x<32;++x) {
                         double nx=(x+.5)/32.,ny=(y+.5)/32.;
-                        bool a=natural.prevShown->alpha(natural.prevIndex,nx,ny,natural.prevFlip)>.1;
-                        bool b=natural.shown->alpha(natural.shownIndex,nx,ny,natural.shownFlip)>.1;
+                        bool a=natural.renderState.prevShown->alpha(natural.renderState.prevIndex,nx,ny,natural.renderState.prevFlip)>.1;
+                        bool b=natural.renderState.shown->alpha(natural.renderState.shownIndex,nx,ny,natural.renderState.shownFlip)>.1;
                         either+=a||b; different+=a!=b;
                     }
                     const double duration=either==0 || double(different)/either>.22 ? .06 : .09;
-                    if (std::abs(natural.crossfadeDuration-duration)>1e-7) return false;
+                    if (std::abs(natural.renderState.crossfadeDuration-duration)>1e-7) return false;
                     if (duration==.06) ++briefFades;
                 }
-                if (previous && natural.prevShown &&
-                    beforeFade + 1./30 < natural.crossfadeDuration-1e-7 &&
-                    natural.crossfadeElapsed+1e-7<beforeFade) return false;
-                if (natural.prevShown && after>=-1 && before!=after) ++fades;
+                if (previous && natural.renderState.prevShown &&
+                    beforeFade + 1./30 < natural.renderState.crossfadeDuration-1e-7 &&
+                    natural.renderState.crossfadeElapsed+1e-7<beforeFade) return false;
+                if (natural.renderState.prevShown && after>=-1 && before!=after) ++fades;
                 if (after>=0) sawWind=true;
                 if (sawWind && after==-1) sawWriggleAfter=true;
                 if (after>=-1) {
-                    double t=h.now-natural.liftTime-Rules::kHeldPoseDelay;
+                    double t=h.now-natural.interaction.liftTime-Rules::kHeldPoseDelay;
                     double f=natural.pack.externalGrab ? t+.003 : std::min(t,2.4)+std::max(0.,t-2.4)*.36;
                     int period=after>=0 ? 24 : wriggle->spec.frames;
-                    int index=std::max(after,0)*24+int(std::fmod(f*natural.shown->spec.fps,period));
-                    if (natural.shownIndex!=index) return false;
+                    int index=std::max(after,0)*24+int(std::fmod(f*natural.renderState.shown->spec.fps,period));
+                    if (natural.renderState.shownIndex!=index) return false;
                 }
                 return true;
             };
@@ -251,19 +252,19 @@ int main(int argc, char** argv) {
                 natural.widthPt=144;
                 for(double height:{420.0,130.0}) for(int i=0;i<wind->spec.frames;++i) {
                     natural.enterState(PetState::Idle,"idle",h.now);
-                    natural.prevShown.reset(); natural.crossfade=1;
+                    natural.renderState.prevShown.reset(); natural.renderState.crossfade=1;
                     natural.position={650,natural.floorOrigin(natural.screen.visible)+height,natural.panelW(),natural.panelH()};
                     natural.setSample(wind,i,false);
                     natural.dropToFloor(h.now,DropCause::Release);
-                    if(natural.releaseBridge!="flight" || !natural.releaseBridgeClip ||
-                       natural.shown!=natural.releaseBridgeClip || natural.shownIndex!=0)
+                    if(natural.renderState.releaseBridge!="flight" || !natural.renderState.releaseBridgeClip ||
+                       natural.renderState.shown!=natural.renderState.releaseBridgeClip || natural.renderState.shownIndex!=0)
                         return fail("authored flight route not selected");
                     natural.previousTime=h.now;
                     bool tail=false;
                     for(int tick=0;tick<20;++tick) {
-                        if(natural.shown->spec.id!="flight")break;
-                        if(natural.shownIndex==4) {
-                            tail=natural.shown->images[4].px==originalFlight->images[4].px;
+                        if(natural.renderState.shown->spec.id!="flight")break;
+                        if(natural.renderState.shownIndex==4) {
+                            tail=natural.renderState.shown->images[4].px==originalFlight->images[4].px;
                             break;
                         }
                         h.now+=1./30; natural.tick();
@@ -298,12 +299,12 @@ int main(int argc, char** argv) {
             auto expected=natural.layout(natural.screen.visible).land(wide.bounds,anchor);
             if (!expected) return fail("large seat expected placement");
             const Rect unsnapped=natural.position;
-            natural.dragged=true;
+            natural.interaction.dragged=true;
             natural.setSample(wriggle,3,false);
             if (!natural.tryPerch(natural.sitPoint(),std::nullopt,nullptr,Pt{anchor,640}) ||
                 !natural.seatApproach || !(natural.position==unsnapped) ||
                 natural.state!=PetState::SitDown) return fail("large sill release teleported");
-            natural.dragged=false;
+            natural.interaction.dragged=false;
             natural.previousTime=h.now;
             h.now+=1./30; natural.tick();
             if (!(natural.position.y<unsnapped.y && natural.position.y>expected->frame.y) ||
@@ -314,22 +315,22 @@ int main(int argc, char** argv) {
             natural.enterState(PetState::Idle,"idle",h.now);
             natural.seat.reset();
             natural.position=expected->frame;
-            natural.dragged=true;
+            natural.interaction.dragged=true;
             natural.setSample(wriggle,3,false);
             if (!natural.tryPerch(natural.sitPoint(),std::nullopt,nullptr,Pt{anchor,640}) ||
                 natural.seatApproach || !(natural.position==expected->frame))
                 return fail("small sill release changed");
-            natural.dragged=false;
+            natural.interaction.dragged=false;
 
             // Regrab cancels an approach only after crossing the actual drag threshold.
             auto beginApproach=[&]() {
                 natural.seat.reset();
                 natural.enterState(PetState::Idle,"idle",h.now);
                 natural.position=unsnapped;
-                natural.dragged=true;
+                natural.interaction.dragged=true;
                 natural.setSample(wriggle,3,false);
                 bool ok=natural.tryPerch(natural.sitPoint(),std::nullopt,nullptr,Pt{anchor,640});
-                natural.dragged=false;
+                natural.interaction.dragged=false;
                 natural.previousTime=h.now;
                 return ok && natural.seatApproach.has_value();
             };
@@ -400,14 +401,14 @@ int main(int argc, char** argv) {
             for (int t = 1; t < hz; ++t) {
                 seatHost.now = start + double(t) / hz + (t % 3 ? -.002 : .002);
                 seat.tick();
-                if (seat.shownIndex != t * 15 / hz) return fail("uneven action cadence");
+                if (seat.renderState.shownIndex != t * 15 / hz) return fail("uneven action cadence");
             }
             // A different clip can present the same frame number and blend.
-            seat.setSample(seat.pack.acquire("idle"), seat.shownIndex, false);
+            seat.setSample(seat.pack.acquire("idle"), seat.renderState.shownIndex, false);
             seatHost.redraws = 0;
             seatHost.now += .001;
             seat.tick();
-            if (seat.shown->spec.id != "look" || !seatHost.redraws) return fail("missed clip change");
+            if (seat.renderState.shown->spec.id != "look" || !seatHost.redraws) return fail("missed clip change");
             seatHost.redraws = 0;
             seatHost.now += .001;
             seat.tick();
@@ -437,22 +438,22 @@ int main(int argc, char** argv) {
                     std::set<int> seen;
                     for(int i=0;i<140;++i) {
                         seatHost.now+=1./60;seat.tick();
-                        if(seat.shown && seat.shown->spec.id=="wriggle") seen.insert(seat.shownIndex);
+                        if(seat.renderState.shown && seat.renderState.shown->spec.id=="wriggle") seen.insert(seat.renderState.shownIndex);
                     }
                     printf("held unique frames %zu\n",seen.size());
                     if(seen.size()!=24)return fail("held incomplete");
                 }
                 seat.setSample(seat.pack.acquire(name),phase,false);
                 seat.release(1,seatPointer);
-                if (seat.releasePose.enabled) {
-                    if (seat.releasePoseStrength()<0.999 || seat.prevShown) return fail("release warp activation");
+                if (seat.renderState.releasePose.enabled) {
+                    if (seat.releasePoseStrength()<0.999 || seat.renderState.prevShown) return fail("release warp activation");
                     ++warped;
                 }
                 int ix=0;
                 for(int t=0;t<165;++t){
-                    if(!seat.shown)return fail("empty shown");
-                    auto id=seat.shown->spec.id;
-                    int j=seat.shownIndex;
+                    if(!seat.renderState.shown)return fail("empty shown");
+                    auto id=seat.renderState.shown->spec.id;
+                    int j=seat.renderState.shownIndex;
                     if(t==0 && !(id=="settle" && j==0)){printf("trial %d %s %d %d state%d\n",trials,id.c_str(),j,t,int(seat.state));return fail("first pose");}
                     if(id=="perch"){perches.insert(j);break;}
                     if (j != t / 4) return fail("uneven settle/sit cadence");
@@ -474,17 +475,17 @@ int main(int argc, char** argv) {
             for (double fade : {.25,.75}) for (bool wind : {false,true}) {
                 Pt from{seat.position.midX(),seat.position.midY()}; seat.grab(from);
                 const double x=seat.sitPoint().x<520?635:420;
-                Pt pointer{x-seat.panelW()*seat.pack.manifest.sitXFrac+seat.held->x,
-                           640-seat.panelH()*seat.pack.manifest.seatYFrac+seat.held->y};
+                Pt pointer{x-seat.panelW()*seat.pack.manifest.sitXFrac+seat.interaction.held->x,
+                           640-seat.panelH()*seat.pack.manifest.seatYFrac+seat.interaction.held->y};
                 seat.drag(pointer);
                 const auto a=seat.pack.acquire(wind?"wind":"wriggle"), b=seat.pack.acquire(wind?"wriggle":"wind");
                 const int ia=wind?7*24+12:12, ib=wind?12:7*24+12;
-                seat.setSample(a,ia,false); seat.prevShown=b;seat.prevIndex=ib;seat.prevFlip=false;
-                seat.crossfade=fade;seat.crossfadeDuration=.09;seat.crossfadeElapsed=.09*fade;
+                seat.setSample(a,ia,false); seat.renderState.prevShown=b;seat.renderState.prevIndex=ib;seat.renderState.prevFlip=false;
+                seat.renderState.crossfade=fade;seat.renderState.crossfadeDuration=.09;seat.renderState.crossfadeElapsed=.09*fade;
                 auto expected=seat.pack.releasePoseFor(fade<.5?b->spec.id:a->spec.id,fade<.5?ib:ia);
                 seat.release(1,pointer);
-                if(seat.state!=PetState::SitDown || seat.prevShown || seat.releasePose.enabled!=expected.enabled) { fprintf(stderr,"blend fade=%g wind=%d state=%d previous=%d expected=%d actual=%d held=%d position=(%g,%g) pointer=(%g,%g)\n",fade,wind,int(seat.state),bool(seat.prevShown),expected.enabled,seat.releasePose.enabled,bool(seat.held),seat.position.x,seat.position.y,pointer.x,pointer.y); return fail("blended release dominant sample"); }
-                for(size_t i=0;i<4;i++) if(std::abs(seat.releasePose.bands[i].x-expected.bands[i].x)>1e-9 || std::abs(seat.releasePose.bands[i].y-expected.bands[i].y)>1e-9) return fail("blended release exact calibration");
+                if(seat.state!=PetState::SitDown || seat.renderState.prevShown || seat.renderState.releasePose.enabled!=expected.enabled) { fprintf(stderr,"blend fade=%g wind=%d state=%d previous=%d expected=%d actual=%d held=%d position=(%g,%g) pointer=(%g,%g)\n",fade,wind,int(seat.state),bool(seat.renderState.prevShown),expected.enabled,seat.renderState.releasePose.enabled,bool(seat.interaction.held),seat.position.x,seat.position.y,pointer.x,pointer.y); return fail("blended release dominant sample"); }
+                for(size_t i=0;i<4;i++) if(std::abs(seat.renderState.releasePose.bands[i].x-expected.bands[i].x)>1e-9 || std::abs(seat.renderState.releasePose.bands[i].y-expected.bands[i].y)>1e-9) return fail("blended release exact calibration");
                 for(int t=0;t<165 && seat.state!=PetState::Perched;++t){seatHost.now+=1./60;seat.tick();}
                 if(seat.state!=PetState::Perched) return fail("blended release reaches perch");
             }

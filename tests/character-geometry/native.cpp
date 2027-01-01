@@ -87,7 +87,7 @@ struct Probe : WinHost {
     // Keep the 30 Hz transition ticks while poses are blending.
     double interval() const {
         const auto& p=app->pet;
-        if(batch && p.state==PetState::Walk && !p.prevShown &&
+        if(batch && p.state==PetState::Walk && !p.renderState.prevShown &&
            std::abs(p.walkElapsed*15-std::round(p.walkElapsed*15))<1e-7)
             return 1./15;
         return 1./30;
@@ -255,11 +255,11 @@ static void dragTest(Probe& h,bool live) {
             inverseSprite(.48,.83,p.spriteXform(),x,y);
             double miss=std::hypot((x-.48)*p.panelW(),(y-.83)*p.panelH());
             if(miss>peak) {peak=miss;frame=i;}
-            angle=std::max(angle,std::abs(p.dragTilt));
+            angle=std::max(angle,std::abs(p.interaction.dragTilt));
         }
         printf("grip width=%d max=%.3f@%d tilt=%.2f\n",width,peak,frame,angle);
         worst=std::max(worst,peak);
-        p.release(1,p.lastPointer);
+        p.release(1,p.interaction.lastPointer);
         for(int i=0;i<100 && p.drop;i++) h.frame(false);
         require(!p.drop,"landing timeout");
     }
@@ -270,11 +270,11 @@ static void dragTest(Probe& h,bool live) {
     for(int i=0;i<20;i++) {
         h.clock+=1./30;
         p.drag({i%2?original.visible.midX():-800.,500});
-        double e=std::hypot(p.held->x-.48*p.panelW(),p.held->y-.83*p.panelH());
+        double e=std::hypot(p.interaction.held->x-.48*p.panelW(),p.interaction.held->y-.83*p.panelH());
         shift=std::max(e,shift);
     }
     printf("DPI transitions=20 max=%.3f\n",shift);
-    p.release(1,p.lastPointer);
+    p.release(1,p.interaction.lastPointer);
     require(shift<.01 && worst<1,"grip drift");
 }
 #include "gait.hpp"
@@ -284,10 +284,10 @@ static void dragTest(Probe& h,bool live) {
 // One final panel commit per step. Position-only microsteps reuse the surface.
 static void submitFrame(Probe& h,int x) {
     auto& p=h.app->pet;
-    if(p.lastDrawnIndex!=p.shownIndex) h.dirty=true;
+    if(p.renderState.lastDrawnIndex!=p.renderState.shownIndex) h.dirty=true;
     if(h.dirty) {
         p.render(h.app->render.canvas);
-        p.lastDrawnIndex=p.shownIndex;
+        p.renderState.lastDrawnIndex=p.renderState.shownIndex;
     }
     int y=desktopYDown(GetSystemMetrics(SM_YVIRTUALSCREEN),GetSystemMetrics(SM_CYVIRTUALSCREEN),p.position.maxY());
     if(h.dirty || h.app->render.panelSurf.x!=x || h.app->render.panelSurf.y!=y)

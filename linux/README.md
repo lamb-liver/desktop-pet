@@ -1,6 +1,6 @@
-# 桌寵 1.0.0 · Linux
+# 桌寵 1.0.1 · Linux
 
-C++17、GTK 3、Cairo、Xlib（EWMH）。版本字串 `1.0.0`。與 macOS 共用 `macos/pack` 與 `macos/Extras`。
+C++17、GTK 3、Cairo、Xlib（EWMH）。版本字串 `1.0.1`。與 macOS 共用 `macos/pack` 與 `macos/Extras`。
 
 程式啟動時執行 `gdk_set_allowed_backends("x11")`，只走 X11。Wayland 工作階段必須提供 XWayland；沒有 XWayland 時無法啟動。原生 Wayland 的窗沿、全螢幕與全域快捷鍵不在支援範圍。
 
@@ -10,12 +10,12 @@ C++17、GTK 3、Cairo、Xlib（EWMH）。版本字串 `1.0.0`。與 macOS 共用
 
 ## 執行與安裝
 
-上方版本號對應本分支原始碼。由[發行頁](https://github.com/lamb-liver/desktop-pet/releases)下載同版 `desktop-pet-linux-1.0.0.tar.gz` 和 `SHA256SUMS.txt`。若 v1.0.0 尚未公開，請使用 Latest 與該版指南。在下載目錄執行：
+上方版本號對應本分支原始碼。由[發行頁](https://github.com/lamb-liver/desktop-pet/releases)下載同版 `desktop-pet-linux-1.0.1.tar.gz` 和 `SHA256SUMS.txt`。若 v1.0.1 尚未公開，請使用 Latest 與該版指南。在下載目錄執行：
 
 ```sh
-grep 'desktop-pet-linux-1.0.0.tar.gz$' SHA256SUMS.txt | sha256sum -c - && \
-  tar -xzf desktop-pet-linux-1.0.0.tar.gz && \
-  cd desktop-pet-linux-1.0.0
+grep 'desktop-pet-linux-1.0.1.tar.gz$' SHA256SUMS.txt | sha256sum -c - && \
+  tar -xzf desktop-pet-linux-1.0.1.tar.gz && \
+  cd desktop-pet-linux-1.0.1
 ```
 
 看到 `OK` 才解壓。保留完整目錄中的 `pack`、`Extras`、`fonts`、執行檔與授權說明。從原始碼建置時則在 `linux/` 目錄執行。兩種方式都可以先確認：
@@ -91,6 +91,13 @@ gcc -O2 -o tests/fakewin tests/fakewin.c -lX11
 bash tests/smoke_x11.sh
 ```
 
+## 開發版行為
+
+- 安靜陪伴仍可點擊。手動或計時穿透會暫停自主動作並隱藏懸停列，可從系統匣選單恢復互動。
+- 省電模式下撫摸的停留時間依實際經過時間計算。連點同一區域時，第三下觸發一次連點回應。
+- 手動電量接受全形數字。只有伺服器確認回滿才會發出滿電通知，手動估算提醒仍可使用。
+- 重新載入台詞失敗會保留目前台詞。角色包內的檔案使用相對路徑，右行起步與收步片段不能循環。缺少 `character.json` 的舊版角色包仍可使用，已提供的檔案須為有效 JSON，大小上限為 20,000 位元組。
+
 ## 操作
 
 在「設定 → 提醒」可新增、暫停、恢復或刪除單筆提醒。手動電量、喝水與休息能同時倒數。每 45 分鐘喝水或每 60 分鐘休息的循環提醒在喚醒、且恢復可顯示時各補一次，再從恢復時間計算下次提醒。遊戲／全螢幕避讓、副螢幕休息或手動收起期間，到期提醒會延後；過期的單次喝水或休息提醒可能略過。同種類且同週期的循環提醒不會重複建立，暫停後可看到剩餘時間。
@@ -115,9 +122,11 @@ HoYoLAB 連動入口在「設定 → 提醒」與「提醒與電量」選單。�
 
 ## 影格包
 
-德蕾琪娜內建；菲歐妮與蕾米埃爾請下載同版 `phoenix-fantasy-1.0.0.zip`、`remielle-shadow-pool-1.0.0.zip`。角色大小 108～216（標準 144）表示相對縮放設定；本體校準不受翅膀或透明留白影響。
+德蕾琪娜內建；菲歐妮與蕾米埃爾請下載同版 `phoenix-fantasy-1.0.1.zip`、`remielle-shadow-pool-1.0.1.zip`。角色大小 108～216（標準 144）表示相對縮放設定；本體校準不受翅膀或透明留白影響。
 
 在「設定 → 角色與台詞」按「匯入角色包 ZIP…」，或把同版 ZIP 拖進設定視窗。驗證成功會直接切換。同 ID 更新需確認，舊包會保留在角色包目錄下的隱藏備份。也可沿用資料夾安裝。
+
+開發版會逐項檢查角色包 ZIP 的 CRC。壓縮檔上限為 128 MiB，最多 8,192 筆，解壓後單檔最多 32 MiB，合計最多 256 MiB。
 
 開發中版本在切換成功時清除上一個角色的落地縮放、拖曳和步態狀態。匯入失敗或取消更新會保留原角色。迎風與放手片段的設定見[角色包格式](../docs/character-pack.md#拖曳與放手開發中)。
 

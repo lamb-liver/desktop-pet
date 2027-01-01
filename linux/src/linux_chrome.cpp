@@ -125,7 +125,7 @@ void LinuxHost::syncChrome() {
     auto overlay = Safety::resolveOverlay(app->pet.lockClickThrough,
                                           app->pet.temporaryUntil && app->pet.host && app->pet.host->unixNow() < *app->pet.temporaryUntil,
                                           false, !app->pet.interactive(), app->pet.hoverChrome, app->pet.interactive(),
-                                          app->pet.held.has_value(), app->pet.menuOpen);
+                                          app->pet.interaction.held.has_value(), app->pet.menuOpen);
     placeChrome(app);
     int hx = 0, hy = 0, hw = Product::kHoverBarWidth, hh = Product::kHoverBarHeight;
     if (app->hover) gtk_window_get_position(GTK_WINDOW(app->hover), &hx, &hy);
@@ -136,10 +136,12 @@ void LinuxHost::syncChrome() {
         gtk_window_get_position(GTK_WINDOW(app->panel), &px, &py);
         gtk_window_get_size(GTK_WINDOW(app->panel), &pw, &ph);
     }
-    bool toward = Product::towardToolbar(c.x, c.y, px + pw / 2.0, app->rootH - py - ph / 2.0, hx, app->rootH - (hy + hh), hx + hw, app->rootH - hy);
+    const bool toward = Product::isInToolbarCorridor(c,
+        {double(px), double(app->rootH - py - ph), double(pw), double(ph)},
+        {double(hx), double(app->rootH - hy - hh), double(hw), double(hh)});
     Product::HoverSample sample;
     sample.now = app->pet.host ? app->pet.host->uptime() : 0;
-    sample.allowed = overlay.showHoverBar && !app->pet.dragged && !app->ownWindowOverlap;
+    sample.allowed = overlay.showHoverBar && !app->pet.interaction.dragged && !app->ownWindowOverlap;
     sample.nearCharacter = near;
     sample.onBar = onBar;
     sample.towardBar = toward;
@@ -169,7 +171,7 @@ void LinuxHost::syncChrome() {
 // Lower only our pet when geometrically overlapping a mapped own normal window.
 static void keepOwnWindowsUsable(LinuxApp* app) {
     bool overlap = false;
-    if (!app->pet.held) {
+    if (!app->pet.interaction.held) {
         // Settings, file picker and reminder dialogs are ordinary GtkWindows,
         // unlike the transparent popup pet, menu and hint. Include transient
         // dialogs too so the sprite cannot cover a confirmation button.
@@ -251,8 +253,8 @@ gboolean onButton(GtkWidget*, GdkEventButton* e, gpointer data) {
     auto* app = static_cast<LinuxApp*>(data);
     Pt p{e->x_root, app->rootH - e->y_root};
     if (e->type == GDK_BUTTON_PRESS && e->button == 1) app->pet.grab(p);
-    else if (e->type == GDK_BUTTON_RELEASE && e->button == 1) app->pet.release(app->pet.pendingClicks, p);
-    else if (e->type == GDK_2BUTTON_PRESS && e->button == 1) app->pet.pendingClicks = 2;
+    else if (e->type == GDK_BUTTON_RELEASE && e->button == 1) app->pet.release(app->pet.interaction.pendingClicks, p);
+    else if (e->type == GDK_2BUTTON_PRESS && e->button == 1) app->pet.interaction.pendingClicks = 2;
     else if (e->type == GDK_BUTTON_PRESS && e->button == 3 && app->menu) {
         openMenu(app, (GdkEvent*)e);
     }
@@ -261,7 +263,7 @@ gboolean onButton(GtkWidget*, GdkEventButton* e, gpointer data) {
 
 gboolean onMotion(GtkWidget*, GdkEventMotion* e, gpointer data) {
     auto* app = static_cast<LinuxApp*>(data);
-    if (app->pet.held) app->pet.drag({e->x_root, app->rootH - e->y_root});
+    if (app->pet.interaction.held) app->pet.drag({e->x_root, app->rootH - e->y_root});
     return TRUE;
 }
 

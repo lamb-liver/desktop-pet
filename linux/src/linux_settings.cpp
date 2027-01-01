@@ -72,14 +72,14 @@ void refreshSettingsStatus(LinuxApp* app) {
             app->pet.deferredWidth.value_or(app->pet.widthPt));
         app->settingsUpdating = false;
     }
-    std::string hoyo = app->pet.hoyolabLinked
+    std::string hoyo = app->pet.hoyolab.linked
         ? "UID " + app->pet.maskedRole() + " · " + zzzServerTitle(app->pet.hoyolabServer) + "\n" + app->pet.hoyolabStatus(false)
         : "未連動 HoYoLAB（手動提醒仍可使用）";
     if (!app->pet.hoyolabLinkStatus.empty()) hoyo += "\n" + app->pet.hoyolabLinkStatus;
     gtk_label_set_text(GTK_LABEL(app->settingsHoyoStatus), hoyo.c_str());
     gtk_button_set_label(GTK_BUTTON(app->settingsHoyoButton),
-        app->pet.hoyolabLinked ? "更改 HoYoLAB 連動…" : "連動 HoYoLAB 即時電量…");
-    gtk_widget_set_sensitive(app->settingsHoyoUnlink, app->pet.hoyolabLinked || !app->pet.hoyolabError.empty() || app->pet.hoyolabLinkPending);
+        app->pet.hoyolab.linked ? "更改 HoYoLAB 連動…" : "連動 HoYoLAB 即時電量…");
+    gtk_widget_set_sensitive(app->settingsHoyoUnlink, app->pet.hoyolab.linked || !app->pet.hoyolab.error.empty() || app->pet.hoyolabLinkPending);
 }
 
 void showSettings(LinuxApp* app) {
@@ -230,7 +230,7 @@ void showSettings(LinuxApp* app) {
     action(character, "重新載入台詞", G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->pet.selectDialogue(false); }));
     action(character, "恢復內建台詞（保留自訂檔）", G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->pet.selectDialogue(true); }));
     GtkWidget* behavior = page("行為");
-    auto lifeNote = Product::lifeAnnotation({app->pet.lifeEnabled, app->pet.lowPower(), app->pet.quiet()});
+    auto lifeNote = Product::lifeAnnotation(app->pet.lifeSources());
     check(behavior, "自主動作", app->pet.lifeEnabled, G_CALLBACK(+[](GtkToggleButton* b, gpointer d) {
         auto* app = static_cast<LinuxApp*>(d);
         app->pet.lifeEnabled = gtk_toggle_button_get_active(b);

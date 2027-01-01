@@ -38,8 +38,31 @@ bool Companion::interactive() const {
 }
 bool Companion::motionReduced() const { return Polish::reduceMotionActive(reduceMotion, systemReduceMotion); }
 bool Companion::canClick() const { return responsive && Polish::quietAllowsUserClick(quiet(), interactive(), passThrough()); }
-bool Companion::canAutonomous() const {
-    return canClick() && Polish::quietAllowsAutonomy(quiet(), interactive(), passThrough(), motionReduced(), lowPower()) && lifeEnabled;
+Product::LifeSources Companion::lifeSources() const {
+    return {lifeEnabled, lowPower(), quiet(), false, motionReduced(), interactive(), responsive,
+            {lockClickThrough, temporaryUntil && host && host->unixNow() < *temporaryUntil, false}};
+}
+
+bool Companion::canAutonomous() const { return Product::effectiveLife(lifeSources()); }
+
+Product::StatusInput Companion::statusInput(double now) const {
+    Product::StatusInput in;
+    in.modeTitle = mode == CompanionMode::Stay ? "原地陪伴" : quiet() ? "安靜陪伴" : "自由活動";
+    in.screenName = screen.name.empty() ? "主螢幕" : screen.name;
+    in.hiddenManual = snoozeUntil && *snoozeUntil > now;
+    if (in.hiddenManual && *snoozeUntil - now < 86400 * 30)
+        in.hideMinutesLeft = int(std::ceil((*snoozeUntil - now) / 60));
+    in.hiddenByAvoidance = (shielded.value_or(false) || refuge) && !in.hiddenManual;
+    in.pass = {lockClickThrough, temporaryUntil && *temporaryUntil > now, false};
+    if (in.pass.timed)
+        in.passMinutesLeft = int(std::ceil(std::min(*temporaryUntil - now, 86400.0 * 30) / 60));
+    in.quiet = quiet();
+    in.powerPaused = lowPower();
+    in.originalScreenMissing = in.onMainAfterFallback = originalScreenMissing;
+    in.perched = seat.has_value();
+    in.stayOnSill = stayOnSill;
+    if (queuedAction) in.queuedAction = "收步後" + *queuedAction;
+    return in;
 }
 bool Companion::lowPower() const { return batterySaver && onBatteryPower; }
 
@@ -82,9 +105,10 @@ double Companion::strideSpeed() const {
 }
 
 void Companion::setSample(const ClipHandle& clip, int index, bool flip) {
-    shown = clip;
-    shownIndex = std::max(0, std::min(clip->spec.frames - 1, index));
-    shownFlip = flip;
+    if (!clip) return;
+    renderState.shown = clip;
+    renderState.shownIndex = std::max(0, std::min(clip->spec.frames - 1, index));
+    renderState.shownFlip = flip;
 }
 
 void Companion::enterState(PetState next, const std::string& clip, double now, int firstFrame, bool plannedStop) {
@@ -97,6 +121,7 @@ void Companion::enterState(PetState next, const std::string& clip, double now, i
     const auto& asset = playback.id;
     const bool flip = playback.flip;
     auto cHandle = pack.acquire(asset);
+    if (!cHandle || cHandle->spec.frames <= 0) return;
     const auto& c = *cHandle;
     if (c.spec.id != asset) {
         if (!refuge) dropToFloor(now);
@@ -104,10 +129,10 @@ void Companion::enterState(PetState next, const std::string& clip, double now, i
         return;
     }
     if (next == PetState::Action && clip == "stretch") stretchGuardUntil = now + .30;
-    strokes.interrupt();
+    interaction.strokes.interrupt();
     int target = std::min(c.spec.frames - 1, std::max(0, firstFrame));
     bool instant = next == PetState::Landing || (state == PetState::Falling && next == PetState::Landing);
-    std::string prevClip = shown ? shown->spec.id : "";
+    std::string prevClip = renderState.shown ? renderState.shown->spec.id : "";
     // Sample the outgoing silhouette once per transition, independent of the
     // number of candidate frames. Reuse the winning score for the blend.
     std::vector<uint8_t> source;
@@ -120,7 +145,7 @@ void Companion::enterState(PetState next, const std::string& clip, double now, i
             for (int x = 0; x < c.spec.maskWidth; x += 4) {
                 double nx = (x + 0.5) / c.spec.maskWidth;
                 double ny = 1.0 - (y + 0.5) / c.spec.maskHeight;
-                bool a = first ? shown->alpha(shownIndex, nx, ny, shownFlip) > 0.1 : source[index];
+                bool a = first ? renderState.shown->alpha(renderState.shownIndex, nx, ny, renderState.shownFlip) > 0.1 : source[index];
                 if (first && cacheSource) source.push_back(a);
                 different += a != (c.alpha(frame, nx, ny, flip) > 0.1);
                 ++index;
@@ -138,16 +163,16 @@ void Companion::enterState(PetState next, const std::string& clip, double now, i
         return best;
     };
     // Returning to a loop should resume near the pose we left, not snap to frame 0.
-    if ((next == PetState::Idle || next == PetState::Perched) && firstFrame == 0 && shown && c.spec.loop &&
-        shown->spec.id != c.spec.id && !shown->mask.empty() && !c.mask.empty()) {
+    if ((next == PetState::Idle || next == PetState::Perched) && firstFrame == 0 && renderState.shown && c.spec.loop &&
+        renderState.shown->spec.id != c.spec.id && !renderState.shown->mask.empty() && !c.mask.empty()) {
         target = closestFrame(0, c.spec.frames - 1, 1);
     }
     // Only interruptions may skip part of the planned braking distance.
     if (next == PetState::StopWalk && plannedStop) {
         target = 0;
     } else if (next == PetState::StopWalk && firstFrame == 0 && state == PetState::Walk &&
-        shown && contactClock()) {
-        const auto brake = Gait::brake(*contactClock(), shownIndex, facingLeft, deferredWalk.has_value());
+        renderState.shown && contactClock()) {
+        const auto brake = Gait::brake(*contactClock(), renderState.shownIndex, facingLeft, deferredWalk.has_value());
         target = brake.pose;
         if (brake.align) {
             double x = std::round(position.x) + (facingLeft ? -1 : 1) *
@@ -155,47 +180,47 @@ void Companion::enterState(PetState next, const std::string& clip, double now, i
             position.x = clampd(x,screen.visible.minX(),screen.visible.maxX()-panelW());
             if (host) host->place(position);
         }
-    } else if (next == PetState::StopWalk && firstFrame == 0 && shown && !shown->mask.empty() && !c.mask.empty()) {
-        bool early = state == PetState::StartWalk && shownIndex < 8;
+    } else if (next == PetState::StopWalk && firstFrame == 0 && renderState.shown && !renderState.shown->mask.empty() && !c.mask.empty()) {
+        bool early = state == PetState::StartWalk && renderState.shownIndex < 8;
         int lo = early ? 10 : 0;
         int hi = std::min(c.spec.frames - 1, early ? 17 : 9);
         if (lo <= hi) target = closestFrame(lo, hi, 1);
     }
-    bool blend = shown && Polish::allowCrossfade(shownFlip, flip, prevClip, asset, instant, motionReduced());
+    bool blend = renderState.shown && Polish::allowCrossfade(renderState.shownFlip, flip, prevClip, asset, instant, motionReduced());
     if (blend) {
-        prevShown = shown;
-        prevIndex = shownIndex;
-        prevFlip = shownFlip;
-        crossfade = 0;
-        crossfadeElapsed = 0;
+        renderState.prevShown = renderState.shown;
+        renderState.prevIndex = renderState.shownIndex;
+        renderState.prevFlip = renderState.shownFlip;
+        renderState.crossfade = 0;
+        renderState.crossfadeElapsed = 0;
         bool gait = next == PetState::Walk || next == PetState::StopWalk || next == PetState::StartWalk;
         double poseDiff = 0;
-        if (shown && !shown->mask.empty() && !c.mask.empty())
+        if (renderState.shown && !renderState.shown->mask.empty() && !c.mask.empty())
             poseDiff = bestDiff ? *bestDiff : difference(target);
         bool large = Polish::largePoseChange(prevClip, asset) || Polish::dissimilarPose(poseDiff);
-        crossfadeDuration = motionReduced() ? 0 : crossfadeSeconds(false, gait, large);
+        renderState.crossfadeDuration = motionReduced() ? 0 : crossfadeSeconds(false, gait, large);
     } else {
-        prevShown = nullptr;
-        crossfade = 1;
-        crossfadeElapsed = crossfadeDuration;
+        renderState.prevShown = nullptr;
+        renderState.crossfade = 1;
+        renderState.crossfadeElapsed = renderState.crossfadeDuration;
     }
-    releaseBridge.reset();
-    releaseBridgeClip.reset();
-    releasePose={};
-    if (shown && heldClip(shown->spec.id)) {
-        if (next == PetState::SitDown && pack.hasClip("settle")) releaseBridge = "settle";
+    renderState.releaseBridge.reset();
+    renderState.releaseBridgeClip.reset();
+    renderState.releasePose={};
+    if (renderState.shown && heldClip(renderState.shown->spec.id)) {
+        if (next == PetState::SitDown && pack.hasClip("settle")) renderState.releaseBridge = "settle";
         if (next == PetState::Falling && drop && drop->cause == DropCause::Release) {
             auto curve = Polish::landingCurve(drop->height, drop->topSpeed, bodyScale());
-            if (curve.flightBlend >= 0.55 && pack.hasClip("flight")) releaseBridge = "flight";
+            if (curve.flightBlend >= 0.55 && pack.hasClip("flight")) renderState.releaseBridge = "flight";
         }
     }
-    if(releaseBridge=="settle" && !motionReduced() && shown && !shownFlip)
-        releasePose=pack.releasePoseFor(shown->spec.id,shownIndex);
-    if (releaseBridge=="flight" && !motionReduced() && shown && !shownFlip)
-        releaseBridgeClip=pack.flightBridgeFor(shown->spec.id,shownIndex);
-    if (releaseBridge) {
-        prevShown = nullptr;
-        crossfade = 1;
+    if(renderState.releaseBridge=="settle" && !motionReduced() && renderState.shown && !renderState.shownFlip)
+        renderState.releasePose=pack.releasePoseFor(renderState.shown->spec.id,renderState.shownIndex);
+    if (renderState.releaseBridge=="flight" && !motionReduced() && renderState.shown && !renderState.shownFlip)
+        renderState.releaseBridgeClip=pack.flightBridgeFor(renderState.shown->spec.id,renderState.shownIndex);
+    if (renderState.releaseBridge) {
+        renderState.prevShown = nullptr;
+        renderState.crossfade = 1;
     }
     state = next;
     activeClipID = clip;
@@ -204,10 +229,10 @@ void Companion::enterState(PetState next, const std::string& clip, double now, i
     phaseOffset = target;
     frameIndex = phaseOffset;
     pack.setActiveClip(asset);
-    if (releaseBridge) {
-        auto trHandle = releaseBridgeClip ? releaseBridgeClip : pack.acquire(*releaseBridge);
+    if (renderState.releaseBridge) {
+        auto trHandle = renderState.releaseBridgeClip ? renderState.releaseBridgeClip : pack.acquire(*renderState.releaseBridge);
         const auto& tr = *trHandle;
-        if (tr.spec.id == *releaseBridge) setSample(trHandle, 0, false);
+        if (tr.spec.id == *renderState.releaseBridge) setSample(trHandle, 0, false);
         else setSample(cHandle, target, flip);
     } else setSample(cHandle, target, flip);
     if (host) host->requestRedraw();
@@ -240,7 +265,7 @@ void Companion::start(double now) {
     host->place(position);
     host->setVisible(true);
     if (originalScreenMissing) host->showHint(Product::missingScreenMessage(), "info", 5, false, 1);
-    if (hoyolabLinked) refreshHoYoLAB(true);
+    if (hoyolab.linked) refreshHoYoLAB(true);
 }
 
 void Companion::maybeShowIntro(double now) {

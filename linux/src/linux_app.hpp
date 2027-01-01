@@ -21,6 +21,7 @@
 #include <string>
 #include <vector>
 #include "../../shared/companion.hpp"
+#include "../../shared/panel_frame.hpp"
 #include "../../shared/note_requests.hpp"
 #include "../../shared/draw.hpp"
 #include "../../shared/product.hpp"

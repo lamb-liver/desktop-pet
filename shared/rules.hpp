@@ -119,13 +119,13 @@ struct TapRepeat {
         last = -std::numeric_limits<double>::infinity();
     }
     bool note(const std::string& next, double now) {
-        if (count > 0 && next == zone && now - last <= kRepeatTapWindow) ++count;
+        if (count > 0 && next == zone && now >= last && now - last <= kRepeatTapWindow) ++count;
         else {
             zone = next;
             count = 1;
         }
         last = now;
-        return count >= kRepeatTapCount;
+        return count == kRepeatTapCount;
     }
 };
 

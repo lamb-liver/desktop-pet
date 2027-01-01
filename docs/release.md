@@ -14,13 +14,13 @@
 
 CI 的 `preflight` 先執行 `python3 .github/scripts/release_bundle.py check-version` 核對版本、標籤與角色登錄，並執行素材稽核、封裝測試與幾何測試。建置工作沿用它輸出的版本。平台封裝腳本向 `release_bundle.py artifact` 取得檔名。唯讀的 `release-candidate` 僅下載 `desktop-pet-*`，驗證封包並在複製時計算 SHA-256。標籤的 `release` 工作會重新驗證並用 `cmp` 核對清單，通過後才建立草稿。
 
-### v1.0.0 候選成果清單
+### v1.0.1 候選成果清單
 
-- `DesktopPet-macOS-arm64-1.0.0.zip`
-- `DesktopPet-windows-1.0.0.zip`
-- `desktop-pet-linux-1.0.0.tar.gz`
-- `phoenix-fantasy-1.0.0.zip`
-- `remielle-shadow-pool-1.0.0.zip`
+- `DesktopPet-macOS-arm64-1.0.1.zip`
+- `DesktopPet-windows-1.0.1.zip`
+- `desktop-pet-linux-1.0.1.tar.gz`
+- `phoenix-fantasy-1.0.1.zip`
+- `remielle-shadow-pool-1.0.1.zip`
 - `SHA256SUMS.txt`（以上五個同提交、同版本成品的 SHA-256）
 
 德蕾琪娜已內建，不另發 ZIP。從倉庫根目錄執行 `python3 .github/scripts/release_bundle.py pack <輸出目錄>` 會打包所有登錄角色，可用 `--role <角色 ID>` 單獨建立已登錄角色 ZIP；應用程式發行版號取自 `shared/version.hpp`，不需改每個角色的 CI 命令。角色 ZIP 只含渲染影格、遮罩、必要 metadata 與 README/NOTICE，不包含來源模型／貼圖／動作工程。以實際成品跑匯入、同 ID 更新、取消、失敗回退及跨角色切換。新角色應提供自身校準與配布說明，不在發行流程寫死角色專屬命令。`python3 tools/character-export/audit_effective_pack.py` 驗證實際引用圖、遮罩、同名／未引用素材與校準 digest；未通過不進發行草稿。
