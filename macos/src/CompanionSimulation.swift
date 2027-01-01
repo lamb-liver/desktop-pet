@@ -730,6 +730,7 @@ extension Companion3D {
             case .lifeAction:
                 nextLifeAt = now + PetRuntime.random(18...38)
                 let pick = nextLifeAction(at: input.date)
+                guard pick != "idle" else { continue }
                 facingLeft = false
                 enterState(.action, clip: pick, now: now, autonomous:true)
                 return

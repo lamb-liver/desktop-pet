@@ -1,5 +1,4 @@
 import AppKit
-import Accelerate
 import QuartzCore
 
 // A single index identifies the displayed PNG and its alpha plane. Keeping the
@@ -88,11 +87,11 @@ extension Companion3D: PetViewOwner {
 }
 
 final class Pet3DView: NSView {
-    var currentImage: NSImage? { didSet { invalidateFrame() } }
+    var currentImage: NSImage? { didSet { if oldValue !== currentImage { invalidateFrame() } } }
     var releasePose: ReleasePoseOffset? { didSet { invalidateFrame() } }
     var releaseStrength: Double = 0 { didSet { if oldValue != releaseStrength { invalidateFrame() } } }
-    var prevImage: NSImage?
-    var prevFlipX = false
+    var prevImage: NSImage? { didSet { if oldValue !== prevImage { invalidateFrame() } } }
+    var prevFlipX = false { didSet { if oldValue != prevFlipX { invalidateFrame() } } }
     var crossfadeAlpha: CGFloat = 1.0 { didSet { if abs(oldValue - crossfadeAlpha) > 0.005 { invalidateFrame() } } }
     var sillGuide: CGRect? { didSet { if oldValue != sillGuide { invalidateFrame() } } }
     var insideShelf = false { didSet { if oldValue != insideShelf { invalidateFrame() } } }
@@ -100,10 +99,10 @@ final class Pet3DView: NSView {
     // Feedback is drawn in the same panel and never expands the hit mask.
     var emote: EmoteParticle? { didSet { invalidateFrame() } }
     var shadowYFrac: CGFloat { companion?.shadowAnchor(flipped: flipX).y ?? 0.032 }
-    var squashX: CGFloat = 1
-    var squashY: CGFloat = 1
-    var shadowWidthScale: CGFloat = 1
-    var shadowHeightScale: CGFloat = 1
+    var squashX: CGFloat = 1 { didSet { if oldValue != squashX { invalidateFrame() } } }
+    var squashY: CGFloat = 1 { didSet { if oldValue != squashY { invalidateFrame() } } }
+    var shadowWidthScale: CGFloat = 1 { didSet { if oldValue != shadowWidthScale { invalidateFrame() } } }
+    var shadowHeightScale: CGFloat = 1 { didSet { if oldValue != shadowHeightScale { invalidateFrame() } } }
     var shadowXFrac: CGFloat { companion?.shadowAnchor(flipped: flipX).x ?? 0.5 }
     var shadowBodyWidth: CGFloat { companion?.shadowBodySize?.width ?? bounds.width }
     var shadowBodyHeight: CGFloat { companion?.shadowBodySize?.height ?? bounds.height }
@@ -112,8 +111,7 @@ final class Pet3DView: NSView {
         guard let clearance = owner.shadowClearance else { return 0.82 }
         let pose = contactShadowPose(clearance: Double(clearance), panelH: Double(shadowBodyHeight),
                                      motion: owner.walkSpeed, squashY: Double(squashY),
-                                     seated: owner.shadowSeated)
-        if owner.dragged { return CGFloat(pose.alpha) * max(0, 1 - clearance / 36.0) / max(0.05, 1 - min(1, clearance / max(40, shadowBodyHeight * 0.65))) }
+                                     seated: owner.shadowSeated, dragged: owner.dragged)
         return CGFloat(pose.alpha)
     }
 
@@ -217,16 +215,11 @@ final class Pet3DView: NSView {
 
     func visibleAlpha(at point: CGPoint) -> CGFloat {
         guard let sample, bounds.contains(point), bounds.width > 0, bounds.height > 0 else { return 0 }
-        var xf = SpriteXform()
-        xf.scaleX = Double(squashX)
-        xf.scaleY = Double(squashY)
-        xf.tiltDeg = Double(dragTiltDeg)
-        xf.pivotY = Double(shadowYFrac)
-        xf.grip = grip
-        if xf.grip != nil { xf.aspect = bounds.width / bounds.height }
-        var mapped = inverseSprite(nx: Double((point.x - bounds.minX)/bounds.width),
-                                   ny: Double((point.y - bounds.minY)/bounds.height), xf: xf)
-        if let releasePose, releaseStrength>0 { mapped=releasePose.inverse(mapped.0,mapped.1,releaseStrength) }
+        let point = CGPoint(x: (point.x - bounds.minX) / bounds.width,
+                            y: (point.y - bounds.minY) / bounds.height)
+        let mappedPoint = poseTransform.inverse(normalized: point, in: bounds.size)
+        var mapped = (Double(mappedPoint.x), Double(mappedPoint.y))
+        if let releasePose, shouldWarpRelease { mapped = releasePose.inverse(mapped.0, mapped.1, releaseStrength) }
         if mapped.0 < 0 || mapped.1 < 0 || mapped.0 >= 1 || mapped.1 >= 1 { return 0 }
         let x = CGFloat(mapped.0), y = CGFloat(mapped.1)
         let weight = blend
@@ -262,9 +255,14 @@ final class Pet3DView: NSView {
         return (sample, pack)
     }
 
-    private var hasPoseTransform: Bool {
-        abs(dragTiltDeg) > 0.05 || abs(squashX - 1) > 0.002 || abs(squashY - 1) > 0.002
+    private var poseTransform: SpriteXform {
+        SpriteXform(scaleX: Double(squashX), scaleY: Double(squashY),
+                    tiltDeg: Double(dragTiltDeg), pivotX: 0.5, pivotY: Double(shadowYFrac),
+                    grip: grip, aspect: bounds.height > 0 ? bounds.width / bounds.height : 1)
     }
+
+    private var hasPoseTransform: Bool { poseTransform.active }
+    private var shouldWarpRelease: Bool { releaseStrength > 0 && blend == 1 && !flipX }
 
     func invalidateFrame() {
         if let canvas { canvas.needsDisplay = true }
@@ -347,9 +345,10 @@ final class Pet3DView: NSView {
     }
 
     private func imageForDisplay(_ input: NSImage) -> FrameStore.FilteredImage {
+        let matchingSample = [sample, previousSample].compactMap { $0 }.first { $0.clip.images[$0.index] === input }
         // Preserve the original 1× idle downsampling before cropping.
         if companion?.viewPack?.hasPoses == true,
-           let spec = sample?.clip.spec, spec.id == "idle",
+           let spec = matchingSample?.clip.spec, spec.id == "idle",
            spec.frames <= 96, bounds.width * 2 <= CGFloat(spec.width),
            window?.backingScaleFactor == 1, prevImage == nil {
             let w = Int(bounds.width), h = Int(bounds.height)
@@ -364,7 +363,7 @@ final class Pet3DView: NSView {
             let output = NSImage(cgImage: scaled, size: bounds.size)
             return (output, 0)
         }
-        guard let spec = sample?.clip.spec, spec.width > 0 else { return (input, 0) }
+        guard let spec = matchingSample?.clip.spec, spec.width > 0 else { return (input, 0) }
         let ratio = bounds.width * 2 / CGFloat(spec.width)
         guard ratio > 1 else { return (input, 0) }
         let divisor:Int32 = ratio < 7.0/6 ? 14 : (ratio < 17.0/12 ? 9 : 7)
@@ -372,67 +371,19 @@ final class Pet3DView: NSView {
         let geometry = FrameStore.FilterGeometry(size: bounds.size,
             backingScale: window?.backingScaleFactor ?? 1, divisor: divisor)
         if let ready = blendStore?.filtered(input, geometry: geometry) { return ready }
-        if canvas == nil {
+        let crop = canvas != nil && window?.backingScaleFactor == 2 && !hasPoseTransform && ratio >= 1.25
+        let regularCache = !crop && blendStore == nil
+        if regularCache {
             prepareDetail(divisor)
+            detail.totalCostLimit = canvas == nil ? 36 * 1024 * 1024 : 8 * 1024 * 1024
             if let ready = detail.object(forKey: input) { return (ready, 0) }
         }
         guard let source = sourceImage(input) else { return (input, 0) }
-        let w = source.width, h = source.height, row = 4*w
-        guard w == spec.width, h == spec.height else { return (input, 0) }
-        let flags = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
-        func context() -> CGContext? {
-            CGContext(data:nil,width:w,height:h,bitsPerComponent:8,bytesPerRow:row,
-                      space:Self.sRGBSpace,bitmapInfo:flags)
-        }
-        guard let a = context(), let b = context(), let src = a.data, let dst = b.data else { return (input, 0) }
-        a.draw(source,in:CGRect(x:0,y:0,width:w,height:h))
-        var from = vImage_Buffer(data:src,height:UInt(h),width:UInt(w),rowBytes:row)
-        var to = vImage_Buffer(data:dst,height:UInt(h),width:UInt(w),rowBytes:row)
-        let kernel: [Int16] = [0,-1,0,-1,Int16(divisor+4),-1,0,-1,0]
-        guard vImageConvolve_ARGB8888(&from,&to,nil,0,0,kernel,3,3,divisor,nil,vImage_Flags(kvImageEdgeExtend)) == kvImageNoError else { return (input, 0) }
-        // A/R/G/B bytes. Never convolve colour against transparent pixels.
-        // Limit edge contrast to avoid bright fringes on hair, hands and trim.
-        let before = src.assumingMemoryBound(to:UInt8.self)
-        let after = dst.assumingMemoryBound(to:UInt8.self)
-        for y in 0..<h {
-            let rowBase = y * row
-            let edgeRow = y == 0 || y == h - 1
-            for x in 0..<w {
-                let offset = rowBase + x * 4
-                let aVal = before[offset]
-                if aVal == 0 {
-                    after[offset] = 0; after[offset+1] = 0; after[offset+2] = 0; after[offset+3] = 0
-                    continue
-                }
-                if aVal != 255 || edgeRow || x == 0 || x == w - 1 ||
-                    before[offset - row] != 255 || before[offset + row] != 255 ||
-                    before[offset - 4] != 255 || before[offset + 4] != 255 {
-                    after[offset] = aVal
-                    after[offset+1] = before[offset+1]
-                    after[offset+2] = before[offset+2]
-                    after[offset+3] = before[offset+3]
-                } else {
-                    after[offset] = 255
-                    let c1 = Int(before[offset+1]); after[offset+1] = UInt8(max(c1 - 20, min(c1 + 20, Int(after[offset+1]))))
-                    let c2 = Int(before[offset+2]); after[offset+2] = UInt8(max(c2 - 20, min(c2 + 20, Int(after[offset+2]))))
-                    let c3 = Int(before[offset+3]); after[offset+3] = UInt8(max(c3 - 20, min(c3 + 20, Int(after[offset+3]))))
-                }
-            }
-        }
-        // At 1.25× and 1.5×, eight native columns map to whole pixels
-        // on Retina. Keep the full source for high-quality downsampling.
-        let output: FrameStore.FilteredImage
-        if canvas != nil, w == spec.width, h == spec.height, window?.backingScaleFactor == 2, !hasPoseTransform,
-           ratio >= 1.25,
-           let cropped = FrameStore.insetImage(b) {
-            let inset = CGFloat(w - cropped.width) * bounds.width / CGFloat(2 * w)
-            output = (NSImage(cgImage: cropped, size: .zero), inset)
-        } else {
-            guard let filtered = b.makeImage() else { return (input, 0) }
-            output = (NSImage(cgImage: filtered, size: input.size), 0)
-        }
+        let output = FrameFilter.sharpen(input, source: source, expected: (spec.width,spec.height),
+                                         size: bounds.size, divisor: divisor, crop: crop)
+        let row = source.width * 4, h = source.height
         blendStore?.remember(input, geometry: geometry, filtered: output, cost: row * h)
-        if canvas == nil { detail.setObject(output.image, forKey: input, cost: row*h) }
+        if regularCache { detail.setObject(output.image, forKey: input, cost: row*h) }
         return output
     }
 
@@ -468,15 +419,7 @@ final class Pet3DView: NSView {
         drawContactShadow()
         NSGraphicsContext.current?.imageInterpolation = .high
         if hasPoseTransform {
-            let pivot = NSPoint(x: bounds.midX, y: bounds.height * shadowYFrac)
-            let pose = NSAffineTransform()
-            let anchor = grip.map { NSPoint(x: $0.x * bounds.width, y: $0.y * bounds.height) } ?? pivot
-            pose.translateX(by: anchor.x, yBy: anchor.y)
-            if abs(dragTiltDeg) > 0.05 { pose.rotate(byDegrees: dragTiltDeg) }
-            pose.translateX(by: pivot.x - anchor.x, yBy: pivot.y - anchor.y)
-            pose.scaleX(by: squashX, yBy: squashY)
-            pose.translateX(by: -pivot.x, yBy: -pivot.y)
-            pose.concat()
+            NSGraphicsContext.current?.cgContext.concatenate(poseTransform.matrix(in: bounds.size))
         }
         if let prev = prevImage, blend < 1 {
             let a = blend
@@ -487,7 +430,7 @@ final class Pet3DView: NSView {
             drawFramed(prev, flipped:prevFlipX, alpha:1-a)
             drawFramed(img, flipped:flipX, alpha:a, operation:.plusLighter)
             cg?.endTransparencyLayer()
-        } else if let releasePose, releaseStrength>0, !flipX,
+        } else if let releasePose, shouldWarpRelease,
                   let warped=releasePose.warped(img,strength:releaseStrength) {
             warped.draw(in:bounds,from:.zero,operation:.sourceOver,fraction:1)
         } else {

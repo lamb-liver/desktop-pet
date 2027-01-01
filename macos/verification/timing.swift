@@ -114,6 +114,37 @@ func verifyDragSwayAndInverseMask() {
         check(scheduler.pick(rnd01:0, hour:12, contacts:0, stretch:false, poses:false, idleAway:0,
                              available:{ $0 == "boot" }) == "boot", "shoe action without held or nuzzle")
     }
+    do {
+        var motion = DragSway()
+        motion.grip = anchor
+        motion.advance(vx: 900, dt: 1.0/60.0, held: true, freedom: 1)
+        let angle = motion.angle
+        check(abs(angle) > 0.1, "nonzero pendulum pose before handoff")
+        motion.grip = nil
+        check(motion.angle == angle, "pendulum-to-spring handoff retains angle")
+        motion.advance(vx: 0, dt: 0, held: false, freedom: 1)
+        check(motion.angle == angle, "zero-time handoff cannot snap")
+        motion.grip = anchor
+        check(motion.angle == angle, "spring-to-pendulum keeps current angle")
+        var delay = TurnDelay()
+        delay.start()
+        delay.cancel()
+        check(!delay.advance(0.22), "cancelled turn is not completed")
+        delay.start()
+        check(delay.advance(0.22) && !delay.advance(0.22), "turn completion is delivered exactly once")
+        var scheduler = BehaviorScheduler()
+        scheduler.remember(.look)
+        check(scheduler.pick(rnd01: 0, hour: 14, contacts: 0, stretch: false, poses: false, idleAway: 0) == "tuck",
+              "zero random sample skips zero-weight look")
+        scheduler.remember(.look)
+        check(scheduler.pick(rnd01: 0, hour: 14, contacts: 0, stretch: false, poses: false, idleAway: 0,
+                             available: { $0 == "stretch" }) == "idle", "unavailable or disabled fallback stays idle")
+        var watcher = GlanceWatch()
+        _ = watcher.allowFollow(near: true, cursorMoved: true, dt: 2.1)
+        let initial = watcher.cooldown
+        _ = watcher.allowFollow(near: true, cursorMoved: true, dt: 0.1)
+        check(abs(watcher.cooldown - (initial - 0.1)) < 1e-9, "glance consumes elapsed time once")
+    }
     print("PASS suspended grip, reversal, timing, inverse mask and release")
 }
 
@@ -599,3 +630,30 @@ verifyCursorSamplerAndSnapshot()
 verifyTickInputLifecycle()
 verifySimulationCorePlans()
 verifyDesktopMotionContracts()
+
+func verifySharedMotionVectors() throws {
+    struct Walk: Decodable { let elapsed, remaining, expected: Double }
+    struct Sway: Decodable { let vx, dt, freedom, angle: Double; let held: Bool }
+    struct Scheduler: Decodable { let rnd: Double; let stretch: Bool; let available: [String]; let remember, expected: String }
+    struct Vectors: Decodable { let walk: [Walk]; let sway: [Sway]; let scheduler: [Scheduler] }
+    let file = PetRuntime.resources!.deletingLastPathComponent().appendingPathComponent("shared/tests/motion_vectors.json")
+    let vectors = try JSONDecoder().decode(Vectors.self, from: Data(contentsOf: file))
+    for item in vectors.walk {
+        check(abs(walkEaseFactor(elapsed: item.elapsed, remaining: item.remaining) - item.expected) < 1e-9, "shared walk")
+    }
+    var sway = DragSway()
+    sway.grip = CGPoint(x: 0.514, y: 0.618)
+    for step in vectors.sway {
+        sway.advance(vx: step.vx, dt: step.dt, held: step.held, freedom: step.freedom)
+        check(abs(sway.angle - step.angle) < 1e-9, "shared pendulum vector")
+    }
+    for step in vectors.scheduler {
+        var scheduler = BehaviorScheduler()
+        if !step.remember.isEmpty { scheduler.remember(step.remember) }
+        check(scheduler.pick(rnd01: step.rnd, hour: 14, contacts: 0, stretch: step.stretch,
+                              poses: false, idleAway: 0, available: { step.available.contains($0) }) == step.expected,
+              "shared scheduler vector")
+    }
+    print("PASS shared motion vectors (walk, pendulum, scheduler)")
+}
+try verifySharedMotionVectors()
