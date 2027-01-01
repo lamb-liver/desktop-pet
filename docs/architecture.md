@@ -58,21 +58,31 @@
 
 | 檔案 | 職責 |
 | --- | --- |
-| `macos/src/Rules.swift` | 與 `rules.hpp` 對齊的純規則 |
+| `macos/src/Rules.swift`、`DayClock.swift`、`DialogueParser.swift`、`DialogueStore.swift`、`LinePicker.swift`、`BubbleLayout.swift` | 連點與抓取事件、時段、台詞欄位驗證與分層、抽選冷卻及氣泡定位 |
+| `macos/src/VisibilityRules.swift`、`StatusPresentation.swift`、`HoverBar.swift` | 共用穿透來源與暫停原因、狀態文案及懸停階段 |
+| `macos/src/TransitionRules.swift`、`LandingRules.swift`、`InteractionRules.swift`、`TimingRules.swift`、`ReminderRules.swift`、`EnergyRules.swift` | 動作轉場、落地、指令優先權、時間上限、提醒與電量規則 |
 | `macos/src/pet-main.swift` | `Companion3D` 儲存狀態、AppKit delegate 與恢復入口 |
-| `macos/src/CompanionStartup.swift`、`CompanionPreferences.swift` | 啟動順序與既有偏好載入 |
-| `macos/src/CompanionPack.swift` | 角色選擇、驗證與安裝套用 |
-| `macos/src/CompanionSimulation.swift` | tick、播放、狀態機 |
+| `macos/src/CompanionStartup.swift`、`CompanionPreferences.swift` | 啟動旗標、載入／就緒／終止生命週期、主執行緒通知與既有偏好 |
+| `macos/src/CompanionPack.swift` | 角色選擇、背景驗證結果、主執行緒安裝套用與過期任務隔離 |
+| `macos/src/CompanionSimulation.swift` | tick 編排、輸入與播放、執行行為意圖 |
+| `macos/src/CompanionSimulationCore.swift` | 輸入快照、邏輯／素材 ClipID、狀態與移動資料、純轉場計畫、動畫取樣與呈現 |
+| `macos/src/DesktopMotion.swift` | 位移、風向反應、落地／跳躍與社交值型別 |
 | `macos/src/CompanionGrab.swift` | 抓放、摸頭、步態 |
 | `macos/src/CompanionChrome.swift` | 懸停列、氣泡、狀態列圖示 |
 | `macos/src/CompanionReminders.swift` | 本機提醒 |
 | `macos/src/CompanionEnergyLink.swift` | HoYoLAB 排程 |
 | `macos/src/CompanionCommands.swift` | 選單命令、計時器、寬度 |
-| `macos/src/CompanionActivity.swift` | 前景規則與避讓 |
-| `macos/src/PetPack.swift`、`FrameStore.swift` | 影格包 |
+| `macos/src/CompanionActivity.swift` | 前景規則與避讓套用 |
+| `macos/src/DesktopMonitor.swift`、`DisplayRouting.swift` | 掃描代際、App 分類快取、螢幕幾何與保護決策 |
+| `macos/src/PetPack.swift`、`PackLoader.swift`、`CharacterProfile.swift`、`PackReader.swift` | 查詢入口、載入流程、角色清單與載入共用的資料解析、受限讀檔與影格驗證 |
+| `macos/src/ExtrasOverlay.swift`、`ClipLibrary.swift`、`Calibrations.swift`、`ClipCache.swift` | 合併有效片段、核對來源摘要、驗證放開姿勢／飛行／步態與快取已解碼片段 |
+| `macos/src/FrameStore.swift`、`FrameCache.swift`、`BlendCache.swift`、`FrameImageCache.swift`、`FrameDecoder.swift`、`AlphaTrim.swift`、`FrameFilter.swift` | 獨立影格／淡化端點／篩選像素預算，完整鍵值與像素格式 |
+| `macos/src/MotionMath.swift`、`Locomotion.swift`、`PoseEffects.swift`、`SpriteTransform.swift`、`Behavior.swift`、`Attention.swift` | 純動作數學、位移、擺動交接、繪製與命中變換、自發行為規則與注意力；與 C++ 共用動作測試向量 |
 | `macos/src/PetIcons.swift` | 向量圖示 |
-| `macos/src/PetChrome.swift` | 懸停列與提示膠囊 |
-| `macos/src/Pet3DView.swift` | 角色繪製 |
+| `macos/src/PetChromePanel.swift`、`PetHoverBarView.swift`、`PetHintView.swift`、`WidthControl.swift` | 視窗、工具列、提示膠囊與尺寸控制；狀態下傳、事件上送 |
+| `macos/src/LocalReminder.swift`、`ReminderStore.swift`、`ReminderPresenter.swift`、`ManualEnergyInput.swift` | 提醒資料、舊版鏡像與不可讀備份、呈現和手動輸入 |
+| `macos/src/EnergySession.swift`、`HoYoLAB.swift`、`HoYoLABLinkForm.swift` | 帳號與同步協調、獨立憑證／快取／通知／文案、可注入請求、單次 modal |
+| `macos/src/Pet3DView.swift`、`OverlayRenderer.swift` | 角色 RenderState、畫面批次更新、獨立陰影／表情／導引線繪製 |
 | `macos/src/Pet3DViewInput.swift` | 滑鼠、鍵盤、輔助使用 |
 
 ### 平台殼
@@ -87,13 +97,14 @@
 | `linux/src/linux_note.cpp` | Secret Service 與受限時、可取消的 libcurl 請求 |
 | `linux/src/linux_hotkey.cpp` | 熱鍵與第二實例恢復 |
 | `linux/src/main.cpp` | 啟動與主迴圈 |
-| `windows/src/win_app.hpp` | `WinApp`／`WinHost` |
-| `windows/src/win_host.cpp` | Host、分層視窗、繪製 |
-| `windows/src/win_note.cpp` | WinHTTP 工作、主執行緒結果管理與關閉前取消 |
-| `windows/src/win_dialog.cpp` | 提示與 HoYoLAB 表單 |
-| `windows/src/win_menu.cpp` | 系統匣選單 |
-| `windows/src/win_input.cpp` | 視窗程序與熱鍵 |
-| `windows/src/main_win.cpp` | 啟動與訊息迴圈 |
+| `windows/src/main_win.cpp`、`win_launch.hpp` | 參數、路徑、單一實例與 COM 生命週期 |
+| `windows/src/win_app.hpp`、`win_app.cpp` | WinApp 和 WinHost、初始化、訊息迴圈與關閉 |
+| `windows/src/win_sensing.cpp`、`win_secrets.cpp` | 桌面偵測、設定路徑與認證管理員 |
+| `windows/src/win_render.cpp`、`win_surface.hpp`、`win_chrome.cpp` | GDI 資源、分層視窗、懸停列與系統匣同步 |
+| `windows/src/win_note.cpp`、`win_http.cpp` | HoYoLAB 請求、受限時與可取消的 WinHTTP 傳輸 |
+| `windows/src/win_dialogs_common.cpp`、`win_settings.cpp`、`win_hoyolab_ui.cpp` | 共用對話框、設定與連動表單 |
+| `windows/src/win_menu.cpp`、`win_menu_packs.hpp` | 選單建構、指令分派與可攜角色包去重 |
+| `windows/src/win_input.cpp`、`win_hotkeys.cpp` | 視窗程序、計時器、快捷鍵擷取與註冊 |
 
 ## 改動時要維持的契約
 

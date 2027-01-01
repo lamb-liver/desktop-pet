@@ -15,6 +15,7 @@ enum DesktopFlag: String {
     case seekSill = "pet.seekSill"
     case responses = "pet.responses"
     case hoverChrome = "pet.hoverChrome"
+    case batteryPill = "pet.hoyolab.hoverPill"
     case reduceMotion = "pet.reduceMotion"
     case companionOnly = "pet.companionOnly"
     case avoidFullscreen = "pet.avoidFullscreen"

@@ -48,6 +48,18 @@ enum CompanionSchedule {
 
     private static let frameTolerance = 0.003
 
+    static let gaitBaseVelocity = 0.19
+
+    static func startSpeedFraction(frame: Double) -> Double {
+        let t = max(0, frame - 14)
+        return t <= 0 ? 0.08 : min(1, t / 16)
+    }
+    static func isSeatedClip(_ id: String) -> Bool {
+        switch id {
+        case "perch", "swing", "seatpat", "seattilt", "sit": return true
+        default: return false
+        }
+    }
     static func isHeldClip(_ id: String) -> Bool { id == "wriggle" || id == "wind" }
     static func heldVariantChanged(_ old: String, _ oldIndex: Int, _ next: String, _ nextIndex: Int, windPeriod: Int) -> Bool {
         isHeldClip(old) && isHeldClip(next) && (old != next || (old == "wind" && oldIndex/windPeriod != nextIndex/windPeriod))

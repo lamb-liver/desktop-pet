@@ -1,188 +1,211 @@
 #include "win_app.hpp"
-#include <filesystem>
+#include "win_decide.hpp"
+#include "win_menu_packs.hpp"
+#include "win_ui.hpp"
 
-static constexpr int firstPackCommand = 0x1000;
-
-void showMenu(HWND hwnd) {
-    gApp->pet.singleTapUntil = 0;
-    HMENU m = CreatePopupMenu();
-    auto status = winStatus();
-    AppendMenuW(m, MF_STRING | MF_GRAYED, 0, W(Product::statusSummary(status)).c_str());
-    std::string recovery = Product::recoveryAction(status);
-    std::string hideTitleUtf8 = Product::hideShowTitle(status.hiddenManual);
-    if (recovery != hideTitleUtf8) {
-        if (recovery == "恢復互動") AppendMenuW(m, MF_STRING, 41, L"恢復互動");
-        else if (recovery == "查看生效規則…" || recovery == "編輯此規則…") AppendMenuW(m, MF_STRING, 42, W(recovery).c_str());
-        else if (recovery == "取消下一個動作") AppendMenuW(m, MF_STRING, 46, L"取消下一個動作");
-    }
-    std::wstring hideTitle = W(hideTitleUtf8);
-    if (hideTitleUtf8 == "顯示角色") AppendMenuW(m, MF_STRING, 40, hideTitle.c_str());
-    else AppendMenuW(m, MF_STRING, 31, hideTitle.c_str());
-    AppendMenuW(m, MF_STRING | (gApp->pet.passThrough() ? MF_CHECKED : 0), 30, W(Safety::menuTitle("滑鼠穿透", gApp->pet.passHotkey)).c_str());
-    auto note = Product::passAnnotation({gApp->pet.lockClickThrough, gApp->pet.temporaryUntil.has_value(), false, false});
-    if (!note.empty()) AppendMenuW(m, MF_STRING | MF_GRAYED, 0, W(note).c_str());
+namespace {
+HMENU buildTimedMenu() {
     HMENU timed = CreatePopupMenu();
-    AppendMenuW(timed, MF_STRING, 50, L"收起 10 分鐘");
-    AppendMenuW(timed, MF_STRING, 51, L"收起 30 分鐘");
-    AppendMenuW(timed, MF_STRING, 52, L"收起 60 分鐘");
-    AppendMenuW(timed, MF_STRING, 53, L"滑鼠穿透 10 分鐘");
-    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(timed), L"計時選項");
-    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(timed, MF_STRING, CMD_HIDE_10, L"收起 10 分鐘");
+    AppendMenuW(timed, MF_STRING, CMD_HIDE_30, L"收起 30 分鐘");
+    AppendMenuW(timed, MF_STRING, CMD_HIDE_60, L"收起 60 分鐘");
+    AppendMenuW(timed, MF_STRING, CMD_PASS_10, L"滑鼠穿透 10 分鐘");
+    return timed;
+}
+
+HMENU buildModesMenu(const Companion& pet) {
     HMENU modes = CreatePopupMenu();
-    AppendMenuW(modes, MF_STRING | (gApp->pet.mode == CompanionMode::Free ? MF_CHECKED : 0), 10, L"自由活動");
-    AppendMenuW(modes, MF_STRING | (gApp->pet.mode == CompanionMode::Stay ? MF_CHECKED : 0), 11, L"原地陪伴");
-    AppendMenuW(modes, MF_STRING | (gApp->pet.mode == CompanionMode::Quiet ? MF_CHECKED : 0), 12, L"安靜陪伴");
-    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(modes), L"陪伴模式");
+    AppendMenuW(modes, MF_STRING | (pet.mode == CompanionMode::Free ? MF_CHECKED : 0), CMD_MODE_FREE, L"自由活動");
+    AppendMenuW(modes, MF_STRING | (pet.mode == CompanionMode::Stay ? MF_CHECKED : 0), CMD_MODE_STAY, L"原地陪伴");
+    AppendMenuW(modes, MF_STRING | (pet.mode == CompanionMode::Quiet ? MF_CHECKED : 0), CMD_MODE_QUIET, L"安靜陪伴");
+    return modes;
+}
+
+HMENU buildInteractMenu(const Companion& pet) {
     HMENU interact = CreatePopupMenu();
-    if (gApp->pet.seat) {
-        AppendMenuW(interact, MF_STRING, 60, gApp->pet.stayOnSill ? L"取消留在這個窗沿" : L"留在這個窗沿");
-        AppendMenuW(interact, MF_STRING, 61, L"起身");
+    if (pet.seat) {
+        AppendMenuW(interact, MF_STRING, CMD_STAY_SILL, pet.stayOnSill ? L"取消留在這個窗沿" : L"留在這個窗沿");
+        AppendMenuW(interact, MF_STRING, CMD_RISE, L"起身");
     }
-    AppendMenuW(interact, MF_STRING, 1, L"打招呼");
-    AppendMenuW(interact, MF_STRING | (gApp->pet.pack.stretchEnabled() ? 0 : MF_GRAYED), 2, L"伸懶腰");
-    AppendMenuW(interact, MF_STRING, 3, L"整理頭髮");
-    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(interact), L"互動");
+    AppendMenuW(interact, MF_STRING, CMD_GREETING, L"打招呼");
+    AppendMenuW(interact, MF_STRING | (pet.pack.stretchEnabled() ? 0 : MF_GRAYED), CMD_STRETCH, L"伸懶腰");
+    AppendMenuW(interact, MF_STRING, CMD_TUCK, L"整理頭髮");
+    return interact;
+}
+
+HMENU buildPlaceMenu(const Companion& pet) {
     HMENU place = CreatePopupMenu();
-    AppendMenuW(place, MF_STRING | (gApp->pet.widthPt == 108 ? MF_CHECKED : 0), 20, L"小 · 108 pt");
-    AppendMenuW(place, MF_STRING | (gApp->pet.widthPt == 144 ? MF_CHECKED : 0), 21, L"標準 · 144 pt");
-    AppendMenuW(place, MF_STRING | (gApp->pet.widthPt == 180 ? MF_CHECKED : 0), 22, L"中大 · 180 pt");
-    AppendMenuW(place, MF_STRING | (gApp->pet.widthPt == 216 ? MF_CHECKED : 0), 23, L"大 · 216 pt");
-    AppendMenuW(place, MF_STRING | (gApp->pet.freeRoamDesktop ? MF_CHECKED : 0), 34, L"自由桌面漫步（不強制掉落）");
-    if (gApp->pet.deferredWidth) AppendMenuW(place, MF_STRING | MF_GRAYED, 0, W("待套用大小 · " + std::to_string(*gApp->pet.deferredWidth) + " pt").c_str());
-    AppendMenuW(place, MF_STRING, 35, L"回到螢幕底部");
-    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(place), L"大小與位置");
+    AppendMenuW(place, MF_STRING | (pet.widthPt == 108 ? MF_CHECKED : 0), CMD_WIDTH_108, L"小 · 108 pt");
+    AppendMenuW(place, MF_STRING | (pet.widthPt == 144 ? MF_CHECKED : 0), CMD_WIDTH_144, L"標準 · 144 pt");
+    AppendMenuW(place, MF_STRING | (pet.widthPt == 180 ? MF_CHECKED : 0), CMD_WIDTH_180, L"中大 · 180 pt");
+    AppendMenuW(place, MF_STRING | (pet.widthPt == 216 ? MF_CHECKED : 0), CMD_WIDTH_216, L"大 · 216 pt");
+    AppendMenuW(place, MF_STRING | (pet.freeRoamDesktop ? MF_CHECKED : 0), CMD_ROAM, L"自由桌面漫步（不強制掉落）");
+    if (pet.deferredWidth) AppendMenuW(place, MF_STRING | MF_GRAYED, 0, W("待套用大小 · " + std::to_string(*pet.deferredWidth) + " pt").c_str());
+    AppendMenuW(place, MF_STRING, CMD_FLOOR, L"回到螢幕底部");
+    return place;
+}
+
+HMENU buildRemindMenu(const Companion& pet) {
     HMENU remind = CreatePopupMenu();
-    AppendMenuW(remind, MF_STRING, 32, L"25 分鐘後提醒休息");
-    AppendMenuW(remind, MF_STRING, 33, L"45 分鐘後提醒喝水");
-    AppendMenuW(remind, MF_STRING, 37, L"手動輸入目前電量…");
-    if (gApp->pet.hoyolabLinked) {
-        AppendMenuW(remind, MF_STRING | MF_GRAYED, 0, W("UID " + gApp->pet.maskedRole() + " · " + zzzServerTitle(gApp->pet.hoyolabServer)).c_str());
-        AppendMenuW(remind, MF_STRING, 80, L"更改 HoYoLAB 連動…");
-        AppendMenuW(remind, MF_STRING, 81, L"解除 HoYoLAB 連動");
+    AppendMenuW(remind, MF_STRING, CMD_REST, L"25 分鐘後提醒休息");
+    AppendMenuW(remind, MF_STRING, CMD_WATER, L"45 分鐘後提醒喝水");
+    AppendMenuW(remind, MF_STRING, CMD_MANUAL_ENERGY, L"手動輸入目前電量…");
+    if (pet.hoyolabLinked) {
+        AppendMenuW(remind, MF_STRING | MF_GRAYED, 0, W("UID " + pet.maskedRole() + " · " + zzzServerTitle(pet.hoyolabServer)).c_str());
+        AppendMenuW(remind, MF_STRING, CMD_LINK, L"更改 HoYoLAB 連動…");
+        AppendMenuW(remind, MF_STRING, CMD_UNLINK, L"解除 HoYoLAB 連動");
     } else {
-        AppendMenuW(remind, MF_STRING, 80, L"連動 HoYoLAB 即時電量…");
-        if (!gApp->pet.hoyolabError.empty()) AppendMenuW(remind, MF_STRING, 81, L"重試清除 HoYoLAB 憑證");
+        AppendMenuW(remind, MF_STRING, CMD_LINK, L"連動 HoYoLAB 即時電量…");
+        if (!pet.hoyolabError.empty()) AppendMenuW(remind, MF_STRING, CMD_UNLINK, L"重試清除 HoYoLAB 憑證");
     }
-    if (!gApp->pet.hoyolabLinkStatus.empty()) AppendMenuW(remind, MF_STRING | MF_GRAYED, 0, W(gApp->pet.hoyolabLinkStatus).c_str());
-    if (gApp->pet.hoyolabLinkPending) AppendMenuW(remind, MF_STRING, 82, L"取消待驗證的 HoYoLAB 連動");
-    if (!gApp->pet.reminderStatus().empty()) AppendMenuW(remind, MF_STRING | MF_GRAYED, 0, W(gApp->pet.reminderStatus()).c_str());
-    if (gApp->pet.hoyolabLinked) AppendMenuW(remind, MF_STRING | MF_GRAYED, 0, W(gApp->pet.hoyolabStatus(true)).c_str());
-    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(remind), L"提醒與電量");
+    if (!pet.hoyolabLinkStatus.empty()) AppendMenuW(remind, MF_STRING | MF_GRAYED, 0, W(pet.hoyolabLinkStatus).c_str());
+    if (pet.hoyolabLinkPending) AppendMenuW(remind, MF_STRING, CMD_CANCEL_LINK, L"取消待驗證的 HoYoLAB 連動");
+    if (!pet.reminderStatus().empty()) AppendMenuW(remind, MF_STRING | MF_GRAYED, 0, W(pet.reminderStatus()).c_str());
+    if (pet.hoyolabLinked) AppendMenuW(remind, MF_STRING | MF_GRAYED, 0, W(pet.hoyolabStatus(true)).c_str());
+    return remind;
+}
+
+HMENU buildLinesMenu() {
     HMENU lines = CreatePopupMenu();
-    AppendMenuW(lines, MF_STRING, 73, L"開啟台詞檔…");
-    AppendMenuW(lines, MF_STRING, 76, L"檢查台詞（不載入）…");
-    AppendMenuW(lines, MF_STRING, 74, L"重新載入台詞");
-    AppendMenuW(lines, MF_STRING, 75, L"恢復內建台詞（保留自訂檔）");
-    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(lines), L"對話台詞");
+    AppendMenuW(lines, MF_STRING, CMD_OPEN_DIALOGUE, L"開啟台詞檔…");
+    AppendMenuW(lines, MF_STRING, CMD_CHECK_DIALOGUE, L"檢查台詞（不載入）…");
+    AppendMenuW(lines, MF_STRING, CMD_RELOAD_DIALOGUE, L"重新載入台詞");
+    AppendMenuW(lines, MF_STRING, CMD_DEFAULT_DIALOGUE, L"恢復內建台詞（保留自訂檔）");
+    return lines;
+}
+
+HMENU buildPacksMenu(const Companion& pet, std::vector<MenuPack>& choices) {
     HMENU packs = CreatePopupMenu();
-    auto currentId = gApp->pet.currentPackId.empty() ? std::string("dereqina") : gApp->pet.currentPackId;
-    AppendMenuW(packs, MF_STRING | (currentId == "dereqina" ? MF_CHECKED : 0), 100, L"德蕾琪娜（內建）");
-    gApp->menuPacks = {gApp->pet.builtinListing()};
-    for (const auto& note : {gApp->pet.packProgress, gApp->pet.packError, gApp->pet.dialogueError})
+    auto currentId = pet.currentPackId.empty() ? std::string("dereqina") : pet.currentPackId;
+    AppendMenuW(packs, MF_STRING | (currentId == "dereqina" ? MF_CHECKED : 0), CMD_PACK_BUILTIN, L"德蕾琪娜（內建）");
+    for (const auto& note : {pet.packProgress, pet.packError, pet.dialogueError})
         if (!note.empty()) AppendMenuW(packs, MF_STRING | MF_GRAYED, 0, W(note).c_str());
-    int packCmd = firstPackCommand;
-    auto installed = gApp->pet.listCharacterPacks();
-    auto hasId = [&](const std::string& id) {
-        return std::any_of(installed.begin(), installed.end(), [&](const PackListing& p) {
-            return packIdKey(p.id) == packIdKey(id);
-        });
-    };
-    // Portable installations may put more than one pack beside the executable.
-    // Installed packs take precedence. The built-in folder is handled above.
-    for (const auto& item : scanCharacterPacks(U(exeDir()))) {
-        if (std::filesystem::u8path(item.path).lexically_normal() ==
-            std::filesystem::u8path(gApp->pet.builtinPackDir).lexically_normal()) continue;
-        if (item.problem.empty() && !hasId(item.id)) installed.push_back(item);
-    }
-    if (currentId != "dereqina" && !hasId(currentId))
-        AppendMenuW(packs, MF_STRING | MF_CHECKED | MF_GRAYED, 0, W("目前使用 · " + gApp->pet.pack.characterName).c_str());
-    for (auto& pack : installed) {
+    const auto entries = collectMenuPacks(pet, U(exeDir()));
+    const auto current = std::find_if(entries.begin(), entries.end(), [&](const MenuPack& entry) {
+        return packIdKey(entry.listing.id) == packIdKey(currentId);
+    });
+    if (currentId != "dereqina" && current == entries.end())
+        AppendMenuW(packs, MF_STRING | MF_CHECKED | MF_GRAYED, 0, W("目前使用 · " + pet.pack.characterName).c_str());
+    for (const auto& item : entries) {
+        const auto& pack = item.listing;
         if (!pack.problem.empty()) {
             AppendMenuW(packs, MF_STRING | MF_GRAYED, 0, W(pack.problem).c_str());
             continue;
         }
-        if (packCmd > 0xefff) break;
-        gApp->menuPacks.push_back(pack);
-        AppendMenuW(packs, MF_STRING | (currentId == pack.id ? MF_CHECKED : 0), packCmd++, W(pack.name).c_str());
+        const int command = CMD_PACK_FIRST + int(choices.size());
+        if (command > CMD_PACK_LAST) break;
+        choices.push_back(item);
+        AppendMenuW(packs, MF_STRING | (currentId == pack.id ? MF_CHECKED : 0), command, W(pack.name).c_str());
     }
     AppendMenuW(packs, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(packs, MF_STRING, 38, L"載入角色包或影格包資料夾…");
-    AppendMenuW(packs, MF_STRING, 181, L"打開角色包資料夾");
-    AppendMenuW(packs, MF_STRING, 183, L"如何新增角色？");
-    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(packs), L"角色");
+    AppendMenuW(packs, MF_STRING, CMD_LOAD_FOLDER, L"載入角色包或影格包資料夾…");
+    AppendMenuW(packs, MF_STRING, CMD_OPEN_PACKS, L"打開角色包資料夾");
+    AppendMenuW(packs, MF_STRING, CMD_PACK_HELP, L"如何新增角色？");
+    return packs;
+}
+
+HMENU buildSettingsMenu(const Companion& pet) {
     HMENU settings = CreatePopupMenu();
-    AppendMenuW(settings, MF_STRING, 70, L"陪伴設定…");
-    AppendMenuW(settings, MF_STRING | (gApp->pet.approachCursor ? MF_CHECKED : 0), 83, L"靠近游標");
-    AppendMenuW(settings, MF_STRING | (gApp->pet.seekSill ? MF_CHECKED : 0), 84, L"自己找窗沿");
-    AppendMenuW(settings, MF_STRING | (gApp->pet.pinned ? MF_CHECKED : 0), 85, L"永遠置頂");
-    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(settings), L"設定");
-    AppendMenuW(m, MF_STRING, 43, L"設定穿透快捷鍵…");
-    AppendMenuW(m, MF_STRING, 44, L"設定收起快捷鍵…");
-    AppendMenuW(m, MF_STRING, 45, L"清除快捷鍵");
-    AppendMenuW(m, MF_STRING, 36, L"操作說明");
-    AppendMenuW(m, MF_STRING, 71, L"重播操作提示");
-    AppendMenuW(m, MF_STRING, 72, L"重設為預設值…");
+    AppendMenuW(settings, MF_STRING, CMD_SETTINGS, L"陪伴設定…");
+    AppendMenuW(settings, MF_STRING | (pet.approachCursor ? MF_CHECKED : 0), CMD_APPROACH, L"靠近游標");
+    AppendMenuW(settings, MF_STRING | (pet.seekSill ? MF_CHECKED : 0), CMD_SEEK_SILL, L"自己找窗沿");
+    AppendMenuW(settings, MF_STRING | (pet.pinned ? MF_CHECKED : 0), CMD_PIN, L"永遠置頂");
+    return settings;
+}
+
+HMENU buildMenu(const Companion& pet, std::vector<MenuPack>& choices) {
+    HMENU m = CreatePopupMenu();
+    auto status = buildWinStatus(pet);
+    AppendMenuW(m, MF_STRING | MF_GRAYED, 0, W(Product::statusSummary(status)).c_str());
+    std::string recovery = Product::recoveryAction(status);
+    std::string hideTitleUtf8 = Product::hideShowTitle(status.hiddenManual);
+    if (recovery != hideTitleUtf8) {
+        if (recovery == "恢復互動") AppendMenuW(m, MF_STRING, CMD_RECOVER_INTERACTION, L"恢復互動");
+        else if (recovery == "查看生效規則…" || recovery == "編輯此規則…") AppendMenuW(m, MF_STRING, CMD_RULES, W(recovery).c_str());
+        else if (recovery == "取消下一個動作") AppendMenuW(m, MF_STRING, CMD_CANCEL_ACTION, L"取消下一個動作");
+    }
+    std::wstring hideTitle = W(hideTitleUtf8);
+    if (hideTitleUtf8 == "顯示角色") AppendMenuW(m, MF_STRING, CMD_SHOW_PET, hideTitle.c_str());
+    else AppendMenuW(m, MF_STRING, CMD_TOGGLE_HIDE, hideTitle.c_str());
+    AppendMenuW(m, MF_STRING | (pet.passThrough() ? MF_CHECKED : 0), CMD_TOGGLE_PASS, W(Safety::menuTitle("滑鼠穿透", pet.passHotkey)).c_str());
+    auto note = Product::passAnnotation({pet.lockClickThrough, pet.temporaryUntil.has_value(), false, false});
+    if (!note.empty()) AppendMenuW(m, MF_STRING | MF_GRAYED, 0, W(note).c_str());
+    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(buildTimedMenu()), L"計時選項");
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(buildModesMenu(pet)), L"陪伴模式");
+    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(buildInteractMenu(pet)), L"互動");
+    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(buildPlaceMenu(pet)), L"大小與位置");
+    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(buildRemindMenu(pet)), L"提醒與電量");
+    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(buildLinesMenu()), L"對話台詞");
+    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(buildPacksMenu(pet, choices)), L"角色");
+    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(buildSettingsMenu(pet)), L"設定");
+    AppendMenuW(m, MF_STRING, CMD_CAPTURE_PASS, L"設定穿透快捷鍵…");
+    AppendMenuW(m, MF_STRING, CMD_CAPTURE_HIDE, L"設定收起快捷鍵…");
+    AppendMenuW(m, MF_STRING, CMD_CLEAR_HOTKEYS, L"清除快捷鍵");
+    AppendMenuW(m, MF_STRING, CMD_HELP, L"操作說明");
+    AppendMenuW(m, MF_STRING, CMD_REPLAY_TIPS, L"重播操作提示");
+    AppendMenuW(m, MF_STRING, CMD_RESET, L"重設為預設值…");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING | MF_GRAYED, 0, W(Product::bundledVersionLabel()).c_str());
-    AppendMenuW(m, MF_STRING, 99, L"結束桌寵");
-    POINT p; GetCursorPos(&p);
-    SetForegroundWindow(hwnd);
-    int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, hwnd, nullptr);
-    DestroyMenu(m);
-    auto& pet = gApp->pet;
+    AppendMenuW(m, MF_STRING, CMD_QUIT, L"結束桌寵");
+    return m;
+}
+
+void dispatchMenuCommand(WinApp& app, HWND hwnd, int cmd, const std::vector<MenuPack>& choices) {
+    auto& pet = app.pet;
     switch (cmd) {
-    case 1: pet.trigger("greeting"); break;
-    case 2: pet.trigger("stretch"); break;
-    case 3: pet.trigger("tuck"); break;
-    case 10: pet.setMode(CompanionMode::Free); break;
-    case 11: pet.setMode(CompanionMode::Stay); break;
-    case 12: pet.setMode(CompanionMode::Quiet); break;
-    case 20: pet.setWidth(108); break;
-    case 21: pet.setWidth(144); break;
-    case 22: pet.setWidth(180); break;
-    case 23: pet.setWidth(216); break;
-    case 30: pet.togglePass(); break;
-    case 31: pet.toggleHide(); break;
-    case 40:
+    case CMD_GREETING: pet.trigger("greeting"); break;
+    case CMD_STRETCH: pet.trigger("stretch"); break;
+    case CMD_TUCK: pet.trigger("tuck"); break;
+    case CMD_MODE_FREE: pet.setMode(CompanionMode::Free); break;
+    case CMD_MODE_STAY: pet.setMode(CompanionMode::Stay); break;
+    case CMD_MODE_QUIET: pet.setMode(CompanionMode::Quiet); break;
+    case CMD_WIDTH_108: pet.setWidth(108); break;
+    case CMD_WIDTH_144: pet.setWidth(144); break;
+    case CMD_WIDTH_180: pet.setWidth(180); break;
+    case CMD_WIDTH_216: pet.setWidth(216); break;
+    case CMD_TOGGLE_PASS: pet.togglePass(); break;
+    case CMD_TOGGLE_HIDE: pet.toggleHide(); break;
+    case CMD_SHOW_PET:
         if (!pet.recoverShowCharacter())
             MessageBoxW(hwnd, W(pet.recoverySummary()).c_str(), L"無法顯示角色", MB_OK | MB_ICONINFORMATION);
         break;
-    case 41:
+    case CMD_RECOVER_INTERACTION:
         if (!pet.recoverInteraction())
             MessageBoxW(hwnd, W(pet.recoverySummary()).c_str(), L"無法恢復互動", MB_OK | MB_ICONINFORMATION);
         break;
-    case 42:
+    case CMD_RULES:
         MessageBoxW(hwnd, W(pet.recoverySummary()).c_str(), L"生效規則", MB_OK | MB_ICONINFORMATION);
         break;
-    case 46:
+    case CMD_CANCEL_ACTION:
         pet.queuedAction.reset();
         break;
-    case 43:
-    case 44:
-    case 45:
-        PostMessageW(gApp->trayWnd, WM_RECOVER, WPARAM(cmd), 0);
+    case CMD_CAPTURE_PASS:
+    case CMD_CAPTURE_HIDE:
+    case CMD_CLEAR_HOTKEYS:
+        PostMessageW(app.trayWnd, WM_RECOVER, WPARAM(cmd), 0);
         break;
-    case 32:
-    case 33: {
-        const char* kind = cmd == 32 ? "rest" : "water";
-        double minutes = cmd == 32 ? 25 : 45;
+    case CMD_REST:
+    case CMD_WATER: {
+        const char* kind = cmd == CMD_REST ? "rest" : "water";
+        double minutes = cmd == CMD_REST ? 25 : 45;
         pet.remind(kind, minutes);
         break;
     }
-    case 37: promptManualEnergy(hwnd); break;
-    case 80: promptHoYoLAB(hwnd); break;
-    case 81: unlinkHoYoLABFromUI(hwnd); break;
-    case 82: pet.cancelHoYoLABLink(); break;
-    case 38: chooseExternalPack(hwnd); break;
-    case 183:
+    case CMD_MANUAL_ENERGY: promptManualEnergy(app, hwnd); break;
+    case CMD_LINK: promptHoYoLAB(app, hwnd); break;
+    case CMD_UNLINK: unlinkHoYoLABFromUI(app, hwnd); break;
+    case CMD_CANCEL_LINK: pet.cancelHoYoLABLink(); break;
+    case CMD_LOAD_FOLDER: chooseExternalPack(app, hwnd); break;
+    case CMD_PACK_HELP:
         MessageBoxW(hwnd, L"角色包可包含專屬動作、觸摸區和台詞。影格包主要提供動作。即使只有影格包，也可以從同一入口載入。\n\n"
                           L"先解壓 ZIP，再選擇含 manifest.json 的資料夾。程式會記住路徑，請保留原資料夾。\n\n"
                           L"想要常駐在清單裡？把整個角色資料夾放入「打開角色包資料夾」的位置，再開一次選單。",
                     L"新增角色", MB_OK | MB_ICONINFORMATION);
         break;
-    case 34: pet.toggleFreeRoam(); break;
-    case 35: pet.returnToFloor(); break;
-    case 36:
+    case CMD_ROAM: pet.toggleFreeRoam(); break;
+    case CMD_FLOOR: pet.returnToFloor(); break;
+    case CMD_HELP:
         MessageBoxW(hwnd,
             L"• 點頭或帽子會出現愛心，雙擊伸懶腰。右鍵選「角色」可以換人。\n"
             L"• 開啟選單：在她身上按右鍵、把滑鼠停在她身上再按頭頂的「⋯」，或點系統匣圖示。\n"
@@ -191,56 +214,80 @@ void showMenu(HWND hwnd) {
             L"• 若角色收起或穿透後找不到，再執行一次程式即可叫出恢復選單。\n",
             L"桌寵 · 操作說明", MB_OK | MB_ICONINFORMATION);
         break;
-    case 50: pet.hideFor(10); break;
-    case 51: pet.hideFor(30); break;
-    case 52: pet.hideFor(60); break;
-    case 53: pet.temporaryUntil = pet.host->unixNow() + 600; pet.host->announcePass(true); break;
-    case 60: pet.stayHereOnSill(); break;
-    case 61: pet.trigger("rise"); break;
-    case 73: {
+    case CMD_HIDE_10: pet.hideFor(10); break;
+    case CMD_HIDE_30: pet.hideFor(30); break;
+    case CMD_HIDE_60: pet.hideFor(60); break;
+    case CMD_PASS_10: pet.temporaryUntil = pet.host->unixNow() + 600; pet.host->announcePass(true); break;
+    case CMD_STAY_SILL: pet.stayHereOnSill(); break;
+    case CMD_RISE: pet.trigger("rise"); break;
+    case CMD_OPEN_DIALOGUE: {
         auto path = W(pet.dialogueFilePath());
         if (!pet.prepareDialogueFile() ||
             reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
             MessageBoxW(hwnd, L"無法開啟台詞檔，請檢查檔案與權限", L"對話台詞", MB_OK | MB_ICONWARNING);
         break;
     }
-    case 76: {
+    case CMD_CHECK_DIALOGUE: {
         auto result = pet.inspectDialogue();
         MessageBoxW(hwnd, W(result.second).c_str(), L"檢查台詞", MB_OK | (result.first ? MB_ICONINFORMATION : MB_ICONWARNING));
         break;
     }
-    case 74: pet.selectDialogue(false); break;
-    case 75: pet.selectDialogue(true); break;
-    case 100: pet.requestPack(pet.builtinListing()); break;
-    case 181: {
+    case CMD_RELOAD_DIALOGUE: pet.selectDialogue(false); break;
+    case CMD_DEFAULT_DIALOGUE: pet.selectDialogue(true); break;
+    case CMD_PACK_BUILTIN: pet.requestPack(pet.builtinListing()); break;
+    case CMD_OPEN_PACKS: {
         auto dir = pet.packsRoot();
-        std::filesystem::create_directories(std::filesystem::u8path(dir));
-        ShellExecuteW(hwnd, L"open", W(dir).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        std::error_code ec;
+        std::filesystem::create_directories(std::filesystem::u8path(dir), ec);
+        if (ec || reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd, L"open", W(dir).c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
+            MessageBoxW(hwnd, L"無法打開角色包資料夾，請檢查路徑與權限。", L"角色", MB_OK | MB_ICONWARNING);
         break;
     }
-    case 70: showSettings(nullptr); break;
-    case 83: pet.toggleApproachCursor(); break;
-    case 84: pet.toggleSeekSill(); break;
-    case 85: pet.togglePinned(); break;
-    case 71: pet.seenDragTip = false; pet.seenIntro = false; pet.introAt = 0; pet.maybeShowIntro(pet.host->uptime()); break;
-    case 72:
+    case CMD_SETTINGS: showSettings(app, nullptr); break;
+    case CMD_APPROACH: pet.toggleApproachCursor(); break;
+    case CMD_SEEK_SILL: pet.toggleSeekSill(); break;
+    case CMD_PIN: pet.togglePinned(); break;
+    case CMD_REPLAY_TIPS: pet.seenDragTip = false; pet.seenIntro = false; pet.introAt = 0; pet.maybeShowIntro(pet.host->uptime()); break;
+    case CMD_RESET:
         if (MessageBoxW(hwnd, W(Product::resetConfirmationText()).c_str(), L"重設為預設值？", MB_OKCANCEL | MB_ICONQUESTION) == IDOK)
             pet.resetToDefaults();
         break;
-    case 99: PostQuitMessage(0); break;
+    case CMD_QUIT: PostQuitMessage(0); break;
     default:
-        if (cmd >= firstPackCommand && cmd <= 0xefff) {
-            int index = 1 + cmd - firstPackCommand;
-            if (index > 0 && index < int(gApp->menuPacks.size())) {
-                const auto& item = gApp->menuPacks[size_t(index)];
-                if (std::filesystem::u8path(item.path).parent_path() == std::filesystem::path(exeDir()))
-                    pet.requestExternalPack(item.path);
-                else
-                    pet.requestPack(item);
-            }
+        if (cmd >= CMD_PACK_FIRST && cmd <= CMD_PACK_LAST) {
+            const size_t index = size_t(cmd - CMD_PACK_FIRST);
+            if (index >= choices.size()) break;
+            const auto& choice = choices[index];
+            if (choice.isPortableExternal) pet.requestExternalPack(choice.listing.path);
+            else pet.requestPack(choice.listing);
         }
         break;
     }
+}
+
+struct OpenMenu {
+    Companion& pet;
+    HMENU menu;
+    OpenMenu(Companion& pet, HMENU menu) : pet(pet), menu(menu) { pet.menuOpen = true; }
+    ~OpenMenu() { pet.menuOpen = false; DestroyMenu(menu); }
+};
+} // namespace
+
+void showMenu(WinApp& app, HWND hwnd) {
+    auto& pet = app.pet;
+    if (pet.menuOpen || app.hotkeys.capturing) return;
+    pet.singleTapUntil = 0;
+    std::vector<MenuPack> choices;
+    int cmd;
+    {
+        OpenMenu popup(pet, buildMenu(pet, choices));
+        POINT p{};
+        GetCursorPos(&p);
+        SetForegroundWindow(hwnd);
+        cmd = TrackPopupMenu(popup.menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, hwnd, nullptr);
+        PostMessageW(hwnd, WM_NULL, 0, 0);
+    }
+    if (cmd) dispatchMenuCommand(app, hwnd, cmd, choices);
 }
 
 void addTrayIcon(WinApp* app) {
@@ -252,26 +299,7 @@ void addTrayIcon(WinApp* app) {
     app->nid.uCallbackMessage = WM_TRAY;
     app->nid.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1));
     Shell_NotifyIconW(NIM_ADD, &app->nid);
-    trayAdds++;
-    lastTray = -1;
-    lastTip.clear();
+    app->diag.trayAdds++;
+    app->diag.lastTray = -1;
+    app->diag.lastTip.clear();
 }
-
-int runKeyPresent() {
-    HKEY key = nullptr;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
-                      0, KEY_READ, &key) != ERROR_SUCCESS) return 0;
-    int found = 0;
-    for (DWORD i = 0; ; i++) {
-        wchar_t name[256];
-        DWORD n = 256, type = 0, cb = 0;
-        if (RegEnumValueW(key, i, name, &n, nullptr, &type, nullptr, &cb) != ERROR_SUCCESS) break;
-        for (DWORD k = 0; k < n; k++) {
-            if (name[k] >= L'A' && name[k] <= L'Z') name[k] = wchar_t(name[k] - L'A' + L'a');
-        }
-        if (wcsstr(name, L"dereqina")) found = 1;
-    }
-    RegCloseKey(key);
-    return found;
-}
-

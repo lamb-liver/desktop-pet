@@ -35,11 +35,11 @@ func replayController() {
         let x = Int(((p.position.x - origin.x) * 100).rounded())
         let y = Int(((p.position.y - origin.y) * 100).rounded())
         let status = p.currentStatusInput()
-        let visibility = [p.panel.isVisible, p.status.interactive, p.passThrough, p.shielded == true, status.passTimed, status.passRule]
+        let visibility = [p.panel.isVisible, p.status.interactive, p.passThrough, p.shielded == true, status.pass.timed, status.pass.rule]
             .map { $0 ? "1" : "0" }.joined()
         let shown = p.view.sample.map { "\($0.clip.spec.id):\($0.index)" } ?? "-"
         print("TRACE", event, Int(((time-1000)*1000).rounded()), draw, p.state.rawValue, p.activeClipID,
-              shown, x, y, p.widthPt, p.queuedAction ?? "-", visibility, Product.MenuControls(status).primary.rawValue)
+              shown, x, y, p.widthPt, p.queuedAction ?? "-", visibility, Product.MenuControls(status).primary.title)
     }
     func step(_ frames: Int, _ label: String, hz: Double = 30) {
         for _ in 0..<frames {

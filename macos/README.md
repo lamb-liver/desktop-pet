@@ -21,6 +21,12 @@ App 顯示名稱為「桌寵」。從 v0.10.2 起，請開啟 `桌寵.app`，內
 
 回報問題時可複製「設定 → 支援」的版本列。從 Git 建置時會附上提交識別碼前 12 碼。「本機修改」表示建置來源還有未提交的變動。請勿附上帳號憑證或私人路徑。
 
+## 開發版行為
+
+- 「重新載入台詞」會先檢查整份檔案。格式有誤時保留目前使用的台詞，切換角色則改讀新角色的設定。
+- 手動輸入電量可使用半形或全形數字。
+- 角色包缺少 `character.json` 時仍支援舊版格式。若檔案存在但格式錯誤或超過 20,000 位元組，會回報載入錯誤。
+
 ## 建置與啟動
 
 請先從選單列結束已在執行的桌寵。同一 Bundle ID 再次啟動時，新行程會通知既有行程後自行結束。
@@ -45,6 +51,8 @@ bash verify.sh "$PWD/pack" --real
 
 `verify.sh` 會重建 App、跑 `--self-test`、控制器測試與影格包檢查。`--real` 會讀取當下真實視窗幾何；被遮擋或沒有合適視窗時，個別位置可能跳過。
 
+在 `macos/` 下可直接執行 `python3 verification/test.py "$PWD/pack" --case walk`，單獨驗證四種尺寸的起身和行走。可將 `walk` 換成 `landing`、`pass`、`stroke`、`sill` 或 `timer`。使用 `--real` 可驗證實際視窗遮擋與全螢幕邊界，連接兩台螢幕時會再驗證中心及偏心抓取往返。
+
 另外可執行：
 
 ```bash
@@ -53,7 +61,10 @@ python3 verification/test.py "$PWD/pack" --dialog
 python3 verification/test.py "$PWD/pack" --startup
 python3 verification/test.py "$PWD/pack" --desktop
 python3 verification/test.py "$PWD/pack" --replay
+python3 verification/test.py "$PWD/pack" --body-scale
 ```
+
+每次只能選一組測試；也可用 `--suite recovery` 等等。連續測試時可選填 `--object-cache "$TMPDIR/desktop-pet-tests"`，依完整編譯輸入重用 C++ 物件；Swift 錯誤會指向原始驗證檔案。預設依本機 CPU 選擇 macOS 13 目標，也可指定 `--target`。骨架程序曲線的獨立回歸測試（需要 Node.js）為 `node --test rig/contact.test.mjs`。
 
 控制器測試使用隔離偏好。`--real`、`--desktop` 需要已登入的桌面。這些測試以程式事件操作面板，不涵蓋完整 VoiceOver 或實體滑鼠操作。
 

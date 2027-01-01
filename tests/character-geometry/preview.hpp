@@ -70,7 +70,6 @@ struct Preview {
         deadline=mono();
     }
     void init() {
-        gApp=&app;
         app.host.app=host.app=&app;
         auto& p=app.pet;
         p.host=&host;
@@ -93,7 +92,7 @@ struct Preview {
         p.approachCursor=p.avoidFullscreen=p.seekSill=false;
         p.pinned=true;
         work=p.screen.visible;
-        app.panel=makeLayered(L"DereqinaCPanel",L"C",DefWindowProcW);
+        app.panel=makeLayered(app, L"DereqinaCPanel",L"C",DefWindowProcW);
         require(app.panel,"panel");
         setTransparent(app.panel,true);
         ShowWindow(app.panel,SW_SHOWNOACTIVATE);
@@ -322,7 +321,6 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) try {
         else MsgWaitForMultipleObjects(0,nullptr,FALSE,DWORD(std::ceil(wait*1000)),QS_ALLINPUT);
     }
     if(timer) CloseHandle(timer);
-    if(d.app.panel) DestroyWindow(d.app.panel);
     DestroyWindow(d.dialog);
     ReleaseMutex(mutex);
     CloseHandle(mutex);

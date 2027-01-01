@@ -10,15 +10,15 @@ enum PolishTests {
     }
 
     static func main() {
-        var speech = SpeechPolicy(["version":1, "chance":["head":50], "specialPercent":12, "oncePerPhase":true] as [String:Any])
-        speech.specialRows = ["head|*|rare"]
+        let speech = SpeechPolicy(["version":1, "chance":["head":50], "specialPercent":12, "oncePerPhase":true] as [String:Any])
         var demo = Dialogue(source:"")
-        demo.usePackDefault("head|*|plain\nhead|*|rare", builtin:false, events:[], policy:speech)
+        demo.usePackDefault([DialogueLine(event: "head", period: nil, text: "plain"),
+                             DialogueLine(event: "head", period: nil, text: "rare", special: true)], builtin:false, events:[], policy:speech)
         check(demo.candidate("head",hour:12,now:0,voiceRoll:50,tierRoll:0) == nil, "quiet roll")
         check(demo.candidate("head",hour:12,now:0,voiceRoll:49,tierRoll:11) == "rare", "rare line")
         check(demo.candidate("head",hour:12,now:0,voiceRoll:49,tierRoll:12) == "plain", "ordinary line")
         var notices = Dialogue(source:"")
-        notices.usePackDefault("general|*|fallback\nwater|*|drink", builtin:false, events:[], policy:speech)
+        notices.usePackDefault(DialogueParser.lenient("general|*|fallback\nwater|*|drink"), builtin:false, events:[], policy:speech)
         check(notices.candidate("rest",hour:12,now:0,exact:true) == nil &&
               notices.candidate("water",hour:12,now:0,exact:true) == "drink", "exact reminder selection")
         var longGrab = GrabSpeech()
@@ -26,7 +26,7 @@ enum PolishTests {
         check(longGrab.takeHeldEvent(16,oncePerPhase:demo.oncePerPhase) == "hold", "first hold")
         check(longGrab.takeHeldEvent(40,oncePerPhase:demo.oncePerPhase) == nil, "one hold per grab")
         demo.shown("plain", now:40)
-        demo.usePackDefault("head|*|plain", builtin:false, events:[])
+        demo.usePackDefault(DialogueParser.lenient("head|*|plain"), builtin:false, events:[])
         check(!demo.oncePerPhase && demo.candidate("head",hour:12,now:40,voiceRoll:99) == "plain", "pack isolation")
         check(!Polish.allowCrossfade(prevFlip: true, nextFlip: false, prevClip: "walk", nextClip: "walk",
                                      instantImpact: false, reduceMotion: false), "opposing walk crossfade blocked")
@@ -37,6 +37,15 @@ enum PolishTests {
         check(Polish.allowCrossfade(prevFlip: true, nextFlip: true, prevClip: "idle", nextClip: "start",
                                     instantImpact: false, reduceMotion: true), "reduce motion still records a same-facing switch")
 
+        // Playback tolerates 8 Hz. The spring's separate cap intentionally limits catch-up after a stall.
+        for hz in [8.0, 15, 30] {
+            let elapsed = 1 / hz
+            check(Polish.clampFrameDt(elapsed) == elapsed, "regular tick preserved")
+            var spring = Spring1D(), reference = Spring1D()
+            spring.advance(target: 1, freq: 8, damp: 1, dt: elapsed)
+            reference.advance(target: 1, freq: 8, damp: 1, dt: min(elapsed, 0.05))
+            check(spring.x == reference.x && spring.v == reference.v, "spring uses its own catch-up cap")
+        }
         let tiny = Polish.landingCurve(height: 3, impactSpeed: 40, scale: 1)
         check(tiny.skipDrop && tiny.crouch == 0, "2-4 pt drop skips crouch")
         let low = Polish.landingCurve(height: 24, impactSpeed: 80, scale: 1)
@@ -52,6 +61,11 @@ enum PolishTests {
         check(queue.offer("stretch", priority: .user, busy: .autonomous), "pending user action is replaceable")
         check(queue.pending == "stretch", "latest user action wins")
         check(!queue.offer("look", priority: .autonomous, busy: .user), "autonomy cannot override user")
+        check(!queue.offer("look", priority: .autonomous, busy: .autonomous) && queue.take() == "stretch",
+              "autonomy cannot displace a pending user action even after the busy action ends")
+        check(queue.offer("look", priority: .autonomous, busy: .autonomous) &&
+              queue.offer("tuck", priority: .user, busy: .autonomous) && queue.take() == "tuck",
+              "user action supersedes queued autonomy")
         queue.clear()
         check(queue.pending == nil, "drag hide pack switch clears pending")
         check(Polish.quietAllowsUserClick(quiet: true, interactive: true, passThrough: false), "quiet keeps clicks")
@@ -72,6 +86,14 @@ enum PolishTests {
         check(Polish.largePoseChange(prevClip: "seattilt", nextClip: "idle"), "leaving the sill remains a large pose change")
         check(Polish.dissimilarPose(0.017) && !Polish.dissimilarPose(0.0006), "pose diff shortens blend")
 
+        for pass in [Polish.PassLayer(manual: true), Polish.PassLayer(timed: true), Polish.PassLayer(rule: true)] {
+            let result = Polish.resolveRules(.init(), pass, .init())
+            check(result.visible && result.clickThrough && !result.autonomous, "each pass source pauses autonomy")
+        }
+        for scale in [0.75, 1.0, 1.5] {
+            check(Polish.landingCurve(height: 4, impactSpeed: 90, scale: scale).skipDrop &&
+                 !Polish.landingCurve(height: 4.01, impactSpeed: 90, scale: scale).skipDrop, "point threshold stays physical")
+        }
         var vis = Polish.VisibilitySources(asleep: false, manualHide: true, appHide: true, avoidance: false)
         var pass = Polish.PassLayer(manual: true, timed: true, rule: true)
         var life = Polish.AutonomySources(preference: true, quiet: true, batterySaver: true, reduceMotion: false)
@@ -121,20 +143,24 @@ enum PolishTests {
 
         check(!Polish.packPathSafe("../secret"), "path traversal rejected")
         check(!Polish.packPathSafe("/tmp/pack/../../etc"), "nested traversal rejected")
-        check(Polish.packPathSafe("/tmp/pack"), "normal pack path allowed")
+        check(Polish.packPathSafe("frames/idle/001.png"), "pack-relative files allowed")
+        for path in ["/tmp/pack", "C:\\pack", "\\\\host\\share", "C:/pack", "a/../b", "./a", "a//b"] {
+            check(!Polish.packPathSafe(path), "require a relative member path")
+        }
+        check(Polish.validateManualEnergy(" ２３９ ", cancelled: false).minutesToFull == 6, "full-width energy digits")
         check(Polish.packFallbackMessage("資料夾已移動").contains("內建素材"), "fallback copy is actionable")
 
-        check(Rules.morningHour(6) && Rules.morningHour(10) && !Rules.morningHour(11) && !Rules.morningHour(5), "morning hours")
-        check(Rules.sleepyHour(23) && Rules.sleepyHour(5) && !Rules.sleepyHour(6) && !Rules.sleepyHour(22), "sleepy hours")
-        check(Rules.dayPart(7) == .morning && Rules.dayPart(14) == .day && Rules.dayPart(19) == .evening && Rules.dayPart(1) == .night, "day part")
-        check(Rules.dayPart(5, minute: 59) == .night && Rules.dayPart(6, minute: 0) == .morning, "night morning boundary")
-        check(Rules.dayPart(10, minute: 59) == .morning && Rules.dayPart(11, minute: 0) == .day, "morning day boundary")
-        check(Rules.dayPart(17, minute: 59) == .day && Rules.dayPart(18, minute: 0) == .evening, "day evening boundary")
-        check(Rules.dayPart(22, minute: 59) == .evening && Rules.dayPart(23, minute: 0) == .night, "evening night boundary")
-        check(Rules.morningGreetDue(hour: 6, minute: 0, today: "2026-12-25", lastGreeted: ""), "first morning greet")
-        check(!Rules.morningGreetDue(hour: 6, minute: 0, today: "2026-12-25", lastGreeted: "2026-12-25"), "same day silent")
-        check(Rules.morningGreetDue(hour: 10, minute: 59, today: "2026-12-26", lastGreeted: "2026-12-25"), "next morning greet")
-        check(!Rules.morningGreetDue(hour: 11, minute: 0, today: "2026-12-26", lastGreeted: "2026-12-25"), "daytime skips morning")
+        check(DayClock.morningHour(6) && DayClock.morningHour(10) && !DayClock.morningHour(11) && !DayClock.morningHour(5), "morning hours")
+        check(DayClock.sleepyHour(23) && DayClock.sleepyHour(5) && !DayClock.sleepyHour(6) && !DayClock.sleepyHour(22), "sleepy hours")
+        check(DayClock.dayPart(7) == .morning && DayClock.dayPart(14) == .day && DayClock.dayPart(19) == .evening && DayClock.dayPart(1) == .night, "day part")
+        check(DayClock.dayPart(5, minute: 59) == .night && DayClock.dayPart(6, minute: 0) == .morning, "night morning boundary")
+        check(DayClock.dayPart(10, minute: 59) == .morning && DayClock.dayPart(11, minute: 0) == .day, "morning day boundary")
+        check(DayClock.dayPart(17, minute: 59) == .day && DayClock.dayPart(18, minute: 0) == .evening, "day evening boundary")
+        check(DayClock.dayPart(22, minute: 59) == .evening && DayClock.dayPart(23, minute: 0) == .night, "evening night boundary")
+        check(DayClock.morningGreetDue(hour: 6, minute: 0, today: "2026-12-25", lastGreeted: ""), "first morning greet")
+        check(!DayClock.morningGreetDue(hour: 6, minute: 0, today: "2026-12-25", lastGreeted: "2026-12-25"), "same day silent")
+        check(DayClock.morningGreetDue(hour: 10, minute: 59, today: "2026-12-26", lastGreeted: "2026-12-25"), "next morning greet")
+        check(!DayClock.morningGreetDue(hour: 11, minute: 0, today: "2026-12-26", lastGreeted: "2026-12-25"), "daytime skips morning")
         check(Rules.reminderHoldsSpeech(due: true, bannerVisible: false) &&
               Rules.reminderHoldsSpeech(due: false, bannerVisible: true) &&
               !Rules.reminderHoldsSpeech(due: false, bannerVisible: false), "reminder holds speech")
@@ -145,23 +171,33 @@ enum PolishTests {
               Rules.returnClip(contacts: 8, poses: true) == "nuzzle" &&
               Rules.returnClip(contacts: 8, poses: true, nuzzle: false) == "greeting" &&
               Rules.returnClip(contacts: 8, poses: false) == "look", "return clips")
-        var lines = LineMemory()
-        check(lines.allows("加油"), "first line allowed")
-        lines.remember("加油")
-        check(!lines.allows("加油") && !lines.allows("小德蕾琪娜不知道喔～"), "line cooldown")
-        lines.tick(6.0)
-        check(!lines.allows("加油"), "recent line stays blocked")
-        check(lines.allows("小德蕾琪娜不知道喔～"), "fresh line after cooldown")
-        lines.remember("小德蕾琪娜不知道喔～")
-        lines.tick(6.0)
-        lines.remember("今天也一起加油")
-        lines.tick(6.0)
-        check(!lines.allows("加油") && !lines.allows("小德蕾琪娜不知道喔～") && !lines.allows("今天也一起加油"), "last three lines stay blocked")
-        check(lines.allows("回來啦"), "fourth line allowed")
+        let pool = DialogueStore(source: "head|*|a\nhead|*|b\nhead|*|c\nhead|*|d")
+        struct FixedRandom: RandomNumberGenerator {
+            mutating func next() -> UInt64 { UInt64.max }
+        }
+        var rng = FixedRandom()
+        var picker = LinePicker()
+        func pick(_ time: Double) -> String? {
+            picker.candidate("head", period: .day, now: time, store: pool, using: &rng)
+        }
+        check(pick(0) == "d", "injected selection")
+        picker.shown("d", now: 0)
+        check(pick(5.99) == nil && pick(6) == "c", "one cooldown")
+        picker.shown("c", now: 6)
+        picker.shown("b", now: 12)
+        check(pick(18) == "a", "last three lines stay blocked")
+        picker.shown("a", now: 18)
+        check(pick(24) == "d", "oldest line available")
+        let malformed = "head||*|bad"
+        check(DialogueParser.lenient(malformed).isEmpty &&
+              (try? DialogueParser.strict(malformed, events: ["head"])) == nil, "empty fields do not shift columns")
+        check(BehaviorScheduler.mood(period: .day, contacts: 0, idleAway: 90, sinceInteract: 90) == .sleepy &&
+              Rules.awayDrowsyAfter(hour: 13) == 120, "sleepy weighting precedes the daytime away response")
 
         var streak = TapRepeat()
         check(!streak.note("head", now: 0) && !streak.note("head", now: 1) && streak.note("head", now: 2),
               "third same-zone tap teases")
+        check(!streak.note("head", now: 2.1), "fourth tap does not repeat")
         streak.reset()
         _ = streak.note("head", now: 0)
         _ = streak.note("head", now: 1)
@@ -182,12 +218,12 @@ enum PolishTests {
         grab.noteLift(true)
         check(grab.holdEvent(12) == nil, "lift spoken skips struggle")
         check(grab.holdEvent(16) == "hold", "long grab becomes resigned")
-        check(grab.releaseEvent(perched: false, now: 16) == "drop", "air release drops")
-        check(grab.releaseEvent(perched: true, now: 16) == "perch", "sill release prefers perch")
+        check(grab.releaseEvent(perched: false) == "drop", "air release drops")
+        check(grab.releaseEvent(perched: true) == "perch", "sill release prefers perch")
         grab.end()
         grab.begin(20)
         check(grab.holdEvent(20.20) == "struggle", "unspoken lift can struggle")
-        check(grab.releaseEvent(perched: false, now: 21) == "drop", "short release is drop")
+        check(grab.releaseEvent(perched: false) == "drop", "short release is drop")
 
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: temp) }
@@ -203,6 +239,8 @@ enum PolishTests {
         check(!bad.0 && bad.1.contains("第 1 行"), "inspect reports line error")
         check(dialogue.candidate("head", hour: 12, now: 1) == "已載入", "failed inspect leaves dialogue")
 
+        check(!dialogue.load(temp) && dialogue.usingCustom &&
+              dialogue.candidate("head", hour: 12, now: 1) == "已載入", "failed reload leaves valid custom dialogue")
         print("PASS polish tests")
     }
 }

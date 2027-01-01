@@ -40,7 +40,9 @@ echo "== 資源檔"
 
 echo "== 交叉編譯 DesktopPet.exe"
 "$CXX" -std=c++17 -O2 -Wall -Wextra -municode -mwindows -DNDEBUG -I../shared \
-  -o "$OUT/DesktopPet.exe" src/main_win.cpp src/win_globals.cpp src/win_host.cpp src/win_note.cpp src/win_dialog.cpp src/win_menu.cpp src/win_input.cpp $SRC "$OUT/DereqinaPet.res.o" \
+  -o "$OUT/DesktopPet.exe" src/main_win.cpp src/win_app.cpp src/win_sensing.cpp src/win_render.cpp \
+  src/win_chrome.cpp src/win_secrets.cpp src/win_note.cpp src/win_http.cpp src/win_dialogs_common.cpp \
+  src/win_settings.cpp src/win_hoyolab_ui.cpp src/win_menu.cpp src/win_input.cpp src/win_hotkeys.cpp $SRC "$OUT/DereqinaPet.res.o" \
   -static -static-libgcc -static-libstdc++ -s \
   -ldwmapi -lshell32 -lcomdlg32 -lcomctl32 -lgdi32 -luser32 -lkernel32 -ladvapi32 -lole32 -lshcore -lwinhttp -lwinpthread
 rm -f "$OUT/DereqinaPet.res.o"

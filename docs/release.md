@@ -12,6 +12,8 @@
 
 每次更新同步維護 README、平台指南、更新紀錄與權利聲明。候選文件可按目標版號寫，下載仍以公開發行頁為準；確認公開的 Assets 再更新發行狀態。
 
+CI 的 `preflight` 先執行 `python3 .github/scripts/release_bundle.py check-version` 核對版本、標籤與角色登錄，並執行素材稽核、封裝測試與幾何測試。建置工作沿用它輸出的版本。平台封裝腳本向 `release_bundle.py artifact` 取得檔名。唯讀的 `release-candidate` 僅下載 `desktop-pet-*`，驗證封包並在複製時計算 SHA-256。標籤的 `release` 工作會重新驗證並用 `cmp` 核對清單，通過後才建立草稿。
+
 ### v1.0.0 候選成果清單
 
 - `DesktopPet-macOS-arm64-1.0.0.zip`

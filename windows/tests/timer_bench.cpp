@@ -1,4 +1,6 @@
 #include "win_app.hpp"
+#include "win_ui.hpp"
+#include "win_decide.hpp"
 #include <psapi.h>
 #include <cstdio>
 #include <pdh.h>
@@ -33,10 +35,10 @@ struct BenchHost : WinHost {
     void requestRedraw() override {
         if(!app->panel || !IsWindowVisible(app->panel)) return;
         auto a=cycles();
-        app->pet.render(app->canvas);
+        app->pet.render(app->render.canvas);
         auto b=cycles();
         RECT r; GetWindowRect(app->panel,&r);
-        present(app,app->panel,app->canvas,r.left,r.top);
+        present(app,app->panel,app->render.canvas,r.left,r.top);
         render+=b-a; submit+=cycles()-b;
     }
     std::string configDir() override { return U(exeDir() + L"\\bench-empty"); }
@@ -59,7 +61,6 @@ int main(int argc,char** argv) {
     }
     WinApp app;
     BenchHost host;
-    gApp = &app;
     app.host.app = host.app = &app;
     auto& pet = app.pet;
     pet.host = &host;
@@ -73,9 +74,9 @@ int main(int argc,char** argv) {
     pet.mode = CompanionMode::Stay;
     pet.nextLifeAt = 1e9;
     pet.avoidFullscreen = false;
-    app.panel = makeLayered(L"BenchPanel",L"QA",panelProc);
-    app.hover = makeLayered(L"BenchHover",L"QA",hoverProc);
-    app.hint = makeLayered(L"BenchHint",L"QA",DefWindowProcW);
+    app.panel = makeLayered(app, L"BenchPanel",L"QA",panelProc);
+    app.hover = makeLayered(app, L"BenchHover",L"QA",hoverProc);
+    app.hint = makeLayered(app, L"BenchHint",L"QA",DefWindowProcW);
     host.place(pet.position);
     ShowWindow(app.panel,SW_SHOWNOACTIVATE);
     WNDCLASSW wc{};
@@ -83,7 +84,7 @@ int main(int argc,char** argv) {
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.lpszClassName = L"BenchTray";
     RegisterClassW(&wc);
-    app.trayWnd = CreateWindowW(wc.lpszClassName,L"",0,0,0,0,0,HWND_MESSAGE,nullptr,wc.hInstance,nullptr);
+    app.trayWnd = CreateWindowW(wc.lpszClassName,L"",0,0,0,0,0,HWND_MESSAGE,nullptr,wc.hInstance,&app);
     if (!app.panel || !app.trayWnd || !SetTimer(app.trayWnd,2,1000,nullptr)) return 2;
 #ifdef BASELINE
     SetTimer(app.trayWnd,1,33,nullptr);
@@ -108,7 +109,7 @@ int main(int argc,char** argv) {
     };
     auto sample = [&](const char* stage, double seconds) {
         frames=activities=0;
-        int full=fullPresents;
+        int full=app.diag.fullPresents;
         host.render=host.submit=0;
         meter.start(); double t=mono(),c=cpu();
         auto start=cycles();
@@ -122,13 +123,13 @@ int main(int argc,char** argv) {
         PROCESS_MEMORY_COUNTERS_EX m{};
         GetProcessMemoryInfo(GetCurrentProcess(),(PROCESS_MEMORY_COUNTERS*)&m,sizeof m);
         printf("%s sec=%.2f animation=%d activity=%d presents=%d cpu_ms=%.1f private_MiB=%.2f ws_MiB=%.2f visible=%d\n",
-            stage,duration,frames,activities,fullPresents-full,used*1000,
+            stage,duration,frames,activities,app.diag.fullPresents-full,used*1000,
             m.PrivateUsage/1048576.,m.WorkingSetSize/1048576.,IsWindowVisible(app.panel));
         fflush(stdout);
     };
     if (argc>1 && (poll || std::string(argv[1])=="profile")) {
         pump(2);
-        printf("size %dx%d\n",app.canvas.w,app.canvas.h);
+        printf("size %dx%d\n",app.render.canvas.w,app.render.canvas.h);
         sample("idle",15);
         pet.toggleHide();
         pump(.3);
@@ -140,18 +141,18 @@ int main(int argc,char** argv) {
     if(!frames || !IsWindowVisible(app.panel)) return 3;
     pet.toggleHide();
     pump(.2);
-    int before=fullPresents;
+    int before=app.diag.fullPresents;
     sample("hidden",6);
-    if(IsWindowVisible(app.panel)||activities<5||before!=fullPresents) return 4;
+    if(IsWindowVisible(app.panel)||activities<5||before!=app.diag.fullPresents) return 4;
 #ifndef BASELINE
     if(frames) return 5;
 #endif
     double wake=mono();
     if(!pet.recoverShowCharacter()) return 6;
-    while(fullPresents==before && mono()-wake<1) pump(.01);
+    while(app.diag.fullPresents==before && mono()-wake<1) pump(.01);
     printf("wake_ms %.1f\n",1000*(mono()-wake));
     sample("restored",2);
-    if(!frames || !IsWindowVisible(app.panel) || fullPresents==before) return 7;
+    if(!frames || !IsWindowVisible(app.panel) || app.diag.fullPresents==before) return 7;
 #ifndef BASELINE
     for(int i=0;i<100;i++) {
         pet.toggleHide();

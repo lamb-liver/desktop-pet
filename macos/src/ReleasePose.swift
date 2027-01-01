@@ -2,7 +2,7 @@ import AppKit
 import CoreGraphics
 
 // Precomputed from the approved 144 px poses. Never mix two silhouettes.
-struct ReleasePoseOffset {
+struct ReleasePoseOffset: Equatable {
     let bands: [Double]
     init?(_ bands: [Double]) {
         guard bands.count == 8, bands.enumerated().allSatisfy({ i,v in

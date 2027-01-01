@@ -23,7 +23,7 @@ extension Companion3D {
 
     func applyPackDialogue() {
         let events = (pack?.characterZones ?? []).map { $0.dialogue.isEmpty ? $0.name : $0.dialogue }
-        dialogue.usePackDefault(pack?.packDialogue ?? "", builtin: currentPackId == "dereqina",
+        dialogue.usePackDefault(pack?.packDialogue ?? [], builtin: currentPackId == "dereqina",
                                 events: events, policy: pack?.speech ?? SpeechPolicy())
         loadDialoguePreferences()
     }
@@ -71,11 +71,11 @@ extension Companion3D {
 
     @objc func reloadDialogue() {
         let loaded = dialogue.load(dialogueURL)
-        PetRuntime.defaults.set(false, forKey: dialoguePreferenceKey)
+        if loaded { PetRuntime.defaults.set(false, forKey: dialoguePreferenceKey) }
         let message = dialogue.usingCustom ? "已載入自訂台詞" : "尚未填寫自訂台詞"
         packDialogueWarning = dialogue.loadIssue.isEmpty ? (pack?.dialogueWarning ?? "") : dialogue.loadIssue
         let reason = dialogue.loadIssue.isEmpty ? "缺少 dialogue.txt" : dialogue.loadIssue
-        dialogueNotice(loaded ? message : reason + "，已回到角色預設", error: !loaded)
+        dialogueNotice(loaded ? message : reason + "，保留目前台詞", error: !loaded)
     }
 
     @objc func restoreDialogue() {

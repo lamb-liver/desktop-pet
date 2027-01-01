@@ -68,12 +68,12 @@ static void presentStep(Probe& h) {
     // walking limits as the movement planner.
     x=clampd(x,p.screen.visible.x,p.screen.visible.maxX()-p.panelW());
     if(h.dirty) {
-        p.render(h.app->canvas);
+        p.render(h.app->render.canvas);
         p.lastDrawnIndex=p.shownIndex;
     }
     int y=desktopYDown(GetSystemMetrics(SM_YVIRTUALSCREEN),GetSystemMetrics(SM_CYVIRTUALSCREEN),p.position.maxY());
     if(h.dirty || bounds(h.app->panel).x!=std::lround(x))
-        present(h.app,h.app->panel,h.app->canvas,int(std::lround(x)),y);
+        present(h.app,h.app->panel,h.app->render.canvas,int(std::lround(x)),y);
     h.dirty=false;
 }
 
@@ -200,7 +200,7 @@ static Run reverseRun(Probe& h,Rect area,bool left,int at,bool trial,bool live,d
         double x=bounds(h.app->panel).x;
         require(x>=area.x-.5 && x+p.panelW()<=area.maxX()+.5,"outside");
         if(edge) {
-            const auto& c=h.app->canvas;
+            const auto& c=h.app->render.canvas;
             for(int y=0;y<c.h;y++) for(int u=0;u<c.w;u++) {
                 if(c.px[4*(y*c.w+u)+3]==0) continue;
                 clearance=std::min(clearance,std::min(x+u-work.x,work.maxX()-x-u-1));

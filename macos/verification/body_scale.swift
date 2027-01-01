@@ -1,10 +1,15 @@
 // Real rendered packs are supplied externally, without installing them into the user's account.
 let paths = ProcessInfo.processInfo.environment["PET_BODY_SCALE_PACKS"]?.components(separatedBy: "|") ?? []
-check(paths.count == 2, "provide Fio and Remielle rendered-only pack paths")
+check(!paths.isEmpty && !paths.contains(""), "provide registered rendered-only pack paths")
 let packs = [p.pack!] + (try paths.map { try PetPack(rootURL: URL(fileURLWithPath:$0)) })
-for (actor, cm) in zip(packs, [140.0,156.0,167.0]) {
+let knownHeights = ["dereqina": 140.0, "phoenix-fantasy": 156.0, "remielle-shadow-pool": 167.0]
+for actor in packs {
+    let cm = actor.bodyScale.heightCm
+    check(cm > 0, "expected positive stature for \(actor.characterId)")
+    if let expected = knownHeights[actor.characterId] {
+        check(cm == expected, "expected body stature for \(actor.characterId)")
+    }
     p.installPack(actor, persist:false)
-    check(actor.bodyScale.heightCm == cm, "expected body stature")
     if actor.characterId == "remielle-shadow-pool" {
         check(!actor.hasClip("nuzzle") && actor.hasClip("swing"), "no misleading nuzzle alias")
         check(PetTouch.head.tapAction(seated:false,hasClip:{actor.hasClip($0)},allowHeadFallback:true)=="look", "head fallback")
@@ -49,4 +54,4 @@ for (actor, cm) in zip(packs, [140.0,156.0,167.0]) {
         check(clip.spec.width==actor.manifest.frameWidth && clip.spec.height==actor.manifest.frameHeight,"same canvas for all clips")
     }
 }
-print("PASS actual three-character AppKit panel body scale and clip loading")
+print("PASS registered character AppKit panel body scale and clip loading")

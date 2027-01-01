@@ -60,13 +60,14 @@ extension Companion3D {
         hintPanel?.level = pinned ? NSWindow.Level(rawValue: petLevel.rawValue + 2) : .normal
     }
 
+    var allPanels: [NSPanel] {
+        [panel, closePanel, hoverPanel, hintPanel].compactMap { $0 }
+    }
+
     func keepPetFrontIfNeeded() {
-        guard pinned, !screensAsleep, shielded == false, refuge == nil || panel?.isVisible == true,
-              status.interactive, panel?.isVisible == true else { return }
-        panel.orderFrontRegardless()
-        if closePanel?.isVisible == true { closePanel.orderFrontRegardless() }
-        if hoverPanel?.isVisible == true { hoverPanel?.orderFrontRegardless() }
-        if hintPanel?.isVisible == true { hintPanel?.orderFrontRegardless() }
+        guard pinned, !screensAsleep, shielded == false, refuge == nil,
+              status.interactive, let panel, panel.isVisible else { return }
+        for window in allPanels where window.isVisible { window.orderFrontRegardless() }
     }
 
     @objc func toggleLife() { lifeEnabled.toggle(); DesktopFlag.lifeEnabled.save(lifeEnabled, to: PetRuntime.defaults); syncMenu() }
@@ -76,8 +77,12 @@ extension Companion3D {
         view.emote = nil
         cancelTap()
         interaction.interrupt()
-        lockClickThrough.toggle()
-        DesktopFlag.lockClickThrough.save(lockClickThrough, to: PetRuntime.defaults)
+        if launchPassThrough {
+            launchPassThrough = false
+        } else {
+            lockClickThrough.toggle()
+            DesktopFlag.lockClickThrough.save(lockClickThrough, to: PetRuntime.defaults)
+        }
         refreshPointerControls()
         announcePassThroughChange()
     }
@@ -145,20 +150,24 @@ extension Companion3D {
         let behavior: NSWindow.CollectionBehavior = followAllSpaces
             ? [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
             : [.moveToActiveSpace, .fullScreenAuxiliary, .ignoresCycle]
-        panel?.collectionBehavior = behavior
-        closePanel?.collectionBehavior = behavior
-        hoverPanel?.collectionBehavior = behavior
-        hintPanel?.collectionBehavior = behavior
+        for window in allPanels { window.collectionBehavior = behavior }
     }
 
     func scheduleActivity() {
         activityTimer?.invalidate()
         activityTimer = nil
         guard !screensAsleep else { return }
-        guard let next = CompanionSchedule.activityDelay(
+        guard var next = CompanionSchedule.activityDelay(
             now: PetRuntime.now(), snooze: snoozeUntil, reminder: activeReminder?.fireAt,
             temporaryPass: temporaryUntil
         ) else { return }
+        if !companionOnly, snoozeUntil == nil, foregroundRule != .hide,
+           let recheckAt = desktopMonitor.lastDecision.recheckAt {
+            let remaining = recheckAt - PetRuntime.uptime()
+            // Only accelerate an already eligible activity timer; ignore
+            // expired deadlines so a stale verdict cannot spin the run loop.
+            if remaining > 0 { next = min(next, max(0.05, remaining)) }
+        }
         let poll = Timer(timeInterval:next, target:self, selector:#selector(refreshActivity),userInfo:nil,repeats:false)
         poll.fireDate = Date(timeIntervalSinceNow:next)
         poll.tolerance = min(0.08, next * 0.05)
@@ -167,7 +176,7 @@ extension Companion3D {
     }
 
     func scheduleTickTimer() {
-        guard !screensAsleep, shielded == false else {
+        guard !screensAsleep, shielded == false, pack != nil, panel != nil else {
             timer?.invalidate()
             timer = nil
             return
@@ -183,9 +192,10 @@ extension Companion3D {
         )
         let interval = 1.0/hz
         if let timer, timer.isValid && timer.timeInterval == interval { return }
+        let previousInterval = timer?.timeInterval
         timer?.invalidate()
         let t = Timer(timeInterval:interval, target:self, selector:#selector(tick), userInfo:nil, repeats:true)
-        if hz == 15, timer?.timeInterval == CompanionSchedule.frameInterval,
+        if hz == 15, previousInterval == CompanionSchedule.frameInterval,
            pack.builtInPoses, state == .idle || state == .action {
             t.fireDate = Date(timeIntervalSinceNow: CompanionSchedule.firstRestDelay(time: clipTime))
         }
@@ -196,7 +206,7 @@ extension Companion3D {
 
     @objc func powerStateChanged() {
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
+            guard let self, self.startupPhase != .terminating else { return }
             if #available(macOS 12.0, *) {
                 self.lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
             }
@@ -247,17 +257,24 @@ extension Companion3D {
     }
 
     func editAppRule(_ id: String) {
+        if let rule = presentAppRuleAlert(title: "編輯 App 規則", current: appRules[id] ?? .automatic) {
+            setRule(id, rule)
+        }
+    }
+
+    func presentAppRuleAlert(title: String, info: String? = nil, current: AppRule) -> AppRule? {
         let alert = NSAlert()
-        alert.messageText = "編輯 App 規則"
+        alert.messageText = title
+        if let info { alert.informativeText = info }
         let options = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 265, height: 26))
         options.addItems(withTitles: AppRule.allCases.map { $0.title })
-        options.selectItem(at: AppRule.allCases.firstIndex(of: appRules[id] ?? .automatic) ?? 0)
+        options.selectItem(at: AppRule.allCases.firstIndex(of: current) ?? 0)
         alert.accessoryView = options
         alert.addButton(withTitle: "儲存")
         alert.addButton(withTitle: "取消")
-        if alert.runModalOnSettings(settingsWindow?.window) == .alertFirstButtonReturn {
-            setRule(id, AppRule.allCases[options.indexOfSelectedItem])
-        }
+        guard alert.runModalOnSettings(settingsWindow?.window) == .alertFirstButtonReturn,
+              AppRule.allCases.indices.contains(options.indexOfSelectedItem) else { return nil }
+        return AppRule.allCases[options.indexOfSelectedItem]
     }
 
     func maybeShowIntroHint() {
@@ -270,7 +287,7 @@ extension Companion3D {
         if refuge != nil && !blockedIntroShown && panel?.isVisible == true {
             blockedIntroShown = true
             let cause = desktopMonitor.protectionReason.isEmpty ? "避讓中" : desktopMonitor.protectionReason
-            showHint(cause + " · 選單列 → 設定 → 桌面", glyph: .info, seconds: 9, allowResting: true)
+            showHint(cause + " · 選單列 → 設定 → 桌面", glyph: .info, seconds: 9, options: .init(allowResting: true))
             return
         }
         var gate = Product.IntroGate()
@@ -307,30 +324,67 @@ extension Companion3D {
     }
 
     func resetDesktopSettings() {
-        setMode(.free)
-        if !pinned { togglePin() }
-        if lockClickThrough { toggleLockClickThrough() }
-        if !followAllSpaces { toggleFollowAllSpaces() }
-        approachCursor = true
-        seekSill = true
-        persistExploreFlags()
-        if !lifeEnabled { toggleLife() }
-        if !strokesEnabled { toggleStrokes() }
-        if !responsive { toggleResponses() }
-        if !hoverChromeEnabled { toggleHoverChrome() }
-        reduceMotionPreference = false
-        DesktopFlag.reduceMotion.save(false, to: PetRuntime.defaults)
-        motionPreferenceChanged()
-        requestWidth(144)
-        clearBookmark()
-        appRules.removeAll()
-        extraGames.removeAll()
-        AppRule.save(appRules, to: PetRuntime.defaults)
-        clearHotkeys()
-        reminders.removeAll()
-        remindersChanged()
-        stayOnSill = false
-        syncMenu()
+        withBatchedMenuUpdates {
+            let defaults = PetRuntime.defaults
+            for item in Product.ResetItem.allCases {
+                switch item {
+                case .mode: setMode(.free)
+                case .pin:
+                    pinned = true
+                    DesktopFlag.pinned.save(true, to: defaults)
+                case .pass:
+                    if manualPassThrough || temporaryUntil != nil {
+                        view.emote = nil
+                        cancelTap()
+                        interaction.interrupt()
+                    }
+                    clearTemporaryPassState()
+                    lockClickThrough = false
+                    launchPassThrough = false
+                    DesktopFlag.lockClickThrough.save(false, to: defaults)
+                case .spaces:
+                    followAllSpaces = true
+                    DesktopFlag.followAllSpaces.save(true, to: defaults)
+                case .placement:
+                    requestWidth(144)
+                    clearBookmark()
+                    stayOnSill = false
+                case .approach: approachCursor = true
+                case .sill: seekSill = true
+                case .interaction:
+                    if !strokesEnabled { interaction.interrupt() }
+                    if !responsive { social.rest() }
+                    lifeEnabled = true
+                    strokesEnabled = true
+                    responsive = true
+                    for flag in [DesktopFlag.lifeEnabled, .strokesEnabled, .responses] {
+                        flag.save(true, to: defaults)
+                    }
+                case .hover:
+                    hoverChromeEnabled = true
+                    DesktopFlag.hoverChrome.save(true, to: defaults)
+                case .motion:
+                    reduceMotionPreference = false
+                    DesktopFlag.reduceMotion.save(false, to: defaults)
+                    motionPreferenceChanged()
+                case .rules:
+                    appRules.removeAll()
+                    extraGames.removeAll()
+                    AppRule.save(appRules, to: defaults)
+                case .hotkeys: clearHotkeys()
+                case .reminders:
+                    reminders.removeAll()
+                    remindersChanged()
+                }
+            }
+            persistExploreFlags()
+            if snoozeUntil == nil { scheduleActivity() }
+
+            applyPinnedLevels()
+            applyCollectionBehavior()
+            refreshPointerControls()
+            keepPetFrontIfNeeded()
+        }
     }
 
     func announceOnce(_ text: String) {
@@ -362,17 +416,15 @@ extension Companion3D {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        stopStartupAndServices()
         unregisterGlobalHotkeys()
         timer?.invalidate(); timer = nil
         activityTimer?.invalidate(); activityTimer = nil
         singleTap?.invalidate(); singleTap = nil
         stopEnergyTimer()
         hideHoverChrome()
-        panel?.orderOut(nil)
-        closePanel?.orderOut(nil)
-        hoverPanel?.orderOut(nil)
-        hintPanel?.orderOut(nil)
-        if let statusItem { NSStatusBar.system.removeStatusItem(statusItem) }
+        for window in allPanels { window.orderOut(nil) }
+        if let statusItem { NSStatusBar.system.removeStatusItem(statusItem); self.statusItem = nil }
         DistributedNotificationCenter.default().removeObserver(self)
         if sizeSaveTimer != nil { saveSizes() }
     }
@@ -388,7 +440,7 @@ extension Companion3D {
     }
 
     func requestWidth(_ width:Int) {
-        guard canAdjustWidth, let display = screen else { return }
+        guard canAdjustWidth, panel != nil, pack != nil, let display = screen else { return }
         let id = screenKey(display)
         let pt = min(216,max(108,width))
         sizing.set(pt,for:id)
@@ -407,6 +459,7 @@ extension Companion3D {
     }
 
     private func updateWidth(_ pt:Int,in display:NSScreen) {
+        guard let panel, let pack else { return }
         interaction.interrupt()
         deferredSize = nil
         guard widthPt != pt else { settingsWindow?.updatePlacement(); return }
@@ -416,8 +469,19 @@ extension Companion3D {
         let anchor = sitPoint
         widthPt = pt
         let seated = seat != nil
-        let x = seated ? anchor.x - size.width*CGFloat(pack.manifest.sitXFrac) : oldCenter-size.width * soleXFrac
-        let y = seated ? anchor.y - size.height*CGFloat(pack.manifest.seatYFrac) : (freeRoamDesktop ? position.y + (panel.frame.height-size.height)*CGFloat(pack.manifest.footYFrac) : floorOrigin(in:area))
+        let x: CGFloat
+        let y: CGFloat
+        if seated {
+            x = anchor.x - size.width * CGFloat(pack.manifest.sitXFrac)
+            y = anchor.y - size.height * CGFloat(pack.manifest.seatYFrac)
+        } else {
+            x = oldCenter - size.width * soleXFrac
+            if freeRoamDesktop {
+                y = position.y + (panel.frame.height - size.height) * CGFloat(pack.manifest.footYFrac)
+            } else {
+                y = floorOrigin(in: area)
+            }
+        }
         let bottom = !seated && !freeRoamDesktop ? min(area.minY, y) : area.minY
         position = CGPoint(x:max(area.minX,min(area.maxX-size.width,x)),
                            y:max(bottom,min(area.maxY-size.height,y)))
@@ -451,20 +515,15 @@ extension Companion3D {
 
     func floorOrigin(in area:CGRect) -> CGFloat {
         if pack.bodyScale.heightCm > 0 {
-            return area.minY + (9 - panelSize.height * CGFloat(pack.manifest.footYFrac)).rounded()
+            return area.minY + (LayoutMetrics.calibratedFloorInset - panelSize.height * CGFloat(pack.manifest.footYFrac)).rounded()
         }
         // All sizes share the visible sole line of the 144 pt pose.
         let canonicalH = PetSizes.size(max(1, pack.manifest.canonicalPt)).height
-        let inset = 4 + (canonicalH-panelSize.height)*CGFloat(pack.manifest.footYFrac)
+        let inset = LayoutMetrics.legacyFloorInset + (canonicalH-panelSize.height)*CGFloat(pack.manifest.footYFrac)
         return area.minY + max(0,inset.rounded())
     }
 
     @objc func quitApp() {
-        timer?.invalidate(); timer = nil
-        activityTimer?.invalidate(); activityTimer = nil
-        panel?.orderOut(nil)
-        closePanel?.orderOut(nil)
-        hideHoverChrome()
         NSApp.terminate(nil)
     }
 

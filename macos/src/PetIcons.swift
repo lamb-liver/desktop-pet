@@ -64,6 +64,8 @@ enum PetGlyph: String {
 enum PetIcons {
     static let lime = NSColor(srgbRed: 0xC6 / 255.0, green: 0xF6 / 255.0, blue: 0x00 / 255.0, alpha: 1)
     static let limeSoft = NSColor(srgbRed: 0x9E / 255.0, green: 0xF0 / 255.0, blue: 0x1A / 255.0, alpha: 1)
+    static let passThroughHint = NSColor(srgbRed: 1.0, green: 0.72, blue: 0.25, alpha: 1)
+    static let passThroughIndicator = NSColor(srgbRed: 1.0, green: 0.62, blue: 0.15, alpha: 1)
     static let ink = NSColor(srgbRed: 0.075, green: 0.082, blue: 0.07, alpha: 0.92)
     static let inkEdge = NSColor(srgbRed: 0.30, green: 0.32, blue: 0.27, alpha: 1)
 

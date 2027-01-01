@@ -145,11 +145,14 @@ enum SessionTests {
             }
             precondition(replies.isEmpty)
         }
-        var applied = false
-        let stop = recovery.verify(role:role,server:server,id:"123",token:"new",recovering:true) { _ in applied = true }
+        var applied = 0
+        let stop = recovery.verify(role:role,server:server,id:"123",token:"new",recovering:true) { result in
+            if case .failure(let error) = result, error is CancellationError { applied += 1 }
+            else { preconditionFailure("expected cancellation") }
+        }
         stop()
         replies.removeFirst()(.success(note))
-        precondition(!applied && recovery.canRecover && items == priorItems)
+        precondition(applied == 1 && recovery.canRecover && items == priorItems)
         _ = recovery.verify(role:role,server:server,id:"123",token:"new",recovering:true) { result in
             do {
                 try recovery.recover(role:role,server:server,id:"123",token:"new",verified:result.get())
@@ -248,14 +251,17 @@ enum SessionTests {
         let policy = session()
         precondition(!policy.offline && policy.pauseWhenHidden)
         let initialCancels = cancelled
-        var completed = false
-        let cancel = policy.verify(role:"1300000000",server:"prod_gf_jp",id:"123",token:"mock") { _ in completed = true }
+        var completed = 0
+        let cancel = policy.verify(role:"1300000000",server:"prod_gf_jp",id:"123",token:"mock") { result in
+            if case .failure(let error) = result, error is CancellationError { completed += 1 }
+            else { preconditionFailure("expected cancellation") }
+        }
         policy.setOffline(true)
         cancel()
         blockedLink(policy)
         policy.setOffline(false)
         replies.removeFirst()(.success(note))
-        precondition(!completed && cancelled == initialCancels+1)
+        precondition(completed == 1 && cancelled == initialCancels+1)
         try policy.link(role:"1300000000",server:"prod_gf_jp",id:"123",token:"mock",verified:note)
         policy.refresh(force:true)
         policy.setHidden(true)

@@ -292,6 +292,20 @@ int main(int argc, char** argv) {
     if (BehaviorScheduler{}.pick(0, 12, 0, false, false, 0, false, false,
             [](const std::string& id) { return id == "boot"; }) != "boot")
         return fail("shoe action without held or nuzzle");
+    BehaviorScheduler zero;
+    zero.remember("look");
+    if (zero.pick(0, 14, 0, false, false, 0) != "tuck") return fail("zero random skips blocked look");
+    zero.remember("look");
+    if (zero.pick(0, 14, 0, false, false, 0, false, false,
+            [](const std::string& id) { return id == "stretch"; }) != "idle")
+        return fail("disabled scheduler fallback stays idle");
+    DragSway handoff;
+    handoff.grip = Pt{0.514, 0.618};
+    handoff.advance(900, 1.0 / 60.0, true, 1);
+    double priorAngle = handoff.angle;
+    handoff.grip.reset();
+    handoff.advance(0, 0, false, 1);
+    if (std::abs(handoff.angle - priorAngle) > 1e-9) return fail("pendulum to spring preserves angle");
     std::string a = life.pick(0.1, 14, 4, true, true, 0);
     std::string b = life.pick(0.1, 14, 4, true, true, 0);
     std::string c = life.pick(0.1, 14, 4, true, true, 0);
@@ -1942,10 +1956,25 @@ int main(int argc, char** argv) {
         std::ofstream(customPath) << "hat|*|target\n";
         pet2.host = &host2;
         pet2.loadPrefs((root / "settings.json").u8string());
-        auto finishSelection = [&] {
+        auto finishSelection = [&](const char* archive = nullptr) {
+            // The real ZIP fixtures also extract thousands of files on Windows runners.
+            // Keep the shorter deadline for ordinary selection and cancellation tests.
+            const auto timeout = std::chrono::seconds(archive ? 60 : 12);
+            const auto started = std::chrono::steady_clock::now();
             while (pet2.packLoader.busy()) {
-                if (!pet2.packLoader.ready(std::chrono::seconds(12))) return false;
+                if (!pet2.packLoader.ready(timeout)) {
+                    std::fprintf(stderr, "%s worker timed out after %llds (%s)\n",
+                                 archive ? archive : "pack selection", (long long)timeout.count(),
+                                 pet2.packProgress.c_str());
+                    return false;
+                }
                 pet2.pollPack();
+            }
+            if (archive) {
+                auto elapsed = std::chrono::steady_clock::now() - started;
+                std::fprintf(stderr, "%s import %lld ms, active=%s, progress=%s\n", archive,
+                             (long long)std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count(),
+                             pet2.currentPackId.c_str(), pet2.packProgress.c_str());
             }
             return pet2.packProgress.empty();
         };
@@ -1953,7 +1982,7 @@ int main(int argc, char** argv) {
             int confirmations = 0;
             auto run = [&](bool accept) {
                 pet2.importZip(argv[3],[&](const std::string&) { ++confirmations; return accept; });
-                return finishSelection() && pet2.packError.empty() && pet2.currentPackId == "phoenix-fantasy";
+                return finishSelection("phoenix-fantasy") && pet2.packError.empty() && pet2.currentPackId == "phoenix-fantasy";
             };
             if (!run(false) || confirmations) return fail(("ZIP import " + pet2.packError).c_str());
             auto marker = packs/"phoenix-fantasy"/"custom.txt";
@@ -1979,7 +2008,7 @@ int main(int argc, char** argv) {
             std::filesystem::rename(interrupted, installed);
             if (argc > 4) {
                 pet2.importZip(argv[4], [](const std::string&) { return false; });
-                if (!finishSelection() || !pet2.packError.empty() ||
+                if (!finishSelection("remielle-shadow-pool") || !pet2.packError.empty() ||
                     pet2.currentPackId != "remielle-shadow-pool" || !pet2.dialogue.speech.oncePerPhase ||
                     pet2.dialogue.speech.specialRows.size()!=10 ||
                     pet2.dialogue.candidate("water",12,10,0,99,99,true).empty())

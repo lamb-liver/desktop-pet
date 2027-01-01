@@ -1,6 +1,3 @@
-p.shielded=false
-p.resetBond()
-check(p.pack.hasPoses,"extras")
 func resetPose(_ width:Int=144) {
     p.move(to:display,fraction:0.5)
     p.requestWidth(width)
@@ -21,6 +18,7 @@ func verifySillChanges(_ width: Int) {
     let anchor = CGPoint(x: box.minX+116, y: box.maxY)
     mockWindows = [(140, box)]
     check(p.tryPerch(at: anchor), "initial wide seat")
+    check(abs(p.perch.nextSeattilt - p.stableSince - 16) < 0.01, "seat tilt uses shared start time")
     tick(85)
     // A press can arrive between the previous opaque hit and the next display tick.
     let head = point(0.4,0.68)
@@ -34,10 +32,9 @@ func verifySillChanges(_ width: Int) {
     }
     check(p.updateHit(at:head), "opaque head is interactive")
     let edgeHit = p.updateHit(at:edge)
-    let originalButtons = PetRuntime.buttons
-    PetRuntime.buttons = { 1 }
-    check(!p.updateHit(at:head) && p.panel.ignoresMouseEvents, "external drag passes through")
-    PetRuntime.buttons = originalButtons
+    withMockRuntime(buttons: { 1 }) {
+        check(!p.updateHit(at:head) && p.panel.ignoresMouseEvents, "external drag passes through")
+    }
     _ = p.updateHit(at:head)
     press(title)
     check(p.held == nil && !edgeHit, "titlebar and top resize edge must pass through")
@@ -51,10 +48,10 @@ func verifySillChanges(_ width: Int) {
     }
     press(head)
     check(p.held != nil, "valid grab starts")
-    PetRuntime.buttons = { 1 }
-    _ = p.updateHit(at:title)
-    check(!p.panel.ignoresMouseEvents, "an existing pet drag retains capture")
-    PetRuntime.buttons = originalButtons
+    withMockRuntime(buttons: { 1 }) {
+        _ = p.updateHit(at:title)
+        check(!p.panel.ignoresMouseEvents, "an existing pet drag retains capture")
+    }
     p.held = nil
     p.toggleStayOnSill()
     check(p.stayOnSill && p.mode == .free && CompanionMode.load(prefs) == .free, "window lock preserves free mode")
@@ -78,7 +75,8 @@ func verifySillChanges(_ width: Int) {
     let tiny = CGRect(x: narrow.minX, y: narrow.minY, width: 130, height: narrow.height)
     mockWindows = [(140, tiny)]
     _ = p.trackSeat(now: start+1)
-    check(p.invalidSeatSince != nil && p.state == .perched, "too narrow begins grace period")
+    check(p.invalidSeatSince != nil && p.state == .perched && p.nextSeatProbe > start + 1,
+          "too narrow begins grace period without immediate rescan")
     mockWindows = [(140, box)]
     _ = p.trackSeat(now: start+1.1)
     check(p.invalidSeatSince == nil && abs(p.sitPoint.x-anchor.x) < 0.01, "recover original fraction after resize")
@@ -102,375 +100,448 @@ func verifySillChanges(_ width: Int) {
     p.setMode(.stay)
     tick(175)
 }
-for width in PetSizes.presets { verifySillChanges(width) }
-print("PASS window-specific lock, safe resize, transient recovery, partial occlusion and landing at four sizes")
-print("PASS 30 stale titlebar and transparent presses at each size, protected resize edge and drag capture")
 
-for width in PetSizes.presets {
-    for kind in ["hat","sole","shift","last","tiled","flush","moved","covered","replaced","closed","miss"] {
-        resetPose(width)
-        let edge=kind=="flush" ? area.maxY : area.midY
-        let box=CGRect(x:area.midX-200,y:edge-320,width:400,height:320)
-        mockWindows=[(73,box)]
-        if kind=="tiled" {mockWindows.insert((81,box.offsetBy(dx:0,dy:318)),at:0)}
-        if kind=="covered" {mockWindows.insert((82,box.offsetBy(dx:0,dy:180)),at:0)}
-        let h=point(0.5,0.88)
-        var dest=CGPoint(x:h.x,y:edge-(kind=="flush" ? 6 : 0))
-        if kind=="sole" { dest.y += (0.88-CGFloat(p.pack.manifest.footYFrac))*p.panelSize.height }
-        if kind=="miss" {dest.y-=68}
-        p.grab(h)
-        p.drag(kind=="last" ? CGPoint(x:h.x,y:edge-56) : dest)
-        if kind=="shift" {dest.x+=8}
-        if kind=="closed" {mockWindows=[]}
-        if kind=="moved" {mockWindows=[(73,box.offsetBy(dx:0,dy:16))]}
-        if kind=="replaced" {mockWindows=[(74,box)]}
-        p.release(clicks:1,at:dest)
-        let good=["hat","sole","shift","last","tiled","flush"].contains(kind)
-        check((p.seat != nil)==good,"release \(kind) \(width)")
-        tick(87)
-        if good {
-            check(p.state == .perched && p.seat?.id==73,"stable \(kind) \(width)")
-            check(p.view.insideShelf==(kind=="flush"),"shelf")
-            check(p.panel.frame.maxY<=area.maxY+0.5,"headroom")
-            if width==144 && kind=="flush" {shot("shelf")}
-            if kind=="hat" {
-                mockWindows=[]
-                let now=CACurrentMediaTime()+1
-                _=p.trackSeat(now:now)
-                _=p.trackSeat(now:now+0.16)
-                check(p.state == .falling,"lost ledge")
-            }
-        } else {check(p.state == .idle,"fall \(kind)")}
-    }
-    print("PASS",width,"hat, sole, shift +8, last point, overlap 2, flush, moved 16, covered, replaced, closed, miss, lost support")
+struct ReleaseCase {
+    let name: String
+    let expectSeat: Bool
+    var flush = false
+    var testLostSupport = false
+    var setup: (CGRect, inout CGPoint) -> Void = { _, _ in }
+    var dragOffset: CGFloat = 0
+    var beforeRelease: (CGRect, inout CGPoint) -> Void = { _, _ in }
 }
-resetPose()
-let eye=point(0.5,0.87)
-for (name,dx,dy,expected) in [("left",-165.0,0.0,18),("right",165,0,26),("up",0,150,40)] {
-    mockCursor=CGPoint(x:eye.x+dx,y:eye.y+dy)
-    tick(14)
-    check(["gaze","breath"].contains(p.view.sample?.clip.spec.id ?? "") && (p.view.sample!.index%45)==expected,name)
-    shot(name)
-}
-p.temporaryPass();tick(2)
-check(p.view.sample?.clip.spec.id=="idle","no gaze during pass")
-p.endTemporaryPass()
-resetPose()
-p.grab(point(0.5,0.8))
-let q=CGPoint(x:eye.x,y:area.midY)
-p.drag(q)
-Thread.sleep(forTimeInterval:0.295)
-tick()
-let f=p.view.sample!.index
-check(p.view.sample!.clip.spec.id=="wriggle","held")
-shot("hold")
-Thread.sleep(forTimeInterval:0.22)
-tick()
-check(p.view.sample!.index != f,"moving")
-p.release(clicks:1,at:q)
-tick(75)
-check(p.state == .idle,"release")
-func stroke(_ time:Double) {
-    for (i,x) in [0.46,0.50,0.54,0.5,0.46].enumerated(){
-        _=p.handleStroke(at:point(x,0.88),now:time+Double(i)*0.08)
+
+func verifyReleaseMatrix() {
+    let cases: [ReleaseCase] = [
+        .init(name: "hat", expectSeat: true, testLostSupport: true),
+        .init(name: "sole", expectSeat: true, setup: { _, dest in
+            dest.y += (0.88 - CGFloat(p.pack.manifest.footYFrac)) * p.panelSize.height
+        }),
+        .init(name: "shift", expectSeat: true, beforeRelease: { _, dest in dest.x += 8 }),
+        .init(name: "last", expectSeat: true, dragOffset: -56),
+        .init(name: "tiled", expectSeat: true, setup: { box, _ in
+            mockWindows.insert((81, box.offsetBy(dx: 0, dy: 318)), at: 0)
+        }),
+        .init(name: "flush", expectSeat: true, flush: true),
+        .init(name: "moved", expectSeat: false, beforeRelease: { box, _ in
+            mockWindows = [(73, box.offsetBy(dx: 0, dy: 16))]
+        }),
+        .init(name: "covered", expectSeat: false, setup: { box, _ in
+            mockWindows.insert((82, box.offsetBy(dx: 0, dy: 180)), at: 0)
+        }),
+        .init(name: "replaced", expectSeat: false, beforeRelease: { box, _ in mockWindows = [(74, box)] }),
+        .init(name: "closed", expectSeat: false, beforeRelease: { _, _ in mockWindows = [] }),
+        .init(name: "miss", expectSeat: false, setup: { _, dest in dest.y -= 68 })
+    ]
+    for width in PetSizes.presets {
+        for test in cases {
+            resetPose(width)
+            let edge = test.flush ? area.maxY : area.midY
+            let box = CGRect(x: area.midX-200, y: edge-320, width: 400, height: 320)
+            mockWindows = [(73, box)]
+            let h = point(0.5, 0.88)
+            var dest = CGPoint(x: h.x, y: edge - (test.flush ? 6 : 0))
+            test.setup(box, &dest)
+            p.grab(h)
+            p.drag(CGPoint(x: dest.x, y: dest.y + test.dragOffset))
+            test.beforeRelease(box, &dest)
+            p.release(clicks: 1, at: dest)
+            check((p.seat != nil)==test.expectSeat,"release \(test.name) \(width)")
+            tick(87)
+            if test.expectSeat {
+                check(p.state == .perched && p.seat?.id==73,"stable \(test.name) \(width)")
+                check(p.view.insideShelf==(test.flush),"shelf")
+                check(p.panel.frame.maxY<=area.maxY+0.5,"headroom")
+                if width==144 && test.flush {shot("shelf")}
+                if test.testLostSupport {
+                    mockWindows=[]
+                    let now=CACurrentMediaTime()+1
+                    _=p.trackSeat(now:now)
+                    _=p.trackSeat(now:now+0.16)
+                    check(p.state == .falling,"lost ledge")
+                }
+            } else {check(p.state == .idle,"fall \(test.name)")}
+        }
+        print("PASS",width,"hat, sole, shift +8, last point, overlap 2, flush, moved 16, covered, replaced, closed, miss, lost support")
     }
 }
-p.resetBond()
-let t=CACurrentMediaTime()+20
-for i in 0..<8 {
-    stroke(t+Double(i)*16)
-    tick(17)
-    check(p.social.contacts==i+1,"count \(i) got \(p.social.contacts)")
-    check(p.activeClipID==(i<2 ? "look":"nuzzle"),"bond reply")
-    if i==2 {shot("smile")}
-    tick(130)
-}
-check(SocialState(defaults: prefs).contacts==8,"stored")
-p.resetBond()
-check(SocialState(defaults: prefs).contacts==0,"reset")
-p.social.contact(t+160);p.social.contact(t+161)
-check(p.social.contacts==1,"rate limit")
-p.resetBond()
-for value in [0,3,8] {
+
+func verifyGazeGripAndSocialBond() {
     resetPose()
-    p.social.contacts=value
-    p.social.away=44.91
-    tick(5)
-    check(p.activeClipID=="look" && p.social.stage==1,"wait")
-    tick(140)
-    p.social.away=119.91
-    tick(5)
-    check(p.activeClipID=="drowsy" && p.social.stage==2,"doze")
-    tick(22)
-    if value==0 {shot("sleep")}
-    mockCursor=point(0.5,0.55)
-    tick(1)
-    check(p.activeClipID==(value==0 ? "look":value==3 ? "greeting":"nuzzle"),"welcome")
-}
-print("PASS gaze L/R/up, pass-through, animated grip, stroke level 3/8, cooldown, reset, wait 45/120, welcome x3")
-
-resetPose()
-p.social.stage=2
-p.social.away=149.98
-tick(4)
-check(p.social.stage==0 && p.social.away<1,"wake by herself")
-p.setMode(.quiet)
-mockCursor=point(0.5,0.8)
-tick(10)
-check(p.view.sample?.clip.spec.id=="idle" && p.social.away==0,"quiet")
-p.setMode(.stay)
-p.toggleResponses()
-tick(10)
-check(p.view.sample?.clip.spec.id=="idle","responses off")
-p.toggleResponses()
-print("PASS automatic wake, quiet, disabled")
-// Exercise both feet and both directions; capture the real NSView playback.
-for w in PetSizes.presets {
- for sign:CGFloat in [-1,1] {
-    resetPose(w)
-    p.setMode(.free)
-    p.nextVisitAt = .infinity; p.nextLifeAt = .infinity
-    let initial=p.position, distance=CGFloat(w)*1.27
-    check(p.planWalk(to:initial.x+distance*sign,in:area,now:CACurrentMediaTime()),"walk plan")
-    // The optional 220 ms turn begins in idle. Do not count that as arrival.
-    for _ in 0..<10 where p.state == .idle { tick() }
-    check(p.state == .startWalk, "turn starts walk")
-    var blends=0,oldX=initial.x
-    var turns=Set<Int>()
-    for _ in 0..<300 {
+    let eye=point(0.5,0.87)
+    for (name,dx,dy,expected) in [("left",-165.0,0.0,18),("right",165,0,26),("up",0,150,40)] {
+        mockCursor=CGPoint(x:eye.x+dx,y:eye.y+dy)
+        tick(14)
+        check(["gaze","breath"].contains(p.view.sample?.clip.spec.id ?? "") && (p.view.sample!.index%45)==expected,name)
+        shot(name)
+    }
+    p.temporaryPass();tick(2)
+    check(p.view.sample?.clip.spec.id=="idle","no gaze during pass")
+    p.endTemporaryPass()
+    withVirtualClock { clock in
+        resetPose()
+        p.grab(point(0.5,0.8))
+        let q=CGPoint(x:eye.x,y:area.midY)
+        p.drag(q)
+        clock.advance(0.295)
         tick()
-        let id=p.view.sample!.clip.spec.id
-        if p.state == .startWalk || p.state == .walk || p.state == .stopWalk {
-            check(id.hasPrefix("right") == (sign>0) && !p.view.flipX,"own side")
-            if p.state != .startWalk, let prev = p.view.previousSample, p.view.prevImage != nil {
-                check(prev.clip.spec.id.hasPrefix("right") == (sign>0),"never blend opposing feet")
-                blends+=1
+        let f=p.view.sample!.index
+        check(p.view.sample!.clip.spec.id=="wriggle","held")
+        shot("hold")
+        clock.advance(0.22)
+        tick()
+        check(p.view.sample!.index != f,"moving")
+        p.release(clicks:1,at:q)
+        tick(75)
+        check(p.state == .idle,"release")
+    }
+    func stroke(_ time:Double) {
+        for (i,x) in [0.46,0.50,0.54,0.5,0.46].enumerated(){
+            _=p.handleStroke(at:point(x,0.88),now:time+Double(i)*0.08)
+        }
+    }
+    p.resetBond()
+    let t=CACurrentMediaTime()+20
+    for i in 0..<8 {
+        stroke(t+Double(i)*16)
+        tick(17)
+        check(p.social.contacts==i+1,"count \(i) got \(p.social.contacts)")
+        check(p.activeClipID==(i<2 ? "look":"nuzzle"),"bond reply")
+        if i==2 {shot("smile")}
+        tick(130)
+    }
+    check(SocialState(defaults: prefs).contacts==8,"stored")
+    p.resetBond()
+    check(SocialState(defaults: prefs).contacts==0,"reset")
+    p.social.contact(t+160);p.social.contact(t+161)
+    check(p.social.contacts==1,"rate limit")
+    p.resetBond()
+    for value in [0,3,8] {
+        resetPose()
+        prefs.set(value, forKey: SocialState.key)
+        p.social = SocialState(defaults: prefs)
+        p.social.away=44.91
+        tick(5)
+        check(p.activeClipID=="look" && p.social.stage==1,"wait")
+        tick(140)
+        p.social.away=119.91
+        tick(5)
+        check(p.activeClipID=="drowsy" && p.social.stage==2,"doze")
+        tick(22)
+        if value==0 {shot("sleep")}
+        mockCursor=point(0.5,0.55)
+        tick(1)
+        check(p.activeClipID==(value==0 ? "look":value==3 ? "greeting":"nuzzle"),"welcome")
+    }
+    print("PASS gaze L/R/up, pass-through, animated grip, stroke level 3/8, cooldown, reset, wait 45/120, welcome x3")
+
+    resetPose()
+    p.social.stage=2
+    p.social.away=149.98
+    tick(4)
+    check(p.social.stage==0 && p.social.away<1,"wake by herself")
+    p.setMode(.quiet)
+    mockCursor=point(0.5,0.8)
+    tick(10)
+    check(p.view.sample?.clip.spec.id=="idle" && p.social.away==0,"quiet")
+    p.setMode(.stay)
+    p.toggleResponses()
+    tick(10)
+    check(p.view.sample?.clip.spec.id=="idle","responses off")
+    p.toggleResponses()
+    print("PASS automatic wake, quiet, disabled")
+}
+
+func verifyWalkAndInterruptions() {
+    for w in PetSizes.presets {
+     for sign:CGFloat in [-1,1] {
+        resetPose(w)
+        p.setMode(.free)
+        p.nextVisitAt = .infinity; p.nextLifeAt = .infinity
+        let initial=p.position, distance=CGFloat(w)*1.27
+        check(p.planWalk(to:initial.x+distance*sign,in:area,now:CACurrentMediaTime()),"walk plan")
+        // The optional 220 ms turn begins in idle. Do not count that as arrival.
+        for _ in 0..<10 where p.state == .idle { tick() }
+        check(p.state == .startWalk, "turn starts walk")
+        var blends=0,oldX=initial.x
+        var turns=Set<Int>()
+        for _ in 0..<300 {
+            tick()
+            let id=p.view.sample!.clip.spec.id
+            if p.state == .startWalk || p.state == .walk || p.state == .stopWalk {
+                check(id.hasPrefix("right") == (sign>0) && !p.view.flipX,"own side")
+                if p.state != .startWalk, let prev = p.view.previousSample, p.view.prevImage != nil {
+                    check(prev.clip.spec.id.hasPrefix("right") == (sign>0),"never blend opposing feet")
+                    blends+=1
+                }
+                if w==144 && sign<0 {
+                    if p.state == .startWalk && p.frameIndex<=7 && turns.insert(p.frameIndex).inserted {shot("turn\(p.frameIndex)")}
+                    if p.state == .stopWalk && turns.insert(100+p.frameIndex).inserted {shot("stop\(p.frameIndex)")}
+                }
             }
-            if w==144 && sign<0 {
-                if p.state == .startWalk && p.frameIndex<=7 && turns.insert(p.frameIndex).inserted {shot("turn\(p.frameIndex)")}
-                if p.state == .stopWalk && turns.insert(100+p.frameIndex).inserted {shot("stop\(p.frameIndex)")}
+            check((p.position.x-oldX)*sign>=(-0.001) && abs(p.position.y-initial.y)<0.01,"walk direction")
+            oldX=p.position.x
+            if p.state == .idle {break}
+        }
+        check(p.state == .idle && blends<=8 && (p.position.x-initial.x)*sign > CGFloat(w),"end stride")
+        print("PASS",w,sign<0 ? "left":"right","travel",abs(p.position.x-initial.x),"blend ticks",blends)
+        p.setMode(.stay)
+     }
+    }
+    resetPose()
+    p.setMode(.free)
+    let beforeTurn = p.position.x
+    check(p.planWalk(to:beforeTurn-200,in:area,now:CACurrentMediaTime()),"pending turn")
+    p.doGreeting()
+    tick(12)
+    check(p.activeClipID=="greeting" && p.position.x==beforeTurn,"manual input cancels pending turn")
+    p.setMode(.stay)
+    for i in [1,6,12,20,35,54,66,76,85] {
+        resetPose()
+        p.setMode(.free)
+        p.nextLifeAt = .infinity; p.nextVisitAt = .infinity
+        check(p.planWalk(to:p.position.x+280,in:area,now:CACurrentMediaTime()),"plan interrupt")
+        tick(i)
+        p.doGreeting()
+        check(p.state == .stopWalk && p.view.sample?.clip.spec.id == "rightstop","stop on request")
+        check(menu("收步後打招呼"), "pending while stopping")
+        check(p.view.sample?.index == p.frameIndex, "visible stop pose matches playback at interruption \(i)")
+        tick(4)
+        let elapsedStop = p.clipTime
+        p.beginStopWalk(now: CACurrentMediaTime())
+        check(p.clipTime == elapsedStop, "repeated stop does not rewind the gesture")
+        tick(41)
+        check(p.activeClipID=="greeting","manual transition")
+        p.setMode(.stay)
+    }
+    withVirtualClock { clock in
+        for sit in [false,true] {
+            resetPose()
+            let hand=point(0.5,0.45)
+            let dest=CGPoint(x:hand.x,y:hand.y+375)
+            if sit {mockWindows=[(80,CGRect(x:p.sitPoint.x-220,y:p.sitPoint.y+175,width:440,height:200))]}
+            p.grab(hand);p.drag(dest)
+            clock.advance(0.32);tick()
+            p.release(clicks:1,at:dest)
+            let expected=sit ? "settle":"flight"
+            check(p.view.sample!.clip.spec.id==expected && p.view.prevImage==nil,"bridge start")
+            tick(6)
+            check(p.view.sample!.clip.spec.id==expected,"bridge middle")
+            tick(95)
+            check(sit ? p.state == .perched : p.state == .idle,"bridge end")
+            if sit {
+                check(p.updateHit(at:point(0.4,0.68)),"seated head")
+                check(!p.updateHit(at:point(0.8,0.65)),"empty space")
             }
         }
-        check((p.position.x-oldX)*sign>=(-0.001) && abs(p.position.y-initial.y)<0.01,"walk direction")
-        oldX=p.position.x
-        if p.state == .idle {break}
     }
-    check(p.state == .idle && blends<=8 && (p.position.x-initial.x)*sign > CGFloat(w),"end stride")
-    print("PASS",w,sign<0 ? "left":"right","travel",abs(p.position.x-initial.x),"blend ticks",blends)
-    p.setMode(.stay)
- }
+    print("PASS nine interrupted walks, grip to seat, grip to flight and seated hit mask")
 }
-resetPose()
-p.setMode(.free)
-let beforeTurn = p.position.x
-check(p.planWalk(to:beforeTurn-200,in:area,now:CACurrentMediaTime()),"pending turn")
-p.doGreeting()
-tick(12)
-check(p.activeClipID=="greeting" && p.position.x==beforeTurn,"manual input cancels pending turn")
-p.setMode(.stay)
-for i in [1,6,12,20,35,54,66,76,85] {
-    resetPose()
-    p.setMode(.free)
-    p.nextLifeAt = .infinity; p.nextVisitAt = .infinity
-    check(p.planWalk(to:p.position.x+280,in:area,now:CACurrentMediaTime()),"plan interrupt")
-    tick(i)
-    p.doGreeting()
-    check(p.state == .stopWalk && p.view.sample?.clip.spec.id == "rightstop","stop on request")
-    check(menu("收步後打招呼"), "pending while stopping")
-    check(p.view.sample?.index == p.frameIndex, "visible stop pose matches playback at interruption \(i)")
-    tick(4)
-    let elapsedStop = p.clipTime
-    p.beginStopWalk(now: CACurrentMediaTime())
-    check(p.clipTime == elapsedStop, "repeated stop does not rewind the gesture")
-    tick(41)
-    check(p.activeClipID=="greeting","manual transition")
-    p.setMode(.stay)
-}
-for sit in [false,true] {
-    resetPose()
-    let hand=point(0.5,0.45)
-    let dest=CGPoint(x:hand.x,y:hand.y+375)
-    if sit {mockWindows=[(80,CGRect(x:p.sitPoint.x-220,y:p.sitPoint.y+175,width:440,height:200))]}
-    p.grab(hand);p.drag(dest)
-    Thread.sleep(forTimeInterval:0.32);tick()
-    p.release(clicks:1,at:dest)
-    let expected=sit ? "settle":"flight"
-    check(p.view.sample!.clip.spec.id==expected && p.view.prevImage==nil,"bridge start")
-    tick(6)
-    check(p.view.sample!.clip.spec.id==expected,"bridge middle")
-    tick(95)
-    check(sit ? p.state == .perched : p.state == .idle,"bridge end")
-    if sit {
-        check(p.updateHit(at:point(0.4,0.68)),"seated head")
-        check(!p.updateHit(at:point(0.8,0.65)),"empty space")
-    }
-}
-print("PASS nine interrupted walks, grip to seat, grip to flight and seated hit mask")
-// Seated reactions must not break support or rewind on repeated clicks.
+
 func clickPet(_ x:Double,_ y:Double, times:Int=1) {
     let hand=point(x,y)
     p.grab(hand); p.release(clicks:times,at:hand)
 }
-clickPet(0.40,0.67)
-check(p.activeClipID=="seatpat","seated tap responds immediately")
-RunLoop.main.run(until:Date(timeIntervalSinceNow:NSEvent.doubleClickInterval+0.04))
-tick(13)
-check(p.activeClipID=="seatpat" && p.seat != nil,"perched response")
-tick(10)
-clickPet(0.4,0.66)
-RunLoop.main.run(until:Date(timeIntervalSinceNow:NSEvent.doubleClickInterval+0.04))
-check(p.frameIndex>0,"do not rewind")
-clickPet(0.51,0.14)
-RunLoop.main.run(until:Date(timeIntervalSinceNow:NSEvent.doubleClickInterval+0.04))
-check(p.activeClipID=="swing" && p.state == .perched,"swing")
-tick(157)
-check(p.activeClipID=="perch","rest between swings")
-mockWindows=[]
-Thread.sleep(forTimeInterval:0.28)
-tick(1)
-Thread.sleep(forTimeInterval:0.35)
-tick(84)
-print("PASS seat pat, repeated tap, swing, pause")
-for (x,y,id) in [(0.50,0.87,"nuzzle"),(0.45,0.12,"boot"),(0.55,0.12,"leftboot"),(0.62,0.58,"tuck"),(0.50,0.55,"idle")] {
-    resetPose()
-    clickPet(x,y)
-    tick()
-    if id=="tuck" {
-        check(p.state == .action && p.activeClipID=="tuck","shoulder starts immediately "+id)
-    }
-    if id=="idle" {
-        check(p.state == .idle && p.view.sample!.clip.spec.id=="idle","body acknowledgement does not begin a long action")
-        if p.emotesEnabled && !p.quiet && !p.passThrough { check(p.view.emote != nil, "body acknowledgement is immediate") }
-    }
-    RunLoop.main.run(until:Date(timeIntervalSinceNow:NSEvent.doubleClickInterval+0.05))
-    check(p.activeClipID==id,"touch "+id)
-    if id=="tuck" {tick(); check(p.frameIndex < 7,"play full gesture after neutral glance")}
-    if id=="idle" { check(p.queuedAction == nil,"body acknowledgement never queues a greeting") }
-}
-resetPose()
-clickPet(0.5,0.55);tick(1);clickPet(0.5,0.55,times:2)
-RunLoop.main.run(until:Date(timeIntervalSinceNow:NSEvent.doubleClickInterval+0.04))
-check(p.activeClipID=="stretch","double-click still requests explicit stretch")
-print("PASS five zones, anticipatory motion, double-click")
-for sign:Double in [-1,1] {
-    var physics=FollowThrough()
-    var seen=Set<Int>()
-    for t in 0...180 {
-        let vx=(t<5 || t>65) ? 0:sign*950
-        let vy=(t>95 && t<114) ? 1100.0:0.0
-        if let pose=physics.sample(.init(dx:vx,dy:vy),time:Double(t)/120,scale:1) {
-            check((0...9).contains(pose) && t<179,"settle")
-            seen.insert(pose)
-        }
-    }
-    check(seen.count>=3 && (seen.contains(8) || seen.contains(9)),"independent springs")
-}
-print("PASS lateral inertia, heave, return to neutral")
-resetPose()
-p.setMode(.free)
-p.nextLifeAt = .infinity; p.nextVisitAt = .infinity
-p.stateTimeLeft=60
-p.curiosity=Curiosity()
-mockCursor=point(2.65,0.55)
-tick(32)
-check(p.state == .idle,"stationary at launch")
-mockCursor.x+=14
-tick(12)
-check(p.state == .idle,"no immediate pursuit")
-tick(20)
-if p.state != .startWalk {print("approach diagnostic",p.state,p.curiosity,p.panel.frame,area,mockCursor,PetRuntime.cursor(),p.social,p.mode,p.exploreEnabled,p.effectiveLowPower)}
-check(p.state == .startWalk,"approach")
-tick(150)
-check(p.state == .idle && mockCursor.x-p.panel.frame.midX>0.78*p.panel.frame.width && p.stateTimeLeft>0,"arrival gap and attention")
-mockCursor.x+=190; tick(28)
-check(p.state == .idle,"cooldown")
-resetPose()
-p.curiosity=Curiosity()
-p.stateTimeLeft=60
-p.nextLifeAt = .infinity; p.nextVisitAt = .infinity
-tick(2)
-mockCursor=point(2.65,0.55);tick(30)
-check(p.state == .idle,"fast pointer jump is not an invitation")
-mockCursor.x+=10; tick(30)
-check(p.state == .startWalk,"approach to interrupt")
-mockCursor=point(-2,0.55);tick()
-check(p.state == .stopWalk,"withdraw pointer")
-print("PASS intentional approach, pause, cooldown, abandon")
 
-resetPose()
-p.setMode(.free)
-p.nextLifeAt = .infinity
-p.nextVisitAt = .infinity
-check(p.planWalk(to:p.position.x+280,in:area,now:CACurrentMediaTime()), "start walk before reduced motion")
-tick(25)
-p.toggleReduceMotion()
-check(p.reduceMotionEnabled && p.state == .stopWalk, "reduced motion stops roaming")
-tick(60)
-check(p.state == .idle, "stop settles without another walk")
-let reducedGrab = point(0.5,0.5)
-let reducedDrop = CGPoint(x:reducedGrab.x+80,y:reducedGrab.y+180)
-p.grab(reducedGrab)
-p.drag(reducedDrop)
-Thread.sleep(forTimeInterval:0.15)
-tick()
-check(p.dragged && p.view.dragTiltDeg == 0 && p.view.sample?.clip.spec.id != "wind" &&
-      p.view.sample?.clip.spec.id != "wriggle", "drag works without swing")
-p.release(clicks:1,at:reducedDrop)
-tick(100)
-p.doGreeting()
-p.doTuck()
-p.toggleReduceMotion()
-check(p.queuedAction == "tuck", "changing motion preference preserves requested action")
-tick(230)
-p.setMode(.stay)
-print("PASS reduced motion, drag, stop and explicit queue")
-
-// Simulate input thresholds without changing system mouse settings.
-for distance in [0.0, 2.0, 3.0, 4.0] {
-    resetPose()
-    let press = point(0.5,0.5)
-    let end = CGPoint(x:press.x+distance, y:press.y)
-    p.grab(press)
-    p.drag(end)
-    check(p.dragged == (distance > 3), "3 pt drag threshold")
-    p.release(clicks:1, at:end)
-    if distance <= 3 { p.grab(press); p.release(clicks:2, at:press) }
-    RunLoop.main.run(until:Date(timeIntervalSinceNow:NSEvent.doubleClickInterval + 0.04))
-    check(distance > 3 ? p.activeClipID != "greeting" : p.activeClipID == "stretch", "no single tap after double click or drag")
-}
-resetPose()
-p.doGreeting()
-p.doTuck()
-p.doStretch()
-check(p.queuedAction == "stretch", "latest request wins")
-let hand = point(0.5,0.55)
-p.grab(hand)
-p.drag(CGPoint(x:hand.x,y:hand.y+70))
-check(p.queuedAction == nil, "direct drag cancels queued gesture")
-p.release(clicks:1, at:CGPoint(x:hand.x,y:hand.y+70))
-tick(100)
-check(p.state == .idle && p.queuedAction == nil, "no stale request after landing")
-for width in PetSizes.presets {
-    for height in [2.0, 4.0, 109.0, 110.0, 111.0, 300.0] {
-        for velocity in [-300.0, 0.0, 450.0] {
-            let path = DropPlan(cause:.release,height:height,scale:Double(width)/144,downward:velocity,
-                                start:20,x:50,horizontal:800,bounds:0...100)
-            var last = height
-            for n in 0...120 {
-                let time = path.duration * Double(n)/120
-                let y = path.remaining(at:time)
-                check(y >= 0 && y <= last+1e-6 && path.pose(at:time).isFinite, "monotone drop")
-                check((0...100).contains(path.horizontal(at:time)), "throw stays within display")
-                last = y
+// Move pointer samples and animation ticks forward on the same timeline.
+func withAdvancingTickClock(_ body: ((Int) -> Void) -> Void) {
+    defer { p.cursorSampler.reset(to: mockCursor, at: p.previousTime) }
+    withVirtualClock { clock in
+        p.previousTime = clock.now
+        p.cursorSampler.reset(to: mockCursor, at: clock.now)
+        body { count in
+            for _ in 0..<count {
+                clock.advance(1.0 / 30)
+                p.tick()
             }
-            check(last == 0 && path.remaining(at:path.contactTime) == 0, "stays grounded")
         }
     }
 }
-print("PASS click, drag and queue priority, 72 drop paths at four sizes")
+
+func verifyTouchZonesAndPhysics() {
+    // Seated reactions must not break support or rewind on repeated clicks.
+    withVirtualClock { clock in
+        resetPose()
+        let ledge = CGRect(x: area.midX - 220, y: area.midY - 200, width: 440, height: 200)
+        mockWindows = [(80, ledge)]
+        check(p.tryPerch(at: CGPoint(x: ledge.midX, y: ledge.maxY)), "seat for touch tests")
+        tick(95)
+        clickPet(0.40,0.67)
+        check(p.activeClipID=="seatpat","seated tap responds immediately")
+        settleDoubleClick()
+        tick(13)
+        check(p.activeClipID=="seatpat" && p.seat != nil,"perched response")
+        tick(10)
+        clickPet(0.4,0.66)
+        settleDoubleClick()
+        check(p.frameIndex>0,"do not rewind")
+        clickPet(0.51,0.14)
+        settleDoubleClick()
+        check(p.activeClipID=="swing" && p.state == .perched,"swing")
+        tick(157)
+        check(p.activeClipID=="perch","rest between swings")
+        mockWindows=[]
+        clock.advance(0.28)
+        tick(1)
+        clock.advance(0.35)
+        tick(84)
+        print("PASS seat pat, repeated tap, swing, pause")
+    }
+    for (x,y,id) in [(0.50,0.87,"nuzzle"),(0.45,0.12,"boot"),(0.55,0.12,"leftboot"),(0.62,0.58,"tuck"),(0.50,0.55,"idle")] {
+        resetPose()
+        clickPet(x,y)
+        tick()
+        if id=="tuck" {
+            check(p.state == .action && p.activeClipID=="tuck","shoulder starts immediately "+id)
+        }
+        if id=="idle" {
+            check(p.state == .idle && p.view.sample!.clip.spec.id=="idle","body acknowledgement does not begin a long action")
+            if p.emotesEnabled && !p.quiet && !p.passThrough { check(p.view.emote != nil, "body acknowledgement is immediate") }
+        }
+        settleDoubleClick(grace: 0.05)
+        check(p.activeClipID==id,"touch "+id)
+        if id=="tuck" {tick(); check(p.frameIndex < 7,"play full gesture after neutral glance")}
+        if id=="idle" { check(p.queuedAction == nil,"body acknowledgement never queues a greeting") }
+    }
+    resetPose()
+    clickPet(0.5,0.55);tick(1);clickPet(0.5,0.55,times:2)
+    settleDoubleClick()
+    check(p.activeClipID=="stretch","double-click still requests explicit stretch")
+    print("PASS five zones, anticipatory motion, double-click")
+    for sign:Double in [-1,1] {
+        var physics=FollowThrough()
+        var seen=Set<Int>()
+        for t in 0...180 {
+            let vx=(t<5 || t>65) ? 0:sign*950
+            let vy=(t>95 && t<114) ? 1100.0:0.0
+            if let pose=physics.sample(.init(dx:vx,dy:vy),time:Double(t)/120,scale:1) {
+                check((0...9).contains(pose) && t<179,"settle")
+                seen.insert(pose)
+            }
+        }
+        check(seen.count>=3 && (seen.contains(8) || seen.contains(9)),"independent springs")
+    }
+    print("PASS lateral inertia, heave, return to neutral")
+    resetPose()
+    withAdvancingTickClock { advance in
+        p.setMode(.free)
+        p.nextLifeAt = .infinity; p.nextVisitAt = .infinity
+        p.stateTimeLeft=60
+        p.curiosity=Curiosity()
+        mockCursor=point(2.65,0.55)
+        advance(32)
+        check(p.state == .idle,"stationary at launch")
+        mockCursor.x+=13 // 390 pt/s at 30 Hz, below the 420 pt/s boundary
+        advance(12)
+        check(p.state == .idle,"no immediate pursuit")
+        advance(20)
+        if p.state != .startWalk {print("approach diagnostic",p.state,p.curiosity,p.panel.frame,area,mockCursor,PetRuntime.cursor(),p.social,p.mode,p.exploreEnabled,p.effectiveLowPower)}
+        check(p.state == .startWalk,"approach")
+        advance(150)
+        check(p.state == .idle && mockCursor.x-p.panel.frame.midX>0.78*p.panel.frame.width && p.stateTimeLeft>0,"arrival gap and attention")
+        mockCursor.x+=190; advance(28)
+        check(p.state == .idle,"cooldown")
+        p.move(to:display,fraction:0.5)
+        p.requestWidth(144)
+        p.nextLifeAt = .infinity; p.nextVisitAt = .infinity
+        mockCursor = CGPoint(x:-9000,y:-9000)
+        mockWindows = []
+        p.social.rest()
+        advance(9)
+        p.curiosity=Curiosity()
+        p.stateTimeLeft=60
+        p.nextLifeAt = .infinity; p.nextVisitAt = .infinity
+        advance(2)
+        mockCursor=point(2.65,0.55);advance(30)
+        check(p.state == .idle,"fast pointer jump is not an invitation")
+        mockCursor.x+=10; advance(30)
+        check(p.state == .startWalk,"approach to interrupt")
+        mockCursor=point(-2,0.55);advance(1)
+        check(p.state == .stopWalk,"withdraw pointer")
+        print("PASS intentional approach, pause, cooldown, abandon")
+    }
+}
+
+func verifyReducedMotionAndDropPlans() {
+    resetPose()
+    p.setMode(.free)
+    p.nextLifeAt = .infinity
+    p.nextVisitAt = .infinity
+    check(p.planWalk(to:p.position.x+280,in:area,now:CACurrentMediaTime()), "start walk before reduced motion")
+    tick(25)
+    p.toggleReduceMotion()
+    check(p.reduceMotionEnabled && p.state == .stopWalk, "reduced motion stops roaming")
+    tick(60)
+    check(p.state == .idle, "stop settles without another walk")
+    withVirtualClock { clock in
+        let reducedGrab = point(0.5,0.5)
+        let reducedDrop = CGPoint(x:reducedGrab.x+80,y:reducedGrab.y+180)
+        p.grab(reducedGrab)
+        p.drag(reducedDrop)
+        clock.advance(0.15)
+        tick()
+        check(p.dragged && p.view.dragTiltDeg == 0 && p.view.sample?.clip.spec.id != "wind" &&
+              p.view.sample?.clip.spec.id != "wriggle", "drag works without swing")
+        p.release(clicks:1,at:reducedDrop)
+        tick(100)
+        p.doGreeting()
+        p.doTuck()
+    }
+    p.toggleReduceMotion()
+    check(p.queuedAction == "tuck", "changing motion preference preserves requested action")
+    tick(230)
+    p.setMode(.stay)
+    print("PASS reduced motion, drag, stop and explicit queue")
+
+    // Simulate input thresholds without changing system mouse settings.
+    for distance in [0.0, 2.0, 3.0, 4.0] {
+        resetPose()
+        let press = point(0.5,0.5)
+        let end = CGPoint(x:press.x+distance, y:press.y)
+        p.grab(press)
+        p.drag(end)
+        check(p.dragged == (distance > 3), "3 pt drag threshold")
+        p.release(clicks:1, at:end)
+        if distance <= 3 { p.grab(press); p.release(clicks:2, at:press) }
+        settleDoubleClick()
+        check(distance > 3 ? p.activeClipID != "greeting" : p.activeClipID == "stretch", "no single tap after double click or drag")
+    }
+    resetPose()
+    p.doGreeting()
+    p.doTuck()
+    p.doStretch()
+    check(p.queuedAction == "stretch", "latest request wins")
+    let hand = point(0.5,0.55)
+    p.grab(hand)
+    p.drag(CGPoint(x:hand.x,y:hand.y+70))
+    check(p.queuedAction == nil, "direct drag cancels queued gesture")
+    p.release(clicks:1, at:CGPoint(x:hand.x,y:hand.y+70))
+    tick(100)
+    check(p.state == .idle && p.queuedAction == nil, "no stale request after landing")
+    for width in PetSizes.presets {
+        for height in [2.0, 4.0, 109.0, 110.0, 111.0, 300.0] {
+            for velocity in [-300.0, 0.0, 450.0] {
+                let path = DropPlan(cause:.release,height:height,scale:Double(width)/144,downward:velocity,
+                                    start:20,x:50,horizontal:800,bounds:0...100)
+                var last = height
+                for n in 0...120 {
+                    let time = path.duration * Double(n)/120
+                    let y = path.remaining(at:time)
+                    check(y >= 0 && y <= last+1e-6 && path.pose(at:time).isFinite, "monotone drop")
+                    check((0...100).contains(path.horizontal(at:time)), "throw stays within display")
+                    last = y
+                }
+                check(last == 0 && path.remaining(at:path.contactTime) == 0, "stays grounded")
+            }
+        }
+    }
+    print("PASS click, drag and queue priority, 72 drop paths at four sizes")
+}
 
 // Preserve the latest request through departure and landing until a drag is confirmed.
 func verifyCommandInterruptions() {
+    let previousMotion = PetRuntime.systemReduceMotion
+    defer { PetRuntime.systemReduceMotion = previousMotion }
     let changes = NotificationCenter()
     p.observeMotionChanges(in: changes)
     func setSystemMotion(_ reduced: Bool) {
@@ -574,7 +645,6 @@ func verifyCommandInterruptions() {
     resetPose()
     print("PASS drag threshold, hide, interrupted turn, live motion changes during walk, hop and perch")
 }
-verifyCommandInterruptions()
 
 func verifyPackQueueReset() throws {
     let original = p.pack!
@@ -589,24 +659,54 @@ func verifyPackQueueReset() throws {
     check(p.view.sample?.clip.spec.id == "idle" && p.pendingTap == .coat && p.singleTap != nil, "pending tap before restoring pack")
     p.installPack(original,persist:false)
     check(p.pendingTap == nil && p.singleTap == nil && p.view.emote == nil, "restore clears pending tap and immediate acknowledgement")
-    RunLoop.main.run(until:Date(timeIntervalSinceNow:NSEvent.doubleClickInterval+0.05))
+    settleDoubleClick(grace: 0.05)
     tick(12)
     check(p.state == .idle && p.queuedAction == nil && p.view.sample?.clip.spec.id == "idle", "no tap replay after restore")
-    print("PASS pack reload clears queued gesture, menu and pending single-click timer")
+    resetPose()
+    let grab = point(0.5,0.55)
+    p.grab(grab)
+    p.drag(CGPoint(x:grab.x+40,y:grab.y+160))
+    check(p.dragged && p.held != nil, "active drag before reloading")
+    p.view.releasePose = ReleasePoseOffset([0.04,0,0,0,0,0,0,0])!
+    p.view.releaseStrength = 0.7
+    p.view.dragTiltDeg = 2
+    mockCursor = CGPoint(x:-9000,y:-9000)
+    p.installPack(loaded,persist:false)
+    check(p.held == nil && !p.dragged && p.view.dragTiltDeg == 0 &&
+          p.view.releasePose == nil && p.view.releaseStrength == 0,
+          "pack reload clears active drag and stale release pose state")
+    check(p.panel.ignoresMouseEvents == (!p.status.interactive || p.passThrough || !p.acceptsPointer(at:mockCursor)),
+          "pack reload uses new hit state at transparent pointer")
+    let box = p.panel.frame
+    var opaque: CGPoint?
+    outer: for y in stride(from:box.minY, to:box.maxY, by:2) {
+        for x in stride(from:box.minX, to:box.maxX, by:2) {
+            let point = CGPoint(x:x,y:y)
+            if p.acceptsPointer(at:point) { opaque = point; break outer }
+        }
+    }
+    guard let opaque else { check(false, "new pack has opaque pointer target"); return }
+    mockCursor = opaque
+    p.installPack(original,persist:false)
+    check(p.panel.ignoresMouseEvents == (!p.status.interactive || p.passThrough || !p.acceptsPointer(at:mockCursor)),
+          "restored pack refreshes hit state at opaque pointer")
+    resetPose()
+    print("PASS pack reload clears queued gesture, menu, pending single-click timer and stale release/drag state")
 }
-try verifyPackQueueReset()
 
 func verifyModeBoundaries() {
     p.setMode(.stay)
     resetPose()
     p.facingLeft = false
     let origin = p.position
-    p.curiosity = Curiosity()
-    mockCursor = point(2.65,0.55)
-    tick(32)
-    mockCursor.x += 14
-    tick(40)
-    check(p.state == .idle && p.position == origin, "stay mode never approaches the cursor")
+    withAdvancingTickClock { advance in
+        p.curiosity = Curiosity()
+        mockCursor = point(2.65,0.55)
+        advance(32)
+        mockCursor.x += 13
+        advance(40)
+        check(p.state == .idle && p.position == origin, "stay mode never approaches the cursor")
+    }
     p.nextLifeAt = 0
     mockCursor = CGPoint(x:-9000,y:-9000)
     tick(2)
@@ -672,56 +772,80 @@ func verifyModeBoundaries() {
     print("PASS stay mode, low-power stop, seated pass and independent recovery with queued action")
     resetPose()
 }
-verifyModeBoundaries()
-check(p.pack.hasClip("tilt") && p.pack.hasClip("seattilt") && p.pack.hasClip("twirl"), "new idle clips load")
-check(p.pack.clip("tilt").images.count == 36 && p.pack.clip("seattilt").images.count == 36 &&
-      p.pack.clip("twirl").images.count == 48, "new idle clip frames")
-check(p.pack.clip("tilt").opaque(frame: 0, normX: 0.5, normYFromBottom: 0.5, flippedX: false,
-                                threshold: p.pack.manifest.alphaThreshold), "tilt mask hits the body")
-check(p.pack.clip("seattilt").spec.seated && p.pack.clip("seattilt").spec.angle == 35, "seattilt stays seated")
-resetPose()
-p.setMode(.stay)
-p.nextLifeAt = .infinity
-p.enterState(.action, clip: "tilt", now: PetRuntime.uptime(), autonomous: true)
-check(p.activeClipID == "tilt" && p.view.sample?.clip.spec.id == "tilt", "tilt plays from its own frames")
-tick(90)
-check(p.state == .idle && p.activeClipID == "idle" && p.view.sample?.clip.spec.id == "idle", "tilt returns to idle")
-p.enterState(.action, clip: "twirl", now: PetRuntime.uptime(), autonomous: true)
-check(p.activeClipID == "twirl", "twirl plays from its own frames")
-tick(110)
-check(p.state == .idle && p.activeClipID == "idle", "twirl returns to idle")
-resetPose()
-p.setMode(.stay)
-let tiltSill = CGRect(x: area.midX-210, y: area.midY-260, width: 420, height: 260)
-mockWindows = [(7, tiltSill)]
-check(p.tryPerch(at: CGPoint(x: tiltSill.midX, y: tiltSill.maxY)), "sit for seattilt")
-tick(90)
-check(p.state == .perched && p.activeClipID == "perch", "perch before seattilt")
-p.perch.nextSwing = 99
-p.perch.nextSeattilt = PetRuntime.uptime() - 0.1
-tick(2)
-check(p.activeClipID == "seattilt" && p.state == .perched, "seated idle can choose seattilt")
-tick(90)
-check(p.activeClipID == "perch" && p.state == .perched && p.seat != nil, "seattilt returns to perch")
-mockWindows = []
-let extrasRoot = FileManager.default.temporaryDirectory.appendingPathComponent("dereqina-old-extras-\(UUID().uuidString)")
-try! FileManager.default.createDirectory(at: extrasRoot, withIntermediateDirectories: true)
-try! FileManager.default.createSymbolicLink(at: extrasRoot.appendingPathComponent("pack"),
-                                            withDestinationURL: URL(fileURLWithPath: CommandLine.arguments[1]))
-let extrasCopy = extrasRoot.appendingPathComponent("Extras")
-try! FileManager.default.copyItem(at: URL(fileURLWithPath: CommandLine.arguments[2]).appendingPathComponent("Extras"),
-                                  to: extrasCopy)
-var extrasMeta = try! JSONSerialization.jsonObject(with: Data(contentsOf: extrasCopy.appendingPathComponent("manifest.json"))) as! [String: Any]
-var extrasClips = extrasMeta["clips"] as! [[String: Any]]
-extrasClips.removeAll { ["tilt", "seattilt", "twirl"].contains($0["id"] as? String ?? "") }
-extrasMeta["clips"] = extrasClips
-try! JSONSerialization.data(withJSONObject: extrasMeta).write(to: extrasCopy.appendingPathComponent("manifest.json"))
-let previousResources = PetRuntime.resources
-PetRuntime.resources = extrasRoot
-let oldPack = try! PetPack(rootURL: URL(fileURLWithPath: CommandLine.arguments[1]))
-check(oldPack.hasPoses && oldPack.specCount == 26 && !oldPack.hasClip("tilt") && !oldPack.hasClip("twirl") &&
-      !oldPack.hasClip("seattilt"), "old Extras without new clips still loads")
-check(oldPack.clip("tilt").spec.id == "idle", "missing tilt does not substitute another clip")
-PetRuntime.resources = previousResources
-try? FileManager.default.removeItem(at: extrasRoot)
-print("PASS tilt, twirl, seattilt load, playback, return and old Extras fallback")
+
+func verifyIdleExtrasAndLegacyFallback() throws {
+    check(p.pack.hasClip("tilt") && p.pack.hasClip("seattilt") && p.pack.hasClip("twirl"), "new idle clips load")
+    check(p.pack.clip("tilt").images.count == 36 && p.pack.clip("seattilt").images.count == 36 &&
+          p.pack.clip("twirl").images.count == 48, "new idle clip frames")
+    check(p.pack.clip("tilt").opaque(frame: 0, normX: 0.5, normYFromBottom: 0.5, flippedX: false,
+                                    threshold: p.pack.manifest.alphaThreshold), "tilt mask hits the body")
+    check(p.pack.clip("seattilt").spec.seated && p.pack.clip("seattilt").spec.angle == 35, "seattilt stays seated")
+    resetPose()
+    p.setMode(.stay)
+    p.nextLifeAt = .infinity
+    p.enterState(.action, clip: "tilt", now: PetRuntime.uptime(), autonomous: true)
+    check(p.activeClipID == "tilt" && p.view.sample?.clip.spec.id == "tilt", "tilt plays from its own frames")
+    tick(90)
+    check(p.state == .idle && p.activeClipID == "idle" && p.view.sample?.clip.spec.id == "idle", "tilt returns to idle")
+    p.enterState(.action, clip: "twirl", now: PetRuntime.uptime(), autonomous: true)
+    check(p.activeClipID == "twirl", "twirl plays from its own frames")
+    tick(110)
+    check(p.state == .idle && p.activeClipID == "idle", "twirl returns to idle")
+    resetPose()
+    p.setMode(.stay)
+    let tiltSill = CGRect(x: area.midX-210, y: area.midY-260, width: 420, height: 260)
+    mockWindows = [(7, tiltSill)]
+    check(p.tryPerch(at: CGPoint(x: tiltSill.midX, y: tiltSill.maxY)), "sit for seattilt")
+    tick(90)
+    check(p.state == .perched && p.activeClipID == "perch", "perch before seattilt")
+    p.perch.nextSwing = 99
+    p.perch.nextSeattilt = PetRuntime.uptime() - 0.1
+    tick(2)
+    check(p.activeClipID == "seattilt" && p.state == .perched, "seated idle can choose seattilt")
+    tick(90)
+    check(p.activeClipID == "perch" && p.state == .perched && p.seat != nil, "seattilt returns to perch")
+    mockWindows = []
+    let extrasRoot = FileManager.default.temporaryDirectory.appendingPathComponent("dereqina-old-extras-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: extrasRoot, withIntermediateDirectories: true)
+    let previousResources = PetRuntime.resources
+    defer {
+        PetRuntime.resources = previousResources
+        try? FileManager.default.removeItem(at: extrasRoot)
+    }
+    try FileManager.default.createSymbolicLink(at: extrasRoot.appendingPathComponent("pack"),
+                                                withDestinationURL: URL(fileURLWithPath: CommandLine.arguments[1]))
+    let extrasCopy = extrasRoot.appendingPathComponent("Extras")
+    try FileManager.default.copyItem(at: URL(fileURLWithPath: CommandLine.arguments[2]).appendingPathComponent("Extras"),
+                                      to: extrasCopy)
+    try mutateJSON(at: extrasCopy.appendingPathComponent("manifest.json")) { metadata in
+        guard var clips = metadata["clips"] as? [[String: Any]] else { throw PackIssue("Invalid Extras clips") }
+        clips.removeAll { ["tilt", "seattilt", "twirl"].contains($0["id"] as? String ?? "") }
+        metadata["clips"] = clips
+    }
+    PetRuntime.resources = extrasRoot
+    let oldPack = try PetPack(rootURL: URL(fileURLWithPath: CommandLine.arguments[1]))
+    check(oldPack.hasPoses && oldPack.specCount == 26 && !oldPack.hasClip("tilt") && !oldPack.hasClip("twirl") &&
+          !oldPack.hasClip("seattilt"), "old Extras without new clips still loads")
+    check(oldPack.clip("tilt").spec.id == "idle", "missing tilt does not substitute another clip")
+    print("PASS tilt, twirl, seattilt load, playback, return and old Extras fallback")
+}
+
+func verifyExtraBehaviors() throws {
+    p.shielded=false
+    p.resetBond()
+    check(p.pack.hasPoses,"extras")
+    for width in PetSizes.presets { verifySillChanges(width) }
+    print("PASS window-specific lock, safe resize, transient recovery, partial occlusion and landing at four sizes")
+    print("PASS 30 stale titlebar and transparent presses at each size, protected resize edge and drag capture")
+    verifyReleaseMatrix()
+    verifyGazeGripAndSocialBond()
+    verifyWalkAndInterruptions()
+    verifyTouchZonesAndPhysics()
+    verifyReducedMotionAndDropPlans()
+    verifyCommandInterruptions()
+    try verifyPackQueueReset()
+    verifyModeBoundaries()
+    try verifyIdleExtrasAndLegacyFallback()
+}
+
+try verifyExtraBehaviors()

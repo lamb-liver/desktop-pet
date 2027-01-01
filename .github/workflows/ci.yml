@@ -12,10 +12,38 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
+  preflight:
+    name: Version, registry, and fast checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check source versions, release tag and character registry
+        id: version
+        run: |
+          set -eu
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            set -- --tag "$GITHUB_REF_NAME"
+          fi
+          version=$(python3 .github/scripts/release_bundle.py check-version "$@")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Validate actual effective asset references and calibration
+        run: python3 tools/character-export/audit_effective_pack.py
+      - name: Regression tests for release validation
+        run: python3 .github/scripts/test_release_bundle.py
+      - name: Validate character export and geometry fixtures
+        run: |
+          node --test tools/character-export/*.test.mjs tests/character-geometry/geometry.test.mjs
+          node tests/character-geometry/run.mjs > /dev/null
+          node tests/character-geometry/run.mjs tests/character-geometry/fixtures/FIO-01-contact.json > /dev/null
+
   character-dialogue:
+    needs: [preflight]
     name: Three-character dialogue and Windows bubble metrics
     runs-on: windows-latest
     timeout-minutes: 20
@@ -34,6 +62,8 @@ jobs:
             g++ -std=c++17 -O1 -Ishared -c "shared/$($file.Name)" -o $o
             $o
           }
+          g++ -std=c++17 -O1 shared/tests/motion_vectors.cpp -o "$out/motion-vectors.exe"
+          & "$out/motion-vectors.exe" shared/tests/motion_vectors.json
           g++ -std=c++17 -O1 -Ishared windows/tests/host_tests.cpp @objects -static -lpsapi -o "$out/host.exe"
           g++ -std=c++17 -O1 "$tools/pack_switch.test.cpp" @objects -static -lpsapi -o "$out/pack_switch.exe"
           g++ -std=c++17 -O1 "$tools/dialogue_rules.test.cpp" "$out/pack.o" -static -o "$out/dialogue_rules.exe"
@@ -43,43 +73,41 @@ jobs:
           python -B "$tools/test_pack_import.py" "$out/zip_security.exe"
 
   macos:
+    needs: [preflight]
     name: macOS
     runs-on: macos-15
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Resolve source version
-        id: version
-        run: echo "version=$(python3 .github/scripts/release_bundle.py version)" >> "$GITHUB_OUTPUT"
       - name: Build, test, and package
-        run: cd macos && sh build_p0.sh
+        id: package
+        run: sh macos/build_p0.sh "${{ needs.preflight.outputs.version }}"
       - name: Run macOS controller regression tests with isolated preferences
         run: python3 macos/verification/test.py macos/pack
       - name: AppKit import, reminder and recovery regressions
         run: |
           python3 macos/verification/test.py macos/pack --dialog
           python3 macos/verification/test.py macos/pack --recovery
-      - name: Actual three-character body scale and activity
+      - name: Registered character body scale and activity
         run: |
-          export PET_BODY_SCALE_PACKS="$PWD/packs/phoenix-fantasy|$PWD/packs/remielle-shadow-pool"
+          PET_BODY_SCALE_PACKS=$(python3 .github/scripts/release_bundle.py pack-paths)
+          export PET_BODY_SCALE_PACKS
           python3 macos/verification/test.py macos/pack --body-scale
       - name: Replay companion behavior
         run: python3 macos/verification/test.py macos/pack --replay
       - uses: actions/upload-artifact@v4
         with:
-          name: desktop-pet-macos-${{ steps.version.outputs.version }}
-          path: macos/build/DesktopPet-macOS-arm64-${{ steps.version.outputs.version }}.zip
+          name: ${{ steps.package.outputs.name }}
+          path: macos/build/${{ steps.package.outputs.filename }}
           if-no-files-found: error
 
   linux:
+    needs: [preflight]
     name: Linux
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Resolve source version
-        id: version
-        run: echo "version=$(python3 .github/scripts/release_bundle.py version)" >> "$GITHUB_OUTPUT"
       - name: Install build and X11 smoke dependencies
         run: |
           sudo apt-get update
@@ -87,6 +115,10 @@ jobs:
             g++ pkg-config libgtk-3-dev libx11-dev zlib1g-dev \
             libcurl4-openssl-dev libsecret-1-dev \
             xvfb xauth xfwm4 x11-utils xdotool python3-pil imagemagick desktop-file-utils libglib2.0-bin
+      - name: Shared motion contract vectors
+        run: |
+          g++ -std=c++17 -O1 shared/tests/motion_vectors.cpp -o /tmp/motion-vectors
+          /tmp/motion-vectors shared/tests/motion_vectors.json
       - name: Build, unit tests, and pack self-test
         run: cd linux && sh build.sh
       - name: User install and headless diagnostic
@@ -124,42 +156,26 @@ jobs:
             /tmp/dereqina-smoke/shot_*.png
           if-no-files-found: ignore
       - name: Package tarball
-        run: |
-          set -eu
-          stage=desktop-pet-linux-${{ steps.version.outputs.version }}
-          rm -rf "$stage"
-          mkdir -p "$stage"
-          cp linux/desktop-pet linux/install.sh linux/dereqina-pet.desktop linux/dereqina-pet.png linux/README.md "$stage/"
-          cp macos/NOTICE.txt "$stage/"
-          cp -a macos/fonts "$stage/fonts"
-          cp -a macos/pack "$stage/pack"
-          cp -a macos/Extras "$stage/Extras"
-          tar -czf "$stage.tar.gz" "$stage"
+        id: package
+        run: sh linux/package.sh "${{ needs.preflight.outputs.version }}"
       - uses: actions/upload-artifact@v4
         with:
-          name: desktop-pet-linux-${{ steps.version.outputs.version }}
-          path: desktop-pet-linux-${{ steps.version.outputs.version }}.tar.gz
+          name: ${{ steps.package.outputs.name }}
+          path: ${{ steps.package.outputs.filename }}
           if-no-files-found: error
 
   windows:
+    needs: [preflight]
     name: Windows (mingw-w64)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Resolve source version
-        id: version
-        run: echo "version=$(python3 .github/scripts/release_bundle.py version)" >> "$GITHUB_OUTPUT"
       - name: Install mingw-w64
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             g++ g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64 zip zlib1g-dev
-      - name: Validate character export and geometry fixtures
-        run: |
-          node --test tools/character-export/*.test.mjs tests/character-geometry/geometry.test.mjs
-          node tests/character-geometry/run.mjs > /dev/null
-          node tests/character-geometry/run.mjs tests/character-geometry/fixtures/FIO-01-contact.json > /dev/null
       - name: Check Windows geometry probe against current host headers
         run: |
           x86_64-w64-mingw32-g++-posix -std=c++17 -fsyntax-only -fno-access-control \
@@ -169,32 +185,27 @@ jobs:
       - name: Host tests, cross-compile, and PE import check
         run: cd windows && sh build_win.sh
       - name: Package zip
-        run: (cd windows/dist && zip -r ../../DesktopPet-windows-${{ steps.version.outputs.version }}.zip .)
+        id: package
+        run: sh windows/package.sh "${{ needs.preflight.outputs.version }}"
       - uses: actions/upload-artifact@v4
         with:
-          name: desktop-pet-windows-${{ steps.version.outputs.version }}
-          path: DesktopPet-windows-${{ steps.version.outputs.version }}.zip
+          name: ${{ steps.package.outputs.name }}
+          path: ${{ steps.package.outputs.filename }}
           if-no-files-found: error
 
   release-candidate:
     name: Verify release payloads
-    needs: [macos, linux, windows, character-dialogue]
+    needs: [preflight, macos, linux, windows, character-dialogue]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Resolve source version
-        id: version
-        run: echo "version=$(python3 .github/scripts/release_bundle.py version)" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         with:
+          pattern: desktop-pet-*
           path: artifacts
-      - name: Validate actual effective asset references and calibration
-        run: python3 tools/character-export/audit_effective_pack.py
-      - name: Regression tests for release validation
-        run: python3 .github/scripts/test_release_bundle.py
       - name: Package all registered optional characters
-        run: python3 .github/scripts/release_bundle.py pack artifacts/desktop-pet-character-packs-${{ steps.version.outputs.version }}
+        run: python3 .github/scripts/release_bundle.py pack artifacts/desktop-pet-character-packs-${{ needs.preflight.outputs.version }}
       - name: Check all release payloads and compute SHA-256
         run: |
           set -eu
@@ -205,12 +216,12 @@ jobs:
           fi
       - uses: actions/upload-artifact@v4
         with:
-          name: desktop-pet-character-packs-${{ steps.version.outputs.version }}
-          path: artifacts/desktop-pet-character-packs-${{ steps.version.outputs.version }}/*.zip
+          name: desktop-pet-character-packs-${{ needs.preflight.outputs.version }}
+          path: artifacts/desktop-pet-character-packs-${{ needs.preflight.outputs.version }}/*.zip
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: desktop-pet-checksums-${{ steps.version.outputs.version }}
+          name: desktop-pet-checksums-${{ needs.preflight.outputs.version }}
           path: release-stage/SHA256SUMS.txt
           if-no-files-found: error
 
@@ -226,6 +237,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
+          pattern: desktop-pet-*
           path: artifacts
       - name: Verify same-build payloads before drafting
         run: |

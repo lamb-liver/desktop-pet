@@ -407,9 +407,8 @@ void Companion::tick() {
         }
         if (now >= nextLifeAt) {
             nextLifeAt = now + companionRnd(18, 38);
-            facingLeft = false;
-            enterState(PetState::Action, nextLifeAction(), now);
-            return;
+            auto pick = nextLifeAction();
+            if (pick != "idle") { facingLeft = false; enterState(PetState::Action, pick, now); return; }
         }
         if (mode == CompanionMode::Free && stateTimeLeft <= 0) chooseTarget(area);
         break;

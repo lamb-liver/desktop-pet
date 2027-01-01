@@ -1,5 +1,8 @@
 let p = companion
-let display = NSScreen.screens.last!
+let display: NSScreen = {
+    guard let screen = NSScreen.screens.last else { print("FAIL no display available"); exit(1) }
+    return screen
+}()
 let area = display.visibleFrame
 p.pack = try PetPack(rootURL:URL(fileURLWithPath:CommandLine.arguments[1]))
 func panel(_ size:NSSize) -> NSPanel {
@@ -15,7 +18,7 @@ p.enterState(.idle,clip:"idle",now:CACurrentMediaTime())
 p.nextLifeAt = .infinity
 p.nextVisitAt = .infinity
 func tick(_ n:Int=1) {
-    for _ in 0..<n { p.previousTime=CACurrentMediaTime()-1.0/30; p.tick() }
+    for _ in 0..<n { p.previousTime=PetRuntime.uptime()-1.0/30; p.tick() }
 }
 func releaseAt(_ height:CGFloat) {
     let point=CGPoint(x:p.panel.frame.midX,y:p.panel.frame.midY)

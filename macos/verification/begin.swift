@@ -1,6 +1,10 @@
 let domain = "local.dereqina.test." + UUID().uuidString
 let prefs = UserDefaults(suiteName:domain)!
-defer { prefs.removePersistentDomain(forName:domain) }
+var activeTestDomains: Set<String> = [domain]
+func cleanTestDefaults() {
+    for name in activeTestDomains { UserDefaults(suiteName: name)?.removePersistentDomain(forName: name) }
+}
+defer { cleanTestDefaults() }
 var mockWindows:[(CGWindowID,CGRect)] = []
 var mockCursor = CGPoint(x: -9000, y: -9000)
 // Keep verification off the morning window unless a case overrides the clock.
