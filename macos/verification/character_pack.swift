@@ -130,6 +130,48 @@ private func checkVariableCadenceAndStaleRoute(fio: PetPack, tempRoot root: URL)
     verifyWalkClock(changedCadence,strictCruise:false)
 }
 
+private func checkMetadataAndTransitions(square: URL) throws {
+    let file = square.appendingPathComponent("character.json")
+    let manifest = square.appendingPathComponent("manifest.json")
+    let before = try Data(contentsOf: file)
+    let original = try Data(contentsOf: manifest)
+    defer {
+        try? before.write(to: file)
+        try? original.write(to: manifest)
+    }
+    func setZones(_ values: [JSONObject]) throws {
+        try JSONSerialization.data(withJSONObject: ["id": "squarecat", "zones": values]).write(to: file)
+    }
+    try setZones([["name":"head"], ["name":"leftShoe"], ["name":"rightShoe"], ["name":"shoulder"],
+                  ["name":"wing"], ["name":"wing"], ["name":"coat"]])
+    let safe = try PetPack(rootURL: square)
+    check(safe.hitZones.standHeadY == HitZones().standHeadY && safe.hitZones.seatShoeY == HitZones().seatShoeY,
+          "missing head and shoe limits use local defaults")
+    check(safe.characterZones.filter { $0.name == "wing" }.count == 2 && safe.characterZones.last?.standMaxY == 1,
+          "repeated wings and full coat remain legal")
+    for value: Any in [true, "0.8", -0.2, 1.2, 0.9] as [Any] {
+        try setZones([["name":"head", "standMinY":value, "standMaxY":0.85]])
+        check((try? PetPack(rootURL: square)) == nil, "reject invalid zone bound")
+    }
+    for bytes in [Data("{".utf8), Data(repeating: 32, count: 20001)] {
+        try bytes.write(to: file)
+        check((try? PetPack(rootURL: square)) == nil && CharacterPackCatalog.listing(square)?.problem.isEmpty == false,
+              "catalog and loader reject malformed or oversized character metadata")
+    }
+    try before.write(to: file)
+    for id in ["rightstart", "rightstop"] {
+        try original.write(to: manifest)
+        try mutateJSON(at: manifest) { object in
+            guard var clips = object["clips"] as? [JSONObject], var copy = clips.first else { throw PackIssue("No clips") }
+            copy["id"] = id
+            copy["loop"] = true
+            clips.append(copy)
+            object["clips"] = clips
+        }
+        check((try? PetPack(rootURL: square)) == nil, "base transition cannot loop: " + id)
+    }
+}
+
 private func checkSyntheticPackAndBodyScale(tempRoot root: URL, builtin: PetPack, fio: PetPack) throws -> URL {
     defer { PetSizes.adopt(builtin) }
     let square = root.appendingPathComponent("square")
@@ -139,6 +181,7 @@ private func checkSyntheticPackAndBodyScale(tempRoot root: URL, builtin: PetPack
       {"name":"head","standMinY":0.60,"standMaxY":0.82,"seatMinY":0.50,"seatMaxY":0.70,"action":"headPat","dialogue":"head"}
     ]}
     """, dialogue: "{\"hat\":[\"帽子專用句\"],\"general\":[\"方塊貓在這裡\"]}")
+    try checkMetadataAndTransitions(square: square)
     let loaded = try PetPack(rootURL: square)
     check(loaded.manifest.frameWidth == 24 && loaded.manifest.frameHeight == 32, "non 12:13 pack loads")
     check(loaded.characterId == "squarecat" && loaded.characterName == "方塊貓", "character metadata")
@@ -339,6 +382,14 @@ private func checkCatalogAndLiveSwitch(tempRoot root: URL, square: URL, builtin:
 
 private func checkRightGaitMatrix(square: URL, metadata: JSONObject, template: JSONObject, manifest: URL) throws {
     var meta = metadata
+    for id in ["rightstart", "rightstop"] {
+        var bad = template
+        bad["id"] = id
+        bad["loop"] = true
+        meta["clips"] = [bad]
+        try JSONSerialization.data(withJSONObject: meta).write(to: manifest)
+        check((try? PetPack(rootURL: square)) == nil, "Extras transition cannot loop: " + id)
+    }
     for bits in 0..<8 {
         for other in ["","wriggle","nuzzle"] {
             var ids = other.isEmpty ? [] : [other]
@@ -348,6 +399,7 @@ private func checkRightGaitMatrix(square: URL, metadata: JSONObject, template: J
             meta["clips"] = ids.map { id -> [String:Any] in
                 var clip = template
                 clip["id"] = id
+                clip["loop"] = id == "rightwalk"
                 return clip
             }
             try JSONSerialization.data(withJSONObject:meta).write(to:manifest)

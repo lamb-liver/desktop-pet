@@ -24,51 +24,6 @@ struct PackClipSpec: Codable {
     var windPeriod: Int { frames / windGroupCount }
 }
 
-struct HitZones: Codable {
-    var standHeadY = 0.765
-    var seatHeadY = 0.57
-    var standShoeY = 0.28
-    var seatShoeY = 0.30
-    var shoulderY = 0.42
-    var shoulderX = 0.089
-    // Missing keys keep the old head band. Both values must sit above the head line.
-    var standBeretY: Double? = nil
-    var seatBeretY: Double? = nil
-
-    var hasBeret: Bool {
-        guard let stand = standBeretY, let seat = seatBeretY else { return false }
-        return stand > standHeadY && stand < 0.95 && seat > seatHeadY && seat < 0.95
-    }
-}
-
-struct CharacterManifest: Codable {
-    var id: String = "dereqina"
-    var label: String = "德蕾琪娜"
-    var name: String?
-    var version: String?
-    var hitZones: HitZones?
-}
-
-struct CharacterZone {
-    var name: String
-    var standMinY = 0.0, standMaxY = 1.0
-    var seatMinY = 0.0, seatMaxY = 1.0
-    var minX = 0.0, maxX = 1.0
-    var seatMinX: Double?, seatMaxX: Double?
-    var action = "click"
-    var dialogue = ""
-}
-
-func matchCharacterZone(x: CGFloat, y: CGFloat, seated: Bool, zones: [CharacterZone]) -> CharacterZone? {
-    zones.first { zone in
-        let y0 = seated ? zone.seatMinY : zone.standMinY
-        let y1 = seated ? zone.seatMaxY : zone.standMaxY
-        let x0 = seated ? zone.seatMinX ?? zone.minX : zone.minX
-        let x1 = seated ? zone.seatMaxX ?? zone.maxX : zone.maxX
-        return y + 1e-12 >= y0 && y - 1e-12 <= y1 && x + 1e-12 >= x0 && x - 1e-12 <= x1
-    }
-}
-
 struct FlightBridgeRoute: Codable {
     let source: String
     let prefixFrames: Int
@@ -126,7 +81,7 @@ struct PackIssue: LocalizedError {
 
 // Preserve compressed input bytes, not decoded frames. A removed or replaced folder
 // cannot change this playback session or mix its images with another pack's masks.
-private struct ClipSnapshot {
+struct ClipSnapshot {
     let spec: PackClipSpec
     let frames: [Data]
     let compressedMask: Data
@@ -200,7 +155,7 @@ struct PackBudget {
     }
 }
 
-private final class PackReader {
+final class PackReader {
     let root: URL
     private let lock = NSLock()
     init(root: URL) { self.root = root }
@@ -380,19 +335,11 @@ final class PetPack {
     var stretchNote: String {
         guard let first = croppedFrames.first, let last = croppedFrames.last else { return "" }
         let mode = stretchEnabled ? "僅往返播放完整前段" : "已暫停播放"
-        return "伸懶腰第 \(first)–\(last) 格有 \(croppedFrames.count) 格觸頂，\(mode)。"
+        return "伸懶腰第 \(first + 1)–\(last + 1) 格有 \(croppedFrames.count) 格觸頂，\(mode)。"
     }
     var cachedClipCount: Int {
         lock.lock(); defer { lock.unlock() }
         return cache.count
-    }
-
-    private static func characterMetadata(at root: URL) -> [String:Any]? {
-        let file = root.appendingPathComponent("character.json")
-        guard let info = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
-              info.isRegularFile == true, info.isSymbolicLink != true, (info.fileSize ?? 0) <= 20000,
-              let bytes = try? Data(contentsOf: file), bytes.count <= 20000 else { return nil }
-        return try? JSONSerialization.jsonObject(with: bytes) as? [String:Any]
     }
 
     static func catalogInfo(at url: URL) -> (id: String?, name: String, version: String)? {
@@ -401,11 +348,13 @@ final class PetPack {
         guard let data = try? reader.read("manifest.json", as: .manifest),
               let manifest = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               manifest["schema"] as? String == "dereqina-3d-pack-v1" else { return nil }
-        guard let meta = characterMetadata(at: root) else { return (nil, "", "") }
-        let name = meta["name"] as? String ?? ""
-        let id: String? = meta["id"] == nil ? nil : (meta["id"] as? String ?? "")
-        let legacy = id == "dereqina" && meta["hitZones"] is [String:Any] && meta["zones"] == nil
-        return (legacy ? nil : id, name.isEmpty ? (meta["label"] as? String ?? "") : name, meta["version"] as? String ?? "")
+        do {
+            let profile = try CharacterProfile(reader: reader, frameWidth: manifest["frameWidth"] as? Int ?? 0)
+            return (profile.legacy ? nil : profile.id, profile.name, profile.version)
+        } catch {
+            // A broken optional profile must be listed as invalid, never as the built-in character.
+            return ("", url.lastPathComponent, "")
+        }
     }
 
     init(rootURL: URL, resources: URL? = PetRuntime.resources) throws {
@@ -426,106 +375,15 @@ final class PetPack {
             else { throw PackIssue("manifest.json 格式、版本、尺寸、錨點或播放速率有誤") }
         guard m.clips.count <= 64 else { throw PackIssue("基礎清單超過 64 段動作") }
         manifest = m
-        var calibration: PetBodyScale?
-        var measuredSpeed = 0.0
-        var parsedZones: [CharacterZone] = []
-        var gaitMetadata: [String: Any]?
-        var parsedName = "德蕾琪娜"
-        var parsedVersion = ""
-        if let object = Self.characterMetadata(at: rootURL) {
-            gaitMetadata = object["gaitContact"] as? [String:Any]
-            if let value = object["bodyScale"] {
-                let fields = value as? [String: Any]
-                func number(_ key: String) -> Double {
-                    guard let n = fields?[key] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return -1 }
-                    return n.doubleValue
-                }
-                calibration = PetBodyScale(heightCm: number("heightCm"), crownX: number("crownX"),
-                                           crownY: number("crownY"), soleX: number("soleX"), soleY: number("soleY"))
-            }
-            if let value = object["walkSourceSpeedPxPerSecond"] {
-                guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
-                      petValidWalkSpeed(n.doubleValue, Int32(m.frameWidth)) != 0 else {
-                    throw PackIssue("walkSourceSpeedPxPerSecond 步速校準有誤")
-                }
-                measuredSpeed = n.doubleValue
-            }
-            let decodedId = object["id"] as? String ?? ""
-            characterId = decodedId.isEmpty ? "dereqina" : decodedId
-            var zones = HitZones()
-            if let raw = object["hitZones"] as? [String: Any] {
-                func take(_ key: String, _ fallback: Double) -> Double {
-                    let value = (raw[key] as? NSNumber)?.doubleValue ?? fallback
-                    return (value > 0.05 && value < 0.95) ? value : fallback
-                }
-                zones.standHeadY = take("standHeadY", zones.standHeadY)
-                zones.seatHeadY = take("seatHeadY", zones.seatHeadY)
-                zones.standShoeY = take("standShoeY", zones.standShoeY)
-                zones.seatShoeY = take("seatShoeY", zones.seatShoeY)
-                zones.shoulderY = take("shoulderY", zones.shoulderY)
-                zones.shoulderX = take("shoulderX", zones.shoulderX)
-                if raw["standBeretY"] != nil && raw["seatBeretY"] != nil {
-                    zones.standBeretY = take("standBeretY", 0)
-                    zones.seatBeretY = take("seatBeretY", 0)
-                    if !zones.hasBeret {
-                        zones.standBeretY = nil
-                        zones.seatBeretY = nil
-                    }
-                }
-            }
-            if let name = (object["name"] as? String).flatMap({ $0.isEmpty ? nil : $0 })
-                ?? (object["label"] as? String).flatMap({ $0.isEmpty ? nil : $0 }) {
-                parsedName = name
-            } else if characterId != "dereqina" {
-                parsedName = characterId
-            }
-            parsedVersion = object["version"] as? String ?? ""
-                if let rawZones = object["zones"] as? [[String: Any]] {
-                    for item in rawZones {
-                        guard let name = item["name"] as? String, !name.isEmpty else { continue }
-                        func bound(_ key: String, _ fallback: Double) -> Double {
-                            let value = (item[key] as? NSNumber)?.doubleValue ?? fallback
-                            return (0...1).contains(value) ? value : fallback
-                        }
-                        var zone = CharacterZone(name: name)
-                        zone.standMinY = bound("standMinY", (item["standY"] as? NSNumber)?.doubleValue ?? 0)
-                        zone.standMaxY = bound("standMaxY", 1)
-                        zone.seatMinY = bound("seatMinY", (item["seatY"] as? NSNumber)?.doubleValue ?? 0)
-                        zone.seatMaxY = bound("seatMaxY", 1)
-                        zone.minX = bound("minX", 0)
-                        zone.maxX = bound("maxX", 1)
-                        let left = bound("seatMinX", zone.minX), right = bound("seatMaxX", zone.maxX)
-                        if left <= right { zone.seatMinX = left; zone.seatMaxX = right }
-                        zone.action = item["action"] as? String ?? "click"
-                        zone.dialogue = item["dialogue"] as? String ?? name
-                        if zone.standMinY > zone.standMaxY { swap(&zone.standMinY, &zone.standMaxY) }
-                        if zone.seatMinY > zone.seatMaxY { swap(&zone.seatMinY, &zone.seatMaxY) }
-                        parsedZones.append(zone)
-                    }
-                    if let head = parsedZones.first(where: { $0.name == "head" }) {
-                        zones.standHeadY = head.standMinY
-                        zones.seatHeadY = head.seatMinY
-                    }
-                    if let beret = parsedZones.first(where: { $0.name == "beret" }) {
-                        zones.standBeretY = beret.standMinY
-                        zones.seatBeretY = beret.seatMinY
-                    }
-                    if let shoe = parsedZones.first(where: { $0.name == "leftShoe" }) {
-                        zones.standShoeY = shoe.standMaxY
-                        zones.seatShoeY = shoe.seatMaxY
-                    }
-                    if let shoulder = parsedZones.first(where: { $0.name == "shoulder" }) {
-                        zones.shoulderY = shoulder.standMinY
-                    }
-                }
-            hitZones = zones
-        } else {
-            characterId = "dereqina"
-            hitZones = HitZones()
-        }
-        characterName = parsedName
-        characterVersion = parsedVersion
-        characterZones = parsedZones
+        let profile = try CharacterProfile(reader: reader, frameWidth: m.frameWidth)
+        let calibration = profile.calibration
+        var measuredSpeed = profile.measuredSpeed
+        let gaitMetadata = profile.gaitMetadata
+        characterId = profile.id.flatMap { $0.isEmpty ? nil : $0 } ?? "dereqina"
+        characterName = profile.name.isEmpty ? "德蕾琪娜" : profile.name
+        characterVersion = profile.version
+        hitZones = profile.hitZones
+        characterZones = profile.characterZones
         let file = rootURL.appendingPathComponent("dialogue.json")
         let loadedDialogue = Self.loadPackDialogue(file)
         packDialogue = loadedDialogue.0
@@ -535,7 +393,7 @@ final class PetPack {
         var ids = Set<String>()
         for s in m.clips {
             guard !s.id.isEmpty, ids.insert(s.id).inserted else { throw PackIssue("片段名稱重複或空白") }
-            if ["sit","rise","start","stop"].contains(s.id) && s.loop { throw PackIssue("過渡片段不可循環") }
+            if ClipTraits(s.id).contains(.transition) && s.loop { throw PackIssue("過渡片段不可循環") }
         }
         let required: Set<String> = ["idle","walk","start","stop","sit","perch","rise","greeting","tuck","drowsy","look","stretch"]
         let missing = required.subtracting(ids).sorted()
@@ -583,7 +441,7 @@ final class PetPack {
                     warn("Extras 同名片段未使用（基礎優先）：" + spec.id)
                     continue
                 }
-                if ["sit","rise","start","stop"].contains(spec.id) && spec.loop { throw PackIssue("Extras · 過渡片段不可循環 · " + spec.id) }
+                if ClipTraits(spec.id).contains(.transition) && spec.loop { throw PackIssue("Extras · 過渡片段不可循環 · " + spec.id) }
                 selected.append(spec)
             }
             readRoutes(extraData)
