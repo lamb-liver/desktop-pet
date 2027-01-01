@@ -3,10 +3,12 @@ import QuartzCore
 
 // A single index identifies the displayed PNG and its alpha plane. Keeping the
 // previous plane makes hit testing independent of eviction and prefetch timing.
-struct DisplaySample {
+struct DisplaySample: Equatable {
     let clip: LoadedClip
     let index: Int
     let flipped: Bool
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.clip === rhs.clip && lhs.index == rhs.index && lhs.flipped == rhs.flipped }
 
     func alpha(x: CGFloat, y: CGFloat) -> CGFloat {
         let s = clip.spec
@@ -44,15 +46,7 @@ struct DisplaySample {
 // The weak view owner exposes only rendering facts and input commands. Window
 // placement, the desktop state machine and grab physics stay on the controller.
 protocol PetViewOwner: AnyObject {
-    var viewPack: PetPack? { get }
-    var shadowBodySize: CGSize? { get }
-    func shadowAnchor(flipped: Bool) -> CGPoint
-    var shadowClearance: CGFloat? { get }
-    var shadowSeated: Bool { get }
-    var walkSpeed: Double { get }
-    var dragged: Bool { get }
-    var viewGrip: CGPoint? { get }
-    var reduceMotionEnabled: Bool { get }
+    func renderContext() -> RenderContext
     var widthPt: Int { get }
     var canOpenPetMenu: Bool { get }
     func toggleHideShow()
@@ -68,143 +62,215 @@ protocol PetViewOwner: AnyObject {
     func release(clicks: Int, at point: CGPoint)
 }
 
+struct RenderContext: Equatable {
+    var attached = false
+    var pack: PetPack?
+    var bodySize: CGSize?
+    var rightAnchor = CGPoint(x: 0.5, y: 0.032)
+    var leftAnchor = CGPoint(x: 0.5, y: 0.032)
+    var clearance: CGFloat?
+    var seated = false
+    var walkSpeed = 0.0
+    var dragged = false
+    var grip: CGPoint?
+    var reduceMotion = false
+
+    static func == (a: Self, b: Self) -> Bool {
+        a.attached == b.attached && a.pack === b.pack && a.bodySize == b.bodySize &&
+        a.rightAnchor == b.rightAnchor && a.leftAnchor == b.leftAnchor &&
+        a.clearance == b.clearance && a.seated == b.seated && a.walkSpeed == b.walkSpeed &&
+        a.dragged == b.dragged && a.grip == b.grip && a.reduceMotion == b.reduceMotion
+    }
+}
+
 extension Companion3D: PetViewOwner {
-    var viewPack: PetPack? { pack }
-    var shadowBodySize: CGSize? { pack == nil ? nil : CGSize(width: anatomyWidth, height: anatomyHeight) }
-    func shadowAnchor(flipped: Bool) -> CGPoint {
+    private func shadowAnchor(flipped: Bool) -> CGPoint {
         guard let pack else { return CGPoint(x: 0.5, y: 0.032) }
         let y = CGFloat(seat != nil ? pack.manifest.seatYFrac : pack.manifest.footYFrac)
         guard pack.bodyScale.heightCm > 0 else { return CGPoint(x: 0.5, y: y) }
         let x = seat != nil ? CGFloat(pack.manifest.sitXFrac) : (flipped ? 1-headXFrac : headXFrac)
         return CGPoint(x: x, y: y)
     }
-    var shadowClearance: CGFloat? {
-        guard pack != nil, let area = screen?.visibleFrame else { return nil }
-        return max(0, position.y - floorOrigin(in: area))
+    func renderContext() -> RenderContext {
+        let size = pack == nil ? nil : CGSize(width: anatomyWidth, height: anatomyHeight)
+        let clearance: CGFloat? = pack == nil ? nil : screen.map { max(0, position.y - floorOrigin(in: $0.visibleFrame)) }
+        return RenderContext(attached: true, pack: pack, bodySize: size, rightAnchor: shadowAnchor(flipped: false),
+                             leftAnchor: shadowAnchor(flipped: true), clearance: clearance,
+                             seated: seat != nil, walkSpeed: walkSpeed, dragged: dragged,
+                             grip: pack?.externalGrab == true ? sway.grip : nil, reduceMotion: reduceMotionEnabled)
     }
-    var shadowSeated: Bool { seat != nil }
-    var viewGrip: CGPoint? { pack?.externalGrab == true ? sway.grip : nil }
+    func refreshRenderContext() { view.applyContext(renderContext()) }
+}
+
+// One sample owns the image and mirror direction. The fallback is only for
+// callers that supply an image without pack alpha data.
+struct FramePresentation: Equatable {
+    var sample: DisplaySample?
+    var legacyImage: NSImage?
+    var legacyFlipped = false
+    var image: NSImage? { sample.map { $0.clip.images[$0.index] } ?? legacyImage }
+    var flipped: Bool {
+        get { sample?.flipped ?? legacyFlipped }
+        set {
+            if let sample { self.sample = DisplaySample(clip: sample.clip, index: sample.index, flipped: newValue) }
+            legacyFlipped = newValue
+        }
+    }
+    mutating func setImage(_ input: NSImage?) {
+        if image === input { return }
+        legacyFlipped = flipped
+        sample = nil
+        legacyImage = input
+    }
+    mutating func setSample(_ value: DisplaySample?) {
+        if let value { legacyFlipped = value.flipped }
+        sample = value
+        legacyImage = nil
+    }
+    static func == (a: Self, b: Self) -> Bool {
+        a.sample == b.sample && a.legacyImage === b.legacyImage && a.flipped == b.flipped
+    }
+}
+
+enum RenderGuide: Equatable { case hidden, shelf, sill(CGRect) }
+struct RenderState: Equatable {
+    var current = FramePresentation()
+    var previous = FramePresentation()
+    var crossfade: CGFloat = 1
+    var releasePose: ReleasePoseOffset?
+    var releaseStrength: Double = 0
+    var sillGuide: CGRect?
+    var insideShelf = false
+    var guide: RenderGuide { sillGuide.map(RenderGuide.sill) ?? (insideShelf ? .shelf : .hidden) }
+    var emote: EmoteParticle?
+    var squashX: CGFloat = 1
+    var squashY: CGFloat = 1
+    var tilt: CGFloat = 0
+    var shadowWidth: CGFloat = 1
+    var shadowHeight: CGFloat = 1
+    var context = RenderContext()
 }
 
 final class Pet3DView: NSView {
-    var currentImage: NSImage? { didSet { if oldValue !== currentImage { invalidateFrame() } } }
-    var releasePose: ReleasePoseOffset? { didSet { invalidateFrame() } }
-    var releaseStrength: Double = 0 { didSet { if oldValue != releaseStrength { invalidateFrame() } } }
-    var prevImage: NSImage? { didSet { if oldValue !== prevImage { invalidateFrame() } } }
-    var prevFlipX = false { didSet { if oldValue != prevFlipX { invalidateFrame() } } }
-    var crossfadeAlpha: CGFloat = 1.0 { didSet { if abs(oldValue - crossfadeAlpha) > 0.005 { invalidateFrame() } } }
-    var sillGuide: CGRect? { didSet { if oldValue != sillGuide { invalidateFrame() } } }
-    var insideShelf = false { didSet { if oldValue != insideShelf { invalidateFrame() } } }
+    private(set) var renderState = RenderState()
+    private var renderUpdateDepth = 0
+    private var renderDirty = false
+    private(set) var renderRevision = 0
+    private func change(_ update: (inout RenderState) -> Void) {
+        var next = renderState
+        update(&next)
+        apply(next)
+    }
+    func apply(_ next: RenderState) {
+        guard next != renderState else { return }
+        let oldPack = renderState.context.pack
+        renderState = next
+        renderRevision += 1
+        if oldPack !== next.context.pack { configureCanvas(); clearDetail() }
+        invalidateFrame()
+    }
+    func applyContext(_ value: RenderContext) { change { $0.context = value } }
+    func beginRenderUpdates() { renderUpdateDepth += 1 }
+    func endRenderUpdates() {
+        renderUpdateDepth = max(0, renderUpdateDepth - 1)
+        if renderUpdateDepth == 0 && renderDirty { renderDirty = false; invalidateFrame() }
+    }
 
-    // Feedback is drawn in the same panel and never expands the hit mask.
-    var emote: EmoteParticle? { didSet { invalidateFrame() } }
-    var shadowYFrac: CGFloat { companion?.shadowAnchor(flipped: flipX).y ?? 0.032 }
-    var squashX: CGFloat = 1 { didSet { if oldValue != squashX { invalidateFrame() } } }
-    var squashY: CGFloat = 1 { didSet { if oldValue != squashY { invalidateFrame() } } }
-    var shadowWidthScale: CGFloat = 1 { didSet { if oldValue != shadowWidthScale { invalidateFrame() } } }
-    var shadowHeightScale: CGFloat = 1 { didSet { if oldValue != shadowHeightScale { invalidateFrame() } } }
-    var shadowXFrac: CGFloat { companion?.shadowAnchor(flipped: flipX).x ?? 0.5 }
-    var shadowBodyWidth: CGFloat { companion?.shadowBodySize?.width ?? bounds.width }
-    var shadowBodyHeight: CGFloat { companion?.shadowBodySize?.height ?? bounds.height }
+    var currentImage: NSImage? {
+        get { renderState.current.image }
+        set { change { $0.current.setImage(newValue) } }
+    }
+    var releasePose: ReleasePoseOffset? {
+        get { renderState.releasePose }
+        set { change { $0.releasePose = newValue } }
+    }
+    var releaseStrength: Double {
+        get { renderState.releaseStrength }
+        set { change { $0.releaseStrength = newValue } }
+    }
+    var prevImage: NSImage? {
+        get { renderState.previous.image }
+        set { change { $0.previous.setImage(newValue) } }
+    }
+    var prevFlipX: Bool {
+        get { renderState.previous.flipped }
+        set { change { $0.previous.flipped = newValue } }
+    }
+    var crossfadeAlpha: CGFloat {
+        get { renderState.crossfade }
+        set { change { $0.crossfade = newValue } }
+    }
+    var sillGuide: CGRect? {
+        get { renderState.sillGuide }
+        set { change { $0.sillGuide = newValue } }
+    }
+    var insideShelf: Bool {
+        get { renderState.insideShelf }
+        set { change { $0.insideShelf = newValue } }
+    }
+    var emote: EmoteParticle? {
+        get { renderState.emote }
+        set { change { $0.emote = newValue } }
+    }
+    var squashX: CGFloat {
+        get { renderState.squashX }
+        set { change { $0.squashX = newValue } }
+    }
+    var squashY: CGFloat {
+        get { renderState.squashY }
+        set { change { $0.squashY = newValue } }
+    }
+    var shadowWidthScale: CGFloat {
+        get { renderState.shadowWidth }
+        set { change { $0.shadowWidth = newValue } }
+    }
+    var shadowHeightScale: CGFloat {
+        get { renderState.shadowHeight }
+        set { change { $0.shadowHeight = newValue } }
+    }
+    private var shadowAnchor: CGPoint { flipX ? renderState.context.leftAnchor : renderState.context.rightAnchor }
+    var shadowYFrac: CGFloat { shadowAnchor.y }
+    var shadowXFrac: CGFloat { shadowAnchor.x }
+    var shadowBodyWidth: CGFloat { renderState.context.bodySize?.width ?? bounds.width }
+    var shadowBodyHeight: CGFloat { renderState.context.bodySize?.height ?? bounds.height }
     var shadowAlpha: CGFloat {
-        guard let owner = companion else { return 0 }
-        guard let clearance = owner.shadowClearance else { return 0.82 }
+        let owner = renderState.context
+        guard owner.attached else { return 0 }
+        guard let clearance = owner.clearance else { return 0.82 }
         let pose = contactShadowPose(clearance: Double(clearance), panelH: Double(shadowBodyHeight),
                                      motion: owner.walkSpeed, squashY: Double(squashY),
-                                     seated: owner.shadowSeated, dragged: owner.dragged)
+                                     seated: owner.seated, dragged: owner.dragged)
         return CGFloat(pose.alpha)
     }
 
+    private let overlays = OverlayRenderer()
     func drawContactShadow() {
-        let a = max(0.0, min(1.0, shadowAlpha))
-        guard a > 0.02 else { return }
-        let cx = bounds.width * shadowXFrac
-        let cy = bounds.height * shadowYFrac
-        let baseW = shadowBodyWidth * 0.34 * max(0.55, shadowWidthScale)
-        let baseH = max(4.0, shadowBodyHeight * 0.026) * max(0.55, shadowHeightScale)
-        let layers: [(CGFloat, CGFloat, CGFloat)] = [
-            (1.32, 1.35, 0.08),
-            (1.00, 1.00, 0.14),
-            (0.64, 0.65, 0.16)
-        ]
-        for (ws, hs, op) in layers {
-            let w = baseW * ws, h = baseH * hs
-            let rect = NSRect(x: cx - w * 0.5, y: cy - h * 0.45, width: w, height: h)
-            NSColor(calibratedWhite: 0.0, alpha: op * a).setFill()
-            NSBezierPath(ovalIn: rect).fill()
-        }
+        overlays.drawContactShadow(bounds: bounds, shadowAlpha: shadowAlpha, shadowXFrac: shadowXFrac,
+            shadowYFrac: shadowYFrac, shadowBodyWidth: shadowBodyWidth, shadowBodyHeight: shadowBodyHeight,
+            shadowWidthScale: shadowWidthScale, shadowHeightScale: shadowHeightScale)
     }
 
-    private lazy var emoteShadow: NSShadow = {
-        let s = NSShadow()
-        s.shadowBlurRadius = 3.0
-        s.shadowOffset = NSSize(width: 0, height: -1)
-        return s
-    }()
-
-    private func drawEmotes() {
-        guard let e = emote else { return }
-        let (u, alpha, pop) = e.visual(reducedMotion: companion?.reduceMotionEnabled == true)
-        guard alpha > 0.02 else { return }
-        guard let glyph = PetGlyph.emote(e.text) else {
-            // 未知符號維持原本文字繪製
-            let fontSize = max(12.0, bounds.width * 0.115) * pop
-            let x = bounds.width * e.startXFrac + e.driftX * CGFloat(sin(u * Double.pi * 1.6)) * (bounds.width / 144.0)
-            let y = bounds.height * e.startYFrac + CGFloat(u) * bounds.height * 0.105
-            emoteShadow.shadowColor = NSColor(calibratedWhite: 0.0, alpha: 0.38 * alpha)
-            (e.text as NSString).draw(at: NSPoint(x: x, y: y), withAttributes: [
-                .font: NSFont.systemFont(ofSize: fontSize, weight: .semibold),
-                .foregroundColor: e.color.withAlphaComponent(alpha), .shadow: emoteShadow])
-            return
-        }
-        let side = max(24.0, bounds.width * 0.21) * pop
-        let cx = bounds.width * e.startXFrac + side * 0.45 + e.driftX * CGFloat(sin(u * Double.pi * 1.6)) * (bounds.width / 144.0)
-        let cy = bounds.height * e.startYFrac + side * 0.45 + CGFloat(u) * bounds.height * 0.105
-        var rect = NSRect(x: cx - side / 2, y: cy - side / 2, width: side, height: side)
-        rect.origin.x = min(max(2, rect.origin.x), bounds.width - side - 2)
-        rect.origin.y = min(max(2, rect.origin.y), bounds.height - side - 2)
-        let accent: NSColor = glyph == .battery ? PetIcons.lime : (glyph == .heart ? NSColor(srgbRed: 1.0, green: 0.42, blue: 0.62, alpha: 1) : e.color.blended(withFraction: 0.35, of: PetIcons.lime) ?? e.color)
-        PetIcons.drawBadge(glyph: glyph, in: rect, accent: accent, alpha: alpha)
+    private var grip: CGPoint? { renderState.context.grip }
+    var dragTiltDeg: CGFloat {
+        get { renderState.tilt }
+        set { change { $0.tilt = newValue } }
+    }
+    var flipX: Bool {
+        get { renderState.current.flipped }
+        set { change { $0.current.flipped = newValue } }
+    }
+    weak var companion: (any PetViewOwner)? {
+        didSet { applyContext(companion?.renderContext() ?? RenderContext()) }
     }
 
-    private func drawSillGuide() {
-        let shelf = CGRect(x:bounds.width*0.14,y:bounds.height*shadowYFrac-2,width:bounds.width*0.72,height:4)
-        guard let line = sillGuide ?? (insideShelf ? shelf : nil) else { return }
-        func capsule(_ rect:CGRect, _ color:NSColor) {
-            color.setFill()
-            NSBezierPath(roundedRect:rect,xRadius:rect.height/2,yRadius:rect.height/2).fill()
-        }
-        if sillGuide == nil {
-            capsule(line.offsetBy(dx:0,dy:-0.8).insetBy(dx:-0.8,dy:-0.8),NSColor(calibratedWhite:0.06,alpha:0.35))
-            capsule(line,NSColor(calibratedRed:0.31,green:0.25,blue:0.22,alpha:0.89))
-            capsule(CGRect(x:line.minX+1,y:line.maxY-1.4,width:line.width-2,height:1.2),
-                    NSColor(calibratedRed:1,green:0.86,blue:0.61,alpha:0.92))
-            return
-        }
-        capsule(line.insetBy(dx:-1.5,dy:-1.5),NSColor(calibratedWhite:0.06,alpha:0.60))
-        capsule(line.insetBy(dx:-0.65,dy:-0.65),NSColor.white)
-        capsule(line,NSColor(calibratedRed:0.07,green:0.62,blue:0.55,alpha:1))
-        if NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast {
-            NSColor.black.setStroke()
-            let outline = NSBezierPath(roundedRect: line.insetBy(dx: -3, dy: -3), xRadius: 3, yRadius: 3)
-            outline.lineWidth = 2
-            outline.stroke()
-            let label = NSAttributedString(string: "窗沿", attributes: [
-                .font: NSFont.systemFont(ofSize: 10, weight: .bold),
-                .foregroundColor: NSColor.white,
-                .backgroundColor: NSColor.black
-            ])
-            label.draw(at: NSPoint(x: line.minX, y: line.maxY + 2))
-        }
+    var sample: DisplaySample? {
+        get { renderState.current.sample }
+        set { change { $0.current.setSample(newValue) } }
     }
-
-    private var grip: CGPoint? { companion?.viewGrip }
-    var dragTiltDeg: CGFloat = 0.0 { didSet { if abs(oldValue - dragTiltDeg) > 0.05 { invalidateFrame() } } }
-    var flipX = false { didSet { if oldValue != flipX { invalidateFrame() } } }
-    weak var companion: (any PetViewOwner)?
-
-    var sample: DisplaySample?
-    var previousSample: DisplaySample?
+    var previousSample: DisplaySample? {
+        get { renderState.previous.sample }
+        set { change { $0.previous.setSample(newValue) } }
+    }
     var blend: CGFloat {
         prevImage != nil && crossfadeAlpha < 0.99 ? max(0, crossfadeAlpha) : 1
     }
@@ -227,26 +293,24 @@ final class Pet3DView: NSView {
 
     func setFrameSample(_ value: DisplaySample) {
         if sample == nil { configureCanvas() }
-        sample = value
-        flipX = value.flipped
-        let image = value.clip.images[value.index]
-        if currentImage !== image { currentImage = image }
+        change { $0.current.setSample(value) }
+    }
+
+    func setPreviousSample(_ value: DisplaySample?) {
+        change { $0.previous.setSample(value) }
     }
 
     func endBlend() {
         canvas?.store.clearBlend()
-        previousSample = nil
-        prevImage = nil
-        crossfadeAlpha = 1
+        change { $0.previous = FramePresentation(); $0.crossfade = 1 }
     }
-
 
     // Keep custom packs on the AppKit path. The bundled canvas owns its pixel cache.
     private var canvas: FrameCanvas?
 
     var uprightSample: (DisplaySample, PetPack)? {
         guard releaseStrength<=0, prevImage == nil, emote == nil, sillGuide == nil, !insideShelf,
-              !hasPoseTransform, let sample, let pack = companion?.viewPack, pack.hasPoses,
+              !hasPoseTransform, let sample, let pack = renderState.context.pack, pack.hasPoses,
               sample.clip.images[sample.index] === currentImage else { return nil }
         return (sample, pack)
     }
@@ -258,9 +322,13 @@ final class Pet3DView: NSView {
     }
 
     private var hasPoseTransform: Bool { poseTransform.active }
-    private var shouldWarpRelease: Bool { releaseStrength > 0 && blend == 1 && !flipX }
+    private var shouldWarpRelease: Bool {
+        releaseStrength > 0 && blend == 1 && !flipX &&
+        (sample.map { $0.clip.spec.width <= 1024 && $0.clip.spec.height <= 1024 } ?? true)
+    }
 
     func invalidateFrame() {
+        if renderUpdateDepth > 0 { renderDirty = true; return }
         if let canvas { canvas.needsDisplay = true }
         else { needsDisplay = true }
     }
@@ -271,7 +339,7 @@ final class Pet3DView: NSView {
     }
 
     private func configureCanvas() {
-        let eligible = window != nil && companion?.viewPack?.hasPoses == true
+        let eligible = window != nil && renderState.context.pack?.hasPoses == true
         if eligible, let canvas {
             if canvas.frame != bounds {
                 canvas.frame = bounds
@@ -305,25 +373,11 @@ final class Pet3DView: NSView {
         configureCanvas()
         window?.acceptsMouseMovedEvents = true
     }
-    // Reuse one native-size filter per strength. Never retain a cache per slider position.
-    // Preserve alpha and leave translucent edges alone. Never resave a pack.
-    private static let sRGBSpace = CGColorSpace(name: CGColorSpace.sRGB)!
-    private let detail: NSCache<NSImage,NSImage> = {
-        let c = NSCache<NSImage,NSImage>()
-        c.countLimit = 96
-        c.totalCostLimit = 36 * 1024 * 1024
-        return c
-    }()
-    private var detailMode: Int32?
+    private let imageCache = FrameImageCache()
+    var filterMetrics: FrameImageCache.Metrics { imageCache.metrics }
     func clearDetail() {
-        detail.removeAllObjects()
-        detailMode = nil
+        imageCache.clear()
         canvas?.clearFrames()
-    }
-    private func prepareDetail(_ mode: Int32) {
-        guard detailMode != mode else { return }
-        detail.removeAllObjects()
-        detailMode = mode
     }
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
@@ -333,7 +387,7 @@ final class Pet3DView: NSView {
     }
 
     private func sourceImage(_ input: NSImage) -> CGImage? {
-        if canvas != nil, let pack = companion?.viewPack,
+        if canvas != nil, let pack = renderState.context.pack,
            let frame = input === currentImage ? sample : previousSample,
            frame.clip.images[frame.index] === input,
            let source = FrameStore.sourceImage(frame, pack: pack) { return source }
@@ -342,44 +396,34 @@ final class Pet3DView: NSView {
 
     private func imageForDisplay(_ input: NSImage) -> FrameStore.FilteredImage {
         let matchingSample = [sample, previousSample].compactMap { $0 }.first { $0.clip.images[$0.index] === input }
-        // Preserve the original 1× idle downsampling before cropping.
-        if companion?.viewPack?.hasPoses == true,
-           let spec = matchingSample?.clip.spec, spec.id == "idle",
-           spec.frames <= 96, bounds.width * 2 <= CGFloat(spec.width),
-           window?.backingScaleFactor == 1, prevImage == nil {
-            let w = Int(bounds.width), h = Int(bounds.height)
-            guard w > 0, h > 0 else { return (input, 0) }
-            guard let source = sourceImage(input),
-                  let surface = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
-                                          bytesPerRow: 4*w, space: Self.sRGBSpace,
-                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return (input, 0) }
-            surface.interpolationQuality = .high
-            surface.draw(source, in: CGRect(x: 0, y: 0, width: w, height: h))
-            guard let scaled = surface.makeImage() else { return (input, 0) }
-            let output = NSImage(cgImage: scaled, size: bounds.size)
-            return (output, 0)
-        }
         guard let spec = matchingSample?.clip.spec, spec.width > 0 else { return (input, 0) }
+        let backing = window?.backingScaleFactor ?? 1
         let ratio = bounds.width * 2 / CGFloat(spec.width)
-        guard ratio > 1 else { return (input, 0) }
-        let divisor:Int32 = ratio < 7.0/6 ? 14 : (ratio < 17.0/12 ? 9 : 7)
+        let downsample = renderState.context.pack?.hasPoses == true && spec.id == "idle" &&
+            spec.frames <= 96 && bounds.width * 2 <= CGFloat(spec.width) && backing == 1 && prevImage == nil
+        guard downsample || ratio > 1 else { return (input, 0) }
+        let divisor: Int32 = downsample ? 0 : (ratio < 7.0/6 ? 14 : (ratio < 17.0/12 ? 9 : 7))
+        let crop = !downsample && canvas != nil && backing == 2 && !hasPoseTransform && ratio >= 1.25
+        let geometry = FrameStore.FilterGeometry(size: bounds.size, backingScale: backing, divisor: divisor, crop: crop)
         let blendStore = prevImage != nil && !hasPoseTransform ? canvas?.store : nil
-        let geometry = FrameStore.FilterGeometry(size: bounds.size,
-            backingScale: window?.backingScaleFactor ?? 1, divisor: divisor)
+        imageCache.limit = canvas == nil ? 36 * 1024 * 1024 : 8 * 1024 * 1024
         if let ready = blendStore?.filtered(input, geometry: geometry) { return ready }
-        let crop = canvas != nil && window?.backingScaleFactor == 2 && !hasPoseTransform && ratio >= 1.25
-        let regularCache = !crop && blendStore == nil
-        if regularCache {
-            prepareDetail(divisor)
-            detail.totalCostLimit = canvas == nil ? 36 * 1024 * 1024 : 8 * 1024 * 1024
-            if let ready = detail.object(forKey: input) { return (ready, 0) }
-        }
+        if let ready = imageCache.get(input, geometry: geometry) { return ready }
         guard let source = sourceImage(input) else { return (input, 0) }
-        let output = FrameFilter.sharpen(input, source: source, expected: (spec.width,spec.height),
+        let output: FrameStore.FilteredImage
+        let cost: Int
+        if downsample {
+            output = FrameFilter.downsample(input, source: source, size: bounds.size)
+            cost = max(0, Int(bounds.width)) * max(0, Int(bounds.height)) * 4
+        } else {
+            output = FrameFilter.sharpen(input, source: source, expected: (spec.width,spec.height),
                                          size: bounds.size, divisor: divisor, crop: crop)
-        let row = source.width * 4, h = source.height
-        blendStore?.remember(input, geometry: geometry, filtered: output, cost: row * h)
-        if regularCache { detail.setObject(output.image, forKey: input, cost: row*h) }
+            cost = source.width * source.height * 4
+        }
+        if output.image !== input {
+            if let blendStore { blendStore.remember(input, geometry: geometry, filtered: output, cost: cost) }
+            else { imageCache.put(input, geometry: geometry, output: output, cost: cost) }
+        }
         return output
     }
 
@@ -411,7 +455,7 @@ final class Pet3DView: NSView {
         dirtyRect.fill(using: .copy)
         guard let img = currentImage else { return }
         NSGraphicsContext.saveGraphicsState()
-        drawSillGuide()
+        overlays.drawGuide(renderState.guide, bounds: bounds, shadowYFrac: shadowYFrac)
         drawContactShadow()
         NSGraphicsContext.current?.imageInterpolation = .high
         if hasPoseTransform {
@@ -433,6 +477,6 @@ final class Pet3DView: NSView {
             drawFramed(img, flipped: flipX, alpha: 1.0)
         }
         NSGraphicsContext.restoreGraphicsState()
-        drawEmotes()
+        overlays.drawEmotes(emote, bounds: bounds, reduceMotion: renderState.context.reduceMotion)
     }
 }

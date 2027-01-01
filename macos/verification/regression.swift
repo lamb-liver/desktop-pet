@@ -850,6 +850,36 @@ func frameStoreCacheChecks() throws {
     store.clear()
     check(pack.cachedClipCount == 2 && store.bytes == 0 && store.filtered(idleImages[2], geometry: geometry) == nil,
           "pressure retains only idle and active clips and clears all filtered pixels")
+    let wide = CGContext(data: nil, width: 432, height: 432, bitsPerComponent: 8, bytesPerRow: 432 * 4,
+                         space: CGColorSpace(name: CGColorSpace.displayP3)!,
+                         bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue)!
+    wide.setFillColor(CGColor(red: 0.2, green: 0.4, blue: 0.8, alpha: 1))
+    wide.fill(CGRect(x: 0, y: 0, width: 432, height: 432))
+    let unusual = wide.makeImage()!
+    let render = FrameStore.Frame(image: unusual, x: 0, y: 0)
+    let large = CGSize(width: 432, height: 432)
+    _ = store.frame(first, pack: pack, pixels: large) { render }
+    check(store.bytes < render.cost, "non-BGRA source actually compressed")
+    let restored = store.frame(first, pack: pack, pixels: large) { nil }!.image
+    check(restored.bitmapInfo == unusual.bitmapInfo && restored.colorSpace == unusual.colorSpace &&
+          (restored.dataProvider!.data! as Data) == (unusual.dataProvider!.data! as Data),
+          "packed frames retain actual color space, format and pixels")
+    let a = LoadedClip(spec: idle.spec, images: idle.images, mask: idle.mask, renderKey: "derived",
+                       frameOverrides: [0: Data([1])])
+    let b = LoadedClip(spec: idle.spec, images: idle.images, mask: idle.mask, renderKey: "derived",
+                       frameOverrides: [0: Data([2])])
+    let aSample = DisplaySample(clip: a, index: 0, flipped: false)
+    let bSample = DisplaySample(clip: b, index: 0, flipped: false)
+    _ = store.frame(aSample, pack: pack, pixels: nativePixels) { entry }
+    let alternative = store.frame(bSample, pack: pack, pixels: nativePixels) { render }
+    check(alternative?.image === unusual, "derived variants never collide despite identical clip name and frame")
+    let filtered = FrameImageCache()
+    filtered.limit = entry.cost
+    filtered.put(idleImages[0], geometry: geometry, output: (idleImages[0], 0), cost: entry.cost)
+    filtered.put(idleImages[1], geometry: geometry, output: (idleImages[1], 0), cost: entry.cost)
+    check(filtered.bytes == entry.cost && filtered.get(idleImages[0], geometry: geometry) == nil &&
+          filtered.get(idleImages[1], geometry: geometry) != nil && filtered.metrics.evictions == 1,
+          "filtered image budget is a strict LRU bound")
     print("PASS frame reuse, clip limits, and pressure")
 }
 
@@ -914,6 +944,59 @@ func frameCanvasPixelChecks() {
                 check(mirrored === firstImage || (mirrored.dataProvider!.data! as Data) ==
                       (firstImage.dataProvider!.data! as Data), "mirror reuses identical pixels")
                 checkPixels(sprite, composite: false, mirrored: true)
+            }
+            if width == 216 {
+                var context = view.renderState.context
+                context.grip = nil
+                view.applyContext(context)
+                view.setFrameSample(replacement)
+                view.dragTiltDeg = 6
+                view.squashX = 0.94
+                view.squashY = 1.04
+                let size = view.bounds.size
+                let xf = SpriteXform(scaleX: 0.94, scaleY: 1.04, tiltDeg: 6, pivotX: 0.5,
+                                     pivotY: Double(view.shadowYFrac), grip: nil, aspect: size.width / size.height)
+                let revision = view.renderRevision
+                view.apply(view.renderState)
+                check(view.renderRevision == revision, "identical render snapshot does not redraw")
+                for x in [0.2, 0.35, 0.5, 0.65, 0.8] {
+                    for y in [0.25, 0.45, 0.65, 0.85] {
+                        let nx = (floor(x * Double(replacement.clip.spec.maskWidth)) + 0.5) / Double(replacement.clip.spec.maskWidth)
+                        let ny = (floor(y * Double(replacement.clip.spec.maskHeight)) + 0.5) / Double(replacement.clip.spec.maskHeight)
+                        let point = CGPoint(x: nx * size.width, y: ny * size.height).applying(xf.matrix(in: size))
+                        if view.bounds.contains(point) {
+                            check(abs(view.visibleAlpha(at: point) - replacement.alpha(x: nx, y: ny)) < 0.01,
+                                  "non-square sprite draw and hit matrix agree without grip")
+                        }
+                    }
+                }
+                let metrics = view.filterMetrics
+                for _ in 0..<10 { canvas.updateLayer() }
+                let after = view.filterMetrics
+                check(after.misses - metrics.misses <= 1 && after.hits - metrics.hits >= 9,
+                      "transformed canvas reuses sharpened frame instead of reprocessing")
+                print("PASS repeated transformed frame filter: hits \(after.hits-metrics.hits), misses \(after.misses-metrics.misses)")
+                view.dragTiltDeg = 0; view.squashX = 1; view.squashY = 1
+                view.releasePose = ReleasePoseOffset([0.04,0,0.04,0,0.04,0,0.04,0])
+                view.releaseStrength = 1
+                view.flipX = true
+                for x in [0.25, 0.5, 0.75] {
+                    let y: CGFloat = 0.55
+                    let point = CGPoint(x: x * size.width, y: y * size.height)
+                    check(view.visibleAlpha(at: point) == view.sample!.alpha(x: x, y: y),
+                          "mirrored image disables release inverse warp")
+                }
+                view.flipX = false
+                view.setPreviousSample(DisplaySample(clip: replacement.clip, index: 12, flipped: false))
+                view.crossfadeAlpha = 0.5
+                for x in [0.25, 0.5, 0.75] {
+                    let y: CGFloat = 0.55
+                    let point = CGPoint(x: x * size.width, y: y * size.height)
+                    let expected = (view.sample!.alpha(x: x, y: y) + view.previousSample!.alpha(x: x, y: y)) / 2
+                    check(abs(view.visibleAlpha(at: point) - expected) < 1e-9, "blend and hit mask both skip warp")
+                }
+                view.releasePose = nil; view.releaseStrength = 0
+                view.endBlend()
             }
             view.previousSample = DisplaySample(clip: replacement.clip, index: 12, flipped: false)
             view.prevImage = replacement.clip.images[12]

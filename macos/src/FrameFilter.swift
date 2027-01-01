@@ -4,6 +4,18 @@ import Accelerate
 /// Pixels only: no controller, view, or display-state reads.
 enum FrameFilter {
     private static let sRGBSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+    static func downsample(_ input: NSImage, source: CGImage, size: CGSize) -> FrameStore.FilteredImage {
+        let w = Int(size.width), h = Int(size.height)
+        guard w > 0, h > 0,
+              let surface = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+                                      bytesPerRow: 4*w, space: sRGBSpace,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return (input, 0) }
+        surface.interpolationQuality = .high
+        surface.draw(source, in: CGRect(x: 0, y: 0, width: w, height: h))
+        guard let scaled = surface.makeImage() else { return (input, 0) }
+        return (NSImage(cgImage: scaled, size: size), 0)
+    }
+
     static func sharpen(_ input: NSImage, source: CGImage, expected: (width: Int, height: Int),
                         size: CGSize, divisor: Int32, crop: Bool) -> FrameStore.FilteredImage {
         let w = source.width, h = source.height, row = 4*w

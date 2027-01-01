@@ -27,7 +27,7 @@ final class Companion3D: NSObject, NSApplicationDelegate {
     var launchPassThrough = false
     var manualPassThrough: Bool { lockClickThrough || launchPassThrough }
 
-    var pack: PetPack!
+    var pack: PetPack! { didSet { refreshRenderContext() } }
 
     var panel: NSPanel!
 
@@ -39,7 +39,7 @@ final class Companion3D: NSObject, NSApplicationDelegate {
 
     var sizing = PetSizes()
 
-    var widthPt = 144
+    var widthPt = 144 { didSet { if oldValue != widthPt { refreshRenderContext() } } }
 
     var sizeSaveTimer:Timer?
 
@@ -261,7 +261,7 @@ final class Companion3D: NSObject, NSApplicationDelegate {
 
     var lastPointer = CGPoint.zero
 
-    var dragged = false { didSet { if dragged != oldValue { settingsWindow?.updateLevel() } } }
+    var dragged = false { didSet { if dragged != oldValue { refreshRenderContext(); settingsWindow?.updateLevel() } } }
 
     var interaction = CompanionInteraction()
 
@@ -269,6 +269,7 @@ final class Companion3D: NSObject, NSApplicationDelegate {
         didSet {
             if oldValue?.id != seat?.id { stayOnSill = false; settingsWindow?.updateLevel() }
             if seat == nil { view.insideShelf = false; seatApproach = nil }
+            refreshRenderContext()
             if oldValue?.id != seat?.id && closePanel?.isVisible == true { positionCloseButton() }
         }
     }

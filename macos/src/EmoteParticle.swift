@@ -1,6 +1,6 @@
 import AppKit
 
-struct EmoteParticle {
+struct EmoteParticle: Equatable {
     let text: String
     let color: NSColor
     var age: Double = 0

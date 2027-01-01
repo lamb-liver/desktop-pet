@@ -79,6 +79,7 @@ final class FrameStore {
         let size: CGSize
         let backingScale: CGFloat
         let divisor: Int32
+        var crop = false
     }
     private(set) var blendBytes = 0
     static let blendLimit = 8 * 1024 * 1024

@@ -5,6 +5,9 @@ import CoreGraphics
 // Tick loop, playback, cursor handling, and state machine.
 extension Companion3D {
     func enterState(_ next: PetState, clip id: String, now: Double, firstFrame: Int = 0, autonomous: Bool = false, interruption: CompanionTransitions.Exit? = nil, plannedStop: Bool = false) {
+        view.beginRenderUpdates()
+        refreshRenderContext()
+        defer { refreshRenderContext(); view.endRenderUpdates() }
         patAt = nil
         prepareActivityTransition(next)
         let logical = ClipID(id)
@@ -31,9 +34,7 @@ extension Companion3D {
         var targetFrame = plan.entry
         crossfadeDuration = plan.duration
         if plan.blend, let source {
-            view.previousSample = source
-            view.prevImage = source.clip.images[source.index]
-            view.prevFlipX = source.flipped
+            view.setPreviousSample(source)
             crossfadeElapsed = 0
             view.crossfadeAlpha = 0
         } else {
@@ -334,6 +335,7 @@ extension Companion3D {
         guard status.interactive, !passThrough, panel.frame.contains(cursor) else { return false }
         if isProtectedTitlebar(cursor) { return false }
         if nearTapAnchor(cursor) { return true }
+        refreshRenderContext()
         let point = view.convert(panel.convertPoint(fromScreen: cursor), from: nil)
         return view.visibleAlpha(at: point) * 255 > CGFloat(pack.manifest.alphaThreshold)
     }
@@ -357,6 +359,9 @@ extension Companion3D {
         let input = InputSnapshot.capture(using: &cursorSampler)
         lastCursorSpeed = input.motion.speed
         guard shielded == false, !desktopChangePending else { return }
+        view.beginRenderUpdates()
+        refreshRenderContext()
+        defer { refreshRenderContext(); view.endRenderUpdates() }
         let now = input.now
         // The 8 Hz power-saving timer normally advances by 125 ms. Use the
         // real clock for playback, protect motion from long stalls and wake.

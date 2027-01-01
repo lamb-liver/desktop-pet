@@ -211,6 +211,8 @@ extension Companion3D {
     }
 
     func updateHeldPose(now: Double) {
+        view.beginRenderUpdates()
+        defer { refreshRenderContext(); view.endRenderUpdates() }
         updatePreview(now: now, pointer: lastPointer)
         speakHeld(now: now)
         if reduceMotionEnabled {
@@ -270,9 +272,7 @@ extension Companion3D {
                     } else {
                         let outgoing = variant && view.blend < 0.5 &&
                             CompanionSchedule.isHeldClip(view.previousSample?.clip.spec.id ?? "") ? view.previousSample : old
-                        view.previousSample = outgoing
-                        view.prevImage = outgoing.map { $0.clip.images[$0.index] }
-                        view.prevFlipX = outgoing?.flipped ?? false
+                        view.setPreviousSample(outgoing)
                         if pack.externalGrab || modern {
                             heldBlendStart = now
                             if variant, let outgoing {

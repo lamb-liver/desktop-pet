@@ -376,8 +376,10 @@ enum CompanionAnimator {
 
 enum CompanionPresenter {
     static func frame(_ sample: DisplaySample, releaseStrength: Double, on view: Pet3DView) {
-        view.releaseStrength = releaseStrength
-        view.setFrameSample(sample)
+        var state = view.renderState
+        state.releaseStrength = releaseStrength
+        state.current.setSample(sample)
+        view.apply(state)
     }
 
     static func advanceFeedback(on view: Pet3DView, dt: Double) {
