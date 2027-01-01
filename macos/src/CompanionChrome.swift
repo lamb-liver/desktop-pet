@@ -53,9 +53,10 @@ extension Companion3D {
 
     func setupDiscoverabilityChrome(configureWindows: Bool = true) {
         let bar = PetHoverBarView(frame: NSRect(origin: .zero, size: PetHoverBarView.barSize))
-        bar.owner = self
+        bar.onAction = { [weak self] action, anchor in self?.hoverBarActivated(action, anchor: anchor) }
         hoverPanel = PetChromePanel(overlay: bar)
         hoverBar = bar
+        syncHoverBarState()
 
         let hint = PetHintView(frame: NSRect(x: 0, y: 0, width: 240, height: 30))
         hintPanel = PetChromePanel(overlay: hint)
@@ -99,12 +100,17 @@ extension Companion3D {
         })
     }
 
+    func syncHoverBarState() {
+        hoverBar?.state = HoverBarState(passThrough: passThrough, enabled: canOpenPetMenu,
+                                        passHotkey: passHotkey, hideHotkey: hideHotkey)
+    }
+
     func setHoverBar(visible: Bool, animated: Bool = true) {
+        syncHoverBarState()
         guard let hp = hoverPanel else { return }
         if visible {
             hp.ignoresMouseEvents = false
             positionHoverBar()
-            hoverBar?.needsDisplay = true
             if !hp.isVisible || hp.alphaValue < 0.99 { fade(hp, to: 1, animated: animated, orderOutAtEnd: false) }
         } else {
             hoverBar?.resetHover()
@@ -226,17 +232,15 @@ extension Companion3D {
         hideHint()
     }
 
-    func hoverBarActivated(_ index: Int, anchor: NSView) {
-        guard hoverBar?.canActivate == true else { return }
-        switch index {
-        case 0:
+    func hoverBarActivated(_ action: HoverAction, anchor: NSView) {
+        guard canOpenPetMenu, hoverBar?.canActivate == true else { return }
+        switch action {
+        case .menu:
             openPetMenu(anchor: anchor)
-        case 1:
+        case .passThrough:
             hotkeyTogglePassThrough()
-        case 2:
+        case .hide:
             toggleHideShow()
-        default:
-            return
         }
     }
 
@@ -266,12 +270,8 @@ extension Companion3D {
               let tp = hintPanel, let hintView, panel?.isVisible == true else { return }
         talking = options.speech
         hoverEnergyHint = options.isHoverEnergy
-        hintView.usesDialogueFont = options.dialogueFont
-        hintView.showsGlyph = options.showsGlyph
-        hintView.text = text
-        hintView.glyph = glyph
-        hintView.accent = options.accent
-        hintView.batteryFraction = options.showsGlyph ? options.batteryFraction : nil
+        let icon: HintIcon = options.showsGlyph ? (options.batteryFraction.map(HintIcon.battery) ?? .glyph(glyph)) : .none
+        hintView.content = HintContent(text: text, icon: icon, accent: options.accent, dialogueFont: options.dialogueFont)
         let limit = (screen?.visibleFrame.width ?? 540) - 8
         let width = min(PetHintView.width(for: text, dialogue: options.dialogueFont, showsGlyph: options.showsGlyph), max(80, limit))
         tp.setContentSize(NSSize(width: width, height: 30))

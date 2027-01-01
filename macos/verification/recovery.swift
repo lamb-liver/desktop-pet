@@ -96,6 +96,16 @@ private func verifyAccessibleMenus(_ fixture: PointerControlFixture) {
     let controls = bar.accessibilityChildren() as! [NSAccessibilityElement]
     check(controls.map { $0.accessibilityLabel() ?? "" } == ["選單","滑鼠穿透","立即收起"],"three accessible commands")
     check(controls.allSatisfy { $0.accessibilityRole() == .button && $0.isAccessibilityEnabled() }, "toolbar enabled")
+    let original = bar.state
+    bar.state = HoverBarState(passThrough: true, enabled: false,
+                             passHotkey: HotkeyChord(assigned: true, key: 1, registered: true, label: "⌘P"))
+    let cell = bar.cellRect(.passThrough)
+    check(controls[1].accessibilityLabel() == "恢復互動" && !controls[1].isAccessibilityEnabled() &&
+          !controls[1].accessibilityPerformPress(), "cached accessibility element reads current state and rejects disabled action")
+    let tip = bar.view(bar, stringForToolTip: 0, point: CGPoint(x: cell.midX, y: cell.midY), userData: nil)
+    check(tip.contains("恢復互動") && tip.contains("⌘P"), "tooltip is owned by view and reflects current chord")
+    bar.state = original
+
     assertOpensContextMenu("toolbar") { check(controls[0].accessibilityPerformPress(), "press first button") }
     check(!controls[1].accessibilityPerformPress(), "hidden button cannot run")
     fixture.reveal()

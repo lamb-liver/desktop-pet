@@ -547,6 +547,24 @@ func verifyMenuAndPlacement() {
     PetRuntime.screens = originalScreens
     p.forgetPosition()
     p.requestWidth(144)
+    do {
+        let clamp = WidthControl(width: 999, deferred: false, current: 144)
+        check(clamp.slider.integerValue == 216 && clamp.label.stringValue.contains("216 pt"), "slider and label agree on clamped initial width")
+        var changes = [Int]()
+        clamp.changed = { changes.append($0) }
+        clamp.slide(clamp.slider)
+        clamp.slider.integerValue = 180
+        clamp.slide(clamp.slider)
+        clamp.slide(clamp.slider)
+        check(changes == [180], "repeated slider value does not emit extra callbacks")
+        let hint = PetHintView(frame: NSRect(x: 0, y: 0, width: 200, height: 30))
+        hint.content = HintContent(text: "電量", icon: .battery(0.4))
+        let revision = hint.contentRevision
+        hint.content.icon = .battery(0.5)
+        check(hint.contentRevision == revision + 1, "battery-only change invalidates")
+        hint.content.accent = .systemPink
+        check(hint.contentRevision == revision + 2, "accent-only change invalidates")
+    }
     print("PASS menu parity, timed pass, width limits, keyboard editing, display and avoidance controls")
 }
 verifyMenuAndPlacement()

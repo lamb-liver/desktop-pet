@@ -926,6 +926,7 @@ final class Companion3D: NSObject, NSApplicationDelegate {
     }
 
     func syncMenu() {
+        syncHoverBarState()
         guard startupPhase != .loading, startupPhase != .terminating, menuUpdateDepth == 0 else { return }
         settingsWindow?.updateLifeNotice()
         settingsWindow?.updatePlacement()

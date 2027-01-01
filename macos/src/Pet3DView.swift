@@ -144,12 +144,8 @@ final class Pet3DView: NSView {
 
     private func drawEmotes() {
         guard let e = emote else { return }
-        let u = companion?.reduceMotionEnabled == true ? 0.5 : max(0.0, min(1.0, e.age / e.duration))
-        let fadeIn = min(1.0, u / 0.18)
-        let fadeOut = 1.0 - max(0.0, (u - 0.62) / 0.38)
-        let alpha = CGFloat(fadeIn * fadeOut)
+        let (u, alpha, pop) = e.visual(reducedMotion: companion?.reduceMotionEnabled == true)
         guard alpha > 0.02 else { return }
-        let pop: CGFloat = u < 0.20 ? (0.82 + 0.26 * CGFloat(sin((u / 0.20) * Double.pi * 0.65))) : 1.0
         guard let glyph = PetGlyph.emote(e.text) else {
             // 未知符號維持原本文字繪製
             let fontSize = max(12.0, bounds.width * 0.115) * pop
