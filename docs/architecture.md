@@ -58,7 +58,9 @@
 
 | 檔案 | 職責 |
 | --- | --- |
-| `macos/src/Rules.swift` | 與 `rules.hpp` 對齊的純規則 |
+| `macos/src/Rules.swift`、`DayClock.swift`、`DialogueParser.swift`、`DialogueStore.swift`、`LinePicker.swift`、`BubbleLayout.swift` | 連點與抓取事件、時段、台詞欄位驗證與分層、抽選冷卻及氣泡定位 |
+| `macos/src/VisibilityRules.swift`、`StatusPresentation.swift`、`HoverBar.swift` | 共用穿透來源與暫停原因、狀態文案及懸停階段 |
+| `macos/src/TransitionRules.swift`、`LandingRules.swift`、`InteractionRules.swift`、`TimingRules.swift`、`ReminderRules.swift`、`EnergyRules.swift` | 動作轉場、落地、指令優先權、時間上限、提醒與電量規則 |
 | `macos/src/pet-main.swift` | `Companion3D` 儲存狀態、AppKit delegate 與恢復入口 |
 | `macos/src/CompanionStartup.swift`、`CompanionPreferences.swift` | 啟動旗標、載入／就緒／終止生命週期、主執行緒通知與既有偏好 |
 | `macos/src/CompanionPack.swift` | 角色選擇、背景驗證結果、主執行緒安裝套用與過期任務隔離 |
@@ -72,7 +74,8 @@
 | `macos/src/CompanionCommands.swift` | 選單命令、計時器、寬度 |
 | `macos/src/CompanionActivity.swift` | 前景規則與避讓套用 |
 | `macos/src/DesktopMonitor.swift`、`DisplayRouting.swift` | 掃描代際、App 分類快取、螢幕幾何與保護決策 |
-| `macos/src/PetPack.swift` | 角色包、素材解碼與衍生片段 |
+| `macos/src/PetPack.swift`、`PackLoader.swift`、`CharacterProfile.swift`、`PackReader.swift` | 查詢入口、載入流程、角色清單與載入共用的資料解析、受限讀檔與影格驗證 |
+| `macos/src/ExtrasOverlay.swift`、`ClipLibrary.swift`、`Calibrations.swift`、`ClipCache.swift` | 合併有效片段、核對來源摘要、驗證放開姿勢／飛行／步態與快取已解碼片段 |
 | `macos/src/FrameStore.swift`、`FrameCache.swift`、`BlendCache.swift`、`FrameImageCache.swift`、`FrameDecoder.swift`、`AlphaTrim.swift`、`FrameFilter.swift` | 獨立影格／淡化端點／篩選像素預算，完整鍵值與像素格式 |
 | `macos/src/MotionMath.swift`、`Locomotion.swift`、`PoseEffects.swift`、`SpriteTransform.swift`、`Behavior.swift`、`Attention.swift` | 純動作數學、位移、擺動交接、繪製與命中變換、自發行為規則與注意力；與 C++ 共用動作測試向量 |
 | `macos/src/PetIcons.swift` | 向量圖示 |

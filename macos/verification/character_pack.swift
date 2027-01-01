@@ -66,6 +66,11 @@ private func checkShippedPacks(packRoot: URL, packsDir: URL, builtin: PetPack, f
     // Compare every declared phase against the exact installed profile, not
     // yesterday's count or rejected index. A fresh render changes some safety
     // rejections, so those values belong to the validated data, not the loader.
+    for pack in [builtin, fio, remi] {
+        check(pack.effectiveBytes > 0 && pack.effectivePixels > 0, "effective asset accounting")
+        print("PASS effective", pack.characterId, pack.specCount, "clips", pack.effectiveBytes, "bytes", pack.effectivePixels, "pixels")
+        check(pack.strictClip("missing") == nil && pack.clip("missing") === pack.clip("idle"), "strict and fallback lookup")
+    }
     let remiProfileURL = remi.rootURL.appendingPathComponent("Extras/release-pose.json")
     let remiProfile = try JSONDecoder().decode(ReleasePoseProfile.self,from:Data(contentsOf:remiProfileURL))
     check(remiProfile.valid,"Remielle release-pose profile shape and bounds")
@@ -183,6 +188,25 @@ private func checkSyntheticPackAndBodyScale(tempRoot root: URL, builtin: PetPack
     """, dialogue: "{\"hat\":[\"帽子專用句\"],\"general\":[\"方塊貓在這裡\"]}")
     try checkMetadataAndTransitions(square: square)
     let loaded = try PetPack(rootURL: square)
+    let reader = PackReader(root: square.resolvingSymlinksInPath())
+    let library = ClipLibrary(snapshots: try reader.validateAll(loaded.manifest.clips, manifest: loaded.manifest))
+    var decodes = [String: Int]()
+    let cache = try ClipCache(library: library, policy: .init(limit: 2)) { snapshot in
+        decodes[snapshot.spec.id, default: 0] += 1
+        if snapshot.spec.id == "walk" { throw PackIssue("forced decode failure") }
+        return try snapshot.decode()
+    }
+    check(cache.lookup("walk") == nil && cache.lookup("walk") == nil && decodes["walk"] == 1, "failed decode stays isolated")
+    cache.prefetch("start")
+    cache.prefetch("start")
+    let start = cache.lookup("start")
+    check(start != nil && start === cache.lookup("start") && decodes["start"] == 1, "one decode per clip")
+    cache.setActiveClip("start")
+    _ = cache.lookup("stop")
+    check(cache.cachedClipCount == 2 && start === cache.lookup("start"), "cache policy protects idle and active")
+    let idle = cache.idle
+    check(idle.alpha(frame: -1, x: 0, y: 0, flipped: false) == 0 &&
+          idle.alpha(frame: 0, x: .nan, y: 0, flipped: true) == 0, "invalid mask coordinates")
     check(loaded.manifest.frameWidth == 24 && loaded.manifest.frameHeight == 32, "non 12:13 pack loads")
     check(loaded.characterId == "squarecat" && loaded.characterName == "方塊貓", "character metadata")
     check(loaded.characterZones.count == 2, "data driven zones")

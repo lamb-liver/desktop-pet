@@ -11,12 +11,7 @@ struct DisplaySample: Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.clip === rhs.clip && lhs.index == rhs.index && lhs.flipped == rhs.flipped }
 
     func alpha(x: CGFloat, y: CGFloat) -> CGFloat {
-        let s = clip.spec
-        guard x >= 0, y >= 0, x < 1, y < 1 else { return 0 }
-        let col = Int(x * CGFloat(s.maskWidth))
-        let row = s.maskHeight - 1 - Int(y * CGFloat(s.maskHeight))
-        let offset = (index * s.maskHeight + row) * s.maskWidth + (flipped ? s.maskWidth - 1 - col : col)
-        return CGFloat(clip.mask[offset]) / 255
+        CGFloat(clip.alpha(frame: index, x: x, y: y, flipped: flipped)) / 255
     }
 
     // Sparse silhouette comparison at a transition, never on the steady-state tick.
