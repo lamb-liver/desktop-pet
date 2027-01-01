@@ -18,4 +18,3 @@ struct Spring1D {
         }
     }
 }
-

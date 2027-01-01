@@ -16,4 +16,3 @@ struct EmoteParticle: Equatable {
         return (u, alpha, pop)
     }
 }
-

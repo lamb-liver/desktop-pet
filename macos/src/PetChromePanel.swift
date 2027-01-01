@@ -24,4 +24,3 @@ final class PetChromePanel: NSPanel {
 final class PetCloseButton: NSButton {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
-

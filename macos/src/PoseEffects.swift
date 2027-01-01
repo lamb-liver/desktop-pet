@@ -113,4 +113,3 @@ func contactShadowPose(clearance: Double, panelH: Double, motion: Double, squash
     s.alpha *= 1 - lift * 0.15
     return s
 }
-

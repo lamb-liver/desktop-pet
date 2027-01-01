@@ -75,4 +75,3 @@ final class PetHintView: NSView {
         (text as NSString).draw(in: rect, withAttributes: attrs)
     }
 }
-

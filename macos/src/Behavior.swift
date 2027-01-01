@@ -114,4 +114,3 @@ struct BehaviorScheduler {
         cooldown[clip.cooldownKey] = clip.rule.cooldown
     }
 }
-

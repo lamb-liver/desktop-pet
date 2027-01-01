@@ -63,4 +63,3 @@ struct GlanceWatch {
         return true
     }
 }
-

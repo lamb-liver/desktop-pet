@@ -31,4 +31,3 @@ struct TurnDelay {
         return remaining == 0
     }
 }
-
