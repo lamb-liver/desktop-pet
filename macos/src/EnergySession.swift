@@ -600,12 +600,12 @@ private struct EnergyPresenter {
     }
 
     func freshnessLine(at now: Date, compact: Bool = false) -> String {
-        if offline { return compact ? "完全離線" : Polish.freshnessText(.offline, fetchedAt:snapshot?.fetchedAt) }
+        if offline { return compact ? "完全離線" : Polish.freshnessText(.offline, fetchedAt: snapshot?.fetchedAt, now: now) }
         if requiresRelink { return "請先解除目前帳號再連動" }
         if pause == .keychain || pause == .legacy { return "同步已暫停" }
         let kind = freshness(at: now)
         if compact { return Polish.freshnessLabel(kind) }
-        return Polish.freshnessText(kind, fetchedAt: snapshot?.fetchedAt)
+        return Polish.freshnessText(kind, fetchedAt: snapshot?.fetchedAt, now: now)
     }
 
     private static func durationText(_ seconds: Int) -> String {

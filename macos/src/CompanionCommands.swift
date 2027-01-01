@@ -325,45 +325,59 @@ extension Companion3D {
 
     func resetDesktopSettings() {
         withBatchedMenuUpdates {
-            setMode(.free)
-            if manualPassThrough || temporaryUntil != nil {
-                view.emote = nil
-                cancelTap()
-                interaction.interrupt()
-            }
-            clearTemporaryPassState()
-            if !strokesEnabled { interaction.interrupt() }
-            if !responsive { social.rest() }
-            pinned = true
-            lockClickThrough = false
-            launchPassThrough = false
-            followAllSpaces = true
-            lifeEnabled = true
-            strokesEnabled = true
-            responsive = true
-            hoverChromeEnabled = true
             let defaults = PetRuntime.defaults
-            let resetFlags: [(DesktopFlag, Bool)] = [
-                (.pinned, pinned), (.lockClickThrough, lockClickThrough), (.followAllSpaces, followAllSpaces),
-                (.lifeEnabled, lifeEnabled), (.strokesEnabled, strokesEnabled), (.responses, responsive),
-                (.hoverChrome, hoverChromeEnabled)
-            ]
-            for (flag, value) in resetFlags { flag.save(value, to: defaults) }
-            approachCursor = true
-            seekSill = true
+            for item in Product.ResetItem.allCases {
+                switch item {
+                case .mode: setMode(.free)
+                case .pin:
+                    pinned = true
+                    DesktopFlag.pinned.save(true, to: defaults)
+                case .pass:
+                    if manualPassThrough || temporaryUntil != nil {
+                        view.emote = nil
+                        cancelTap()
+                        interaction.interrupt()
+                    }
+                    clearTemporaryPassState()
+                    lockClickThrough = false
+                    launchPassThrough = false
+                    DesktopFlag.lockClickThrough.save(false, to: defaults)
+                case .spaces:
+                    followAllSpaces = true
+                    DesktopFlag.followAllSpaces.save(true, to: defaults)
+                case .placement:
+                    requestWidth(144)
+                    clearBookmark()
+                    stayOnSill = false
+                case .approach: approachCursor = true
+                case .sill: seekSill = true
+                case .interaction:
+                    if !strokesEnabled { interaction.interrupt() }
+                    if !responsive { social.rest() }
+                    lifeEnabled = true
+                    strokesEnabled = true
+                    responsive = true
+                    for flag in [DesktopFlag.lifeEnabled, .strokesEnabled, .responses] {
+                        flag.save(true, to: defaults)
+                    }
+                case .hover:
+                    hoverChromeEnabled = true
+                    DesktopFlag.hoverChrome.save(true, to: defaults)
+                case .motion:
+                    reduceMotionPreference = false
+                    DesktopFlag.reduceMotion.save(false, to: defaults)
+                    motionPreferenceChanged()
+                case .rules:
+                    appRules.removeAll()
+                    extraGames.removeAll()
+                    AppRule.save(appRules, to: defaults)
+                case .hotkeys: clearHotkeys()
+                case .reminders:
+                    reminders.removeAll()
+                    remindersChanged()
+                }
+            }
             persistExploreFlags()
-            reduceMotionPreference = false
-            DesktopFlag.reduceMotion.save(false, to: defaults)
-            motionPreferenceChanged()
-            requestWidth(144)
-            clearBookmark()
-            appRules.removeAll()
-            extraGames.removeAll()
-            AppRule.save(appRules, to: defaults)
-            clearHotkeys()
-            reminders.removeAll()
-            remindersChanged()
-            stayOnSill = false
             if snoozeUntil == nil { scheduleActivity() }
 
             applyPinnedLevels()

@@ -28,10 +28,10 @@ enum ProductTests {
         let situations: [(Product.StatusInput, String, Product.MenuCommand)] = [
             (.init(hiddenManual: true, hiddenByApp: true), "已收起", .show),
             (.init(hiddenByApp: true, hiddenByAvoidance: true), "因 App 暫停顯示", .editRule),
-            (.init(hiddenByAvoidance: true, passManual: true), "遊戲或全螢幕避讓中", .rules),
-            (.init(passManual: true, passTimed: true, passRule: true), "滑鼠穿透中 · 依 App 規則", .rules),
-            (.init(passManual: true, passTimed: true), "滑鼠穿透中 · 手動開啟", .restoreInteraction),
-            (.init(passTimed: true, powerPaused: true), "滑鼠穿透中", .restoreInteraction)
+            (.init(hiddenByAvoidance: true, pass: .init(preferenceManual: true)), "遊戲或全螢幕避讓中", .rules),
+            (.init(pass: .init(preferenceManual: true, timed: true, rule: true)), "滑鼠穿透中 · 依 App 規則", .rules),
+            (.init(pass: .init(preferenceManual: true, timed: true)), "滑鼠穿透中 · 手動開啟", .restoreInteraction),
+            (.init(pass: .init(timed: true), powerPaused: true), "滑鼠穿透中", .restoreInteraction)
         ]
         for (input, summary, action) in situations {
             check(Product.statusSummary(input) == summary && Product.MenuControls(input).primary == action, summary)
@@ -39,8 +39,8 @@ enum ProductTests {
         check(Product.introHintText(menuBar: false, companionOnly: true).contains("系統匣"), "tray intro in privacy mode")
         let quiet = Product.StatusInput(modeTitle: "安靜陪伴")
         check(Product.statusSummary(quiet).hasPrefix("安靜陪伴"), "quiet alone is interactive")
-        check(Product.MenuControls(quiet).primary.rawValue == "立即收起", "no false pass recovery")
-        let ruled = Product.StatusInput(passManual: true, passRule: true)
+        check(Product.MenuControls(quiet).primary.title == "立即收起", "no false pass recovery")
+        let ruled = Product.StatusInput(pass: .init(preferenceManual: true, rule: true))
         check(Product.statusSummary(ruled) == "滑鼠穿透中 · 依 App 規則", "manual pass not cleared by rule")
 
         var life = Product.LifeSources(preference: true, batteryPause: true, quietPause: false)
@@ -58,13 +58,13 @@ enum ProductTests {
             check(Product.effectiveLife(input) == (bits == 0), "pause combination \(bits)")
             check(Product.lifeAnnotation(input).isEmpty == (bits == 0 || flag(0)), "explain paused preference")
         }
-        var layered = Product.StatusInput(passTimed: true, passMinutesLeft: 5, powerPaused: true,
+        var layered = Product.StatusInput(pass: .init(timed: true), passMinutesLeft: 5, powerPaused: true,
                                           quiet: true, companionOnly: true, originalScreenMissing: true)
         check(Product.statusSummary(layered) == "滑鼠穿透中 · 剩餘 5 分鐘", "explain blocked interaction first")
         layered.hiddenByAvoidance = true
         check(Product.statusSummary(layered) == "遊戲或全螢幕避讓中", "avoidance before pass")
         layered.hiddenByAvoidance = false
-        layered.passTimed = false
+        layered.pass.timed = false
         check(Product.statusSummary(layered).contains("原位置已保留"), "display recovery before power")
         layered.originalScreenMissing = false
         check(Product.statusSummary(layered).contains("省電"), "power before quiet")
@@ -72,9 +72,9 @@ enum ProductTests {
         check(Product.statusSummary(layered) == "安靜陪伴中", "quiet before desktop privacy")
         layered.quiet = false
         check(Product.statusSummary(layered) == "已停止視窗與程式偵測", "scope of desktop privacy")
-        let pending = Product.StatusInput(queuedAction:"接著整理頭髮", passTimed:true)
+        let pending = Product.StatusInput(queuedAction:"接著整理頭髮", pass: .init(timed: true))
         let controls = Product.MenuControls(pending)
-        check((controls.shortcuts + [controls.visibility]).map(\.rawValue) == ["恢復互動","取消下一個動作","立即收起"], "independent actions")
+        check((controls.shortcuts + [controls.visibility]).map(\.title) == ["恢復互動","取消下一個動作","立即收起"], "independent actions")
         let both = Product.passAnnotation(.init(timed:true,rule:true))
         check(both.contains("計時穿透") && both.contains("此 App"), "both pass sources explained")
 
@@ -86,10 +86,10 @@ enum ProductTests {
                 for i in 0...30 {
                     let t = CGFloat(i) / 30
                     let cursor = CGPoint(x: body.midX + (farX - body.midX) * t, y: y + (bar.midY - y) * t)
-                    check(Product.towardToolbar(cursor: cursor, character: body, bar: bar), "diagonal route to end button")
+                    check(Product.isInToolbarCorridor(cursor: cursor, character: body, bar: bar), "diagonal route to end button")
                 }
             }
-            check(!Product.towardToolbar(cursor: CGPoint(x: farX, y: body.maxY), character: body, bar: bar),
+            check(!Product.isInToolbarCorridor(cursor: CGPoint(x: farX, y: body.maxY), character: body, bar: bar),
                   "leaving the route dismisses toolbar")
         }
         var hover = Product.HoverMachine()
@@ -113,17 +113,17 @@ enum ProductTests {
         check(Product.updateHover(&hover, sample), "grace triangle keeps toolbar")
         sample.towardBar = false
         sample.now = 2.00
-        check(Product.updateHover(&hover, sample) && hover.phase == .dismissing, "hysteresis starts")
+        check(Product.updateHover(&hover, sample) && hover.phase == .dismissing(hideAt: 2.0 + Product.dismissHysteresis), "hysteresis starts")
         sample.now = 2.10
         check(Product.updateHover(&hover, sample), "still visible during hysteresis")
         sample.now = 2.30
         check(!Product.updateHover(&hover, sample), "dismiss after hysteresis")
 
         hover = Product.HoverMachine()
-        Product.hoverPress(&hover, index: 2)
-        check(Product.hoverRelease(&hover, index: 2, inside: false) == -1, "drag out cancels")
-        Product.hoverPress(&hover, index: 2)
-        check(Product.hoverRelease(&hover, index: 2, inside: true) == 2, "mouseup inside activates")
+        Product.hoverPress(&hover, action: .hide)
+        check(Product.hoverRelease(&hover, action: nil) == nil, "drag out cancels")
+        Product.hoverPress(&hover, action: .hide)
+        check(Product.hoverRelease(&hover, action: .hide) == .hide, "mouseup inside activates")
 
         var gate = Product.IntroGate(seen: false, characterVisible: false, hiddenByAvoidance: true, hiddenByRule: false, asleep: false)
         check(!Product.canConsumeIntro(gate), "hidden intro is not consumed")
@@ -148,7 +148,7 @@ enum ProductTests {
         check(Product.missingScreenMessage() == "原螢幕未連接，移至主螢幕", "actionable missing screen")
         check(Product.loginStatusLabel(.requiresApproval) == "待系統批准", "login approval label")
         var overlap = pending
-        overlap.passRule = true
+        overlap.pass.rule = true
         overlap.originalScreenMissing = true
         check(Product.MenuControls(overlap).shortcuts == [.rules, .cancelQueued], "rule before timer and display")
         overlap.hiddenByApp = true
@@ -164,11 +164,11 @@ enum ProductTests {
         status.hiddenManual = true
         status.hideMinutesLeft = 15
         check(Product.statusSummary(status) == "已收起 · 15 分鐘後顯示", "timed hide status")
-        check(Product.MenuControls(status).primary.rawValue == "顯示角色", "hidden recovery")
+        check(Product.MenuControls(status).primary.title == "顯示角色", "hidden recovery")
         let normal = Product.StatusInput()
-        check(Product.MenuControls(normal).primary.rawValue == "立即收起", "normal recovery is hide")
-        check(Product.MenuControls(normal).visibility.rawValue == "立即收起", "normal menu keeps hide")
-        check(Product.MenuControls(status).visibility.rawValue == "顯示角色", "hidden menu keeps show")
+        check(Product.MenuControls(normal).primary.title == "立即收起", "normal recovery is hide")
+        check(Product.MenuControls(normal).visibility.title == "立即收起", "normal menu keeps hide")
+        check(Product.MenuControls(status).visibility.title == "顯示角色", "hidden menu keeps show")
 
         check(Product.resetConfirmationText().contains("保留 HoYoLAB 連動") && !Product.resetItemList().contains("提醒與電量連動"), "account link survives preference reset")
         print("PASS product tests")

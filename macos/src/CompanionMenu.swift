@@ -138,7 +138,7 @@ extension Companion3D: NSMenuDelegate {
             note(m, input.queuedAction)
         }
         for command in controls.shortcuts {
-            let title = command.rawValue
+            let title = command.title
             switch command {
             case .restoreInteraction:
                 add(m, title, "cursorarrow", #selector(recoverInteraction))
@@ -301,7 +301,7 @@ extension Companion3D: NSMenuDelegate {
     }
 
     private func addVisibilityItem(to m: NSMenu, controls: Product.MenuControls) {
-        add(m, Safety.menuTitle(controls.visibility.rawValue, chord: hideHotkey), snoozeUntil == nil ? "eye.slash" : "sun.max",
+        add(m, Safety.menuTitle(controls.visibility.title, chord: hideHotkey), snoozeUntil == nil ? "eye.slash" : "sun.max",
             #selector(toggleHideShow)).keyEquivalent = "h"
     }
 

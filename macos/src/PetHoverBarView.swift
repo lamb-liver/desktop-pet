@@ -47,7 +47,7 @@ final class PetHoverBarView: NSView, NSViewToolTipOwner {
     var hoverIndex = -1 { didSet { if oldValue != hoverIndex { needsDisplay = true } } }
     static let barSize = NSSize(width: Product.hoverBarWidth, height: Product.hoverBarHeight)
     private var machine = Product.HoverMachine()
-    var isPressingButton: Bool { machine.pressed >= 0 }
+    var isPressingButton: Bool { machine.pressed != nil }
     var tracking: Bool { Product.hoverVisible(machine) }
 
     func updateHover(_ sample: Product.HoverSample) -> Bool {
@@ -86,15 +86,14 @@ final class PetHoverBarView: NSView, NSViewToolTipOwner {
     override func mouseExited(with event: NSEvent) { hoverIndex = -1 }
     override func mouseDown(with event: NSEvent) {
         hoverIndex = index(at: convert(event.locationInWindow, from: nil))
-        Product.hoverPress(&machine, index: hoverIndex)
+        Product.hoverPress(&machine, action: HoverAction(rawValue: hoverIndex))
     }
     override func mouseDragged(with event: NSEvent) {
         hoverIndex = index(at: convert(event.locationInWindow, from: nil))
     }
     override func mouseUp(with event: NSEvent) {
         let i = index(at: convert(event.locationInWindow, from: nil))
-        let activated = Product.hoverRelease(&machine, index: i, inside: i >= 0)
-        guard let action = HoverAction(rawValue: activated) else { return }
+        guard let action = Product.hoverRelease(&machine, action: HoverAction(rawValue: i)) else { return }
         activate(action)
     }
     override func isAccessibilityElement() -> Bool { true }

@@ -186,7 +186,7 @@ extension Companion3D {
         let trackingBar = available && hoverBar.tracking
         if trackingBar && !hoverBar.isPressingButton { positionHoverBar() }
         let protected = isProtectedTitlebar(cursor)
-        let toward = trackingBar && !protected && Product.towardToolbar(cursor: cursor, character: panel.frame, bar: hp.frame)
+        let toward = trackingBar && !protected && Product.isInToolbarCorridor(cursor: cursor, character: panel.frame, bar: hp.frame)
         var sample = Product.HoverSample()
         sample.now = now
         sample.allowed = available

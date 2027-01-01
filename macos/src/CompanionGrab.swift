@@ -383,7 +383,7 @@ extension Companion3D {
         }
         let height = position.y - floorOrigin(in:area)
         // A tiny release at floor level should not restart a crouch.
-        if height <= Polish.lowDropHeight {
+        if Polish.skipDrop(height: Double(height)) {
             finishLanding(in:area,now:now)
             syncMenu()
             return
