@@ -135,9 +135,9 @@ struct Preview {
         int widths[]={108,144,216};
         p.widthPt=widths[std::clamp(int(SendDlgItemMessageW(dialog,103,CB_GETCURSEL,0,0)),0,2)];
         host.ledge=nullptr;
-        if(p.held) p.release(1,p.lastPointer);
+        if(p.interaction.held) p.release(1,p.interaction.lastPointer);
         p.sway=DragSway{};
-        p.dragTilt=0;
+        p.interaction.dragTilt=0;
         dragTick=0;
         p.seat.reset();
         p.stayOnSill=p.insideShelf=false;
@@ -177,7 +177,7 @@ struct Preview {
         double start=route==3?area.x+p.panelW()*.5:route?(left?area.x+speed*3.6+.01:maxX-speed*3.6-.01):area.midX()-p.panelW()/2;
         p.position={start,p.floorOrigin(work),p.panelW(),p.panelH()};
         p.facingLeft=left;
-        p.prevShown=nullptr;
+        p.renderState.prevShown=nullptr;
         host.WinHost::place(p.position);
         require(p.planWalk(left?area.x:maxX,area,host.clock),"screen size");
         host.dirty=true;
@@ -202,7 +202,7 @@ struct Preview {
             if(!i) p.grab({p.position.x+p.panelW()*.48,p.position.y+p.panelH()*.83});
             host.clock+=dt;
             if(i<90) p.drag({work.midX()+155*std::sin(i*.22),work.midY()+42*std::sin(i*.15)});
-            else if(i==90) p.release(1,p.lastPointer);
+            else if(i==90) p.release(1,p.interaction.lastPointer);
             host.advance();
             message(std::wstring(p.useContactClock?L"候選版    ":L"原版    ")+
                 (i<90?L"模擬拖曳":p.drop?L"放手落地":L"站穩"));
@@ -219,7 +219,7 @@ struct Preview {
         if(p.state==PetState::Walk && !p.deferredWalk) {
             double progress=(p.position.midX()-area.midX())*(left?-1:1);
             bool home=(route==1 || route==2) && left!=(route==1);
-            if(pending<0 && (manual || (!route && progress>=p.strideSpeed() && p.shownIndex%9>=6)
+            if(pending<0 && (manual || (!route && progress>=p.strideSpeed() && p.renderState.shownIndex%9>=6)
                     || (home && p.walkElapsed>=1.2))) pending=host.clock;
             if(pending>=0 && !lab.late(p)) {
                 double destination=left?area.maxX()-p.panelW():area.x;

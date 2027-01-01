@@ -635,9 +635,37 @@ func verifySharedMotionVectors() throws {
     struct Walk: Decodable { let elapsed, remaining, expected: Double }
     struct Sway: Decodable { let vx, dt, freedom, angle: Double; let held: Bool }
     struct Scheduler: Decodable { let rnd: Double; let stretch: Bool; let available: [String]; let remember, expected: String }
-    struct Vectors: Decodable { let walk: [Walk]; let sway: [Sway]; let scheduler: [Scheduler] }
+    struct FrameTime: Decodable { let elapsed, expected: Double }
+    struct Energy: Decodable { let raw: String; let minutes: Double }
+    struct Visibility: Decodable { let manual, timed, rule, quiet, autonomous: Bool; let status, action: String }
+    struct Tap: Decodable { let time: Double; let repeatTap: Bool }
+    struct Member: Decodable { let path: String; let allowed: Bool }
+    struct Vectors: Decodable {
+        let walk: [Walk], sway: [Sway], scheduler: [Scheduler]
+        let frameTimes: [FrameTime], energyInput: [Energy], visibility: [Visibility], taps: [Tap], members: [Member]
+    }
     let file = PetRuntime.resources!.deletingLastPathComponent().appendingPathComponent("shared/tests/motion_vectors.json")
     let vectors = try JSONDecoder().decode(Vectors.self, from: Data(contentsOf: file))
+    for item in vectors.frameTimes {
+        check(abs(Polish.clampFrameDt(item.elapsed) - item.expected) < 1e-9, "shared frame time")
+    }
+    for item in vectors.energyInput {
+        let result = Polish.validateManualEnergy(item.raw, cancelled: false)
+        check(result.ok == (item.minutes > 0) && result.minutesToFull == item.minutes, "shared energy input")
+    }
+    for item in vectors.visibility {
+        var status = Product.StatusInput()
+        status.pass = .init(preferenceManual: item.manual, timed: item.timed, rule: item.rule)
+        status.quiet = item.quiet
+        let rules = Polish.resolveRules(.init(), .init(manual: item.manual, timed: item.timed, rule: item.rule),
+                                        .init(quiet: item.quiet))
+        check(rules.autonomous == item.autonomous && Product.statusSummary(status) == item.status &&
+              Product.MenuControls(status).primary.title == item.action, "shared visibility and menu")
+    }
+    var taps = TapRepeat()
+    for item in vectors.taps { check(taps.note("coat", now: item.time) == item.repeatTap, "shared repeat tap") }
+    for item in vectors.members { check(Polish.packPathSafe(item.path) == item.allowed, "shared pack path") }
+    print("PASS shared frame, energy, visibility, tap and path vectors")
     for item in vectors.walk {
         check(abs(walkEaseFactor(elapsed: item.elapsed, remaining: item.remaining) - item.expected) < 1e-9, "shared walk")
     }

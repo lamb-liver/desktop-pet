@@ -1,6 +1,9 @@
 #include "pack_import.h"
+#include "pack_path.hpp"
 #include "pack_zip.h"
 #include "version.hpp"
+#include <climits>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <set>
@@ -16,9 +19,14 @@ namespace fs = std::filesystem;
 using Bytes = std::vector<uint8_t>;
 
 bool decode(const PetZipFile& f, Bytes& out) {
-    out.resize(f.size + 1);
-    if (!f.method) memcpy(out.data(), f.data, f.size);
-    else {
+    // Keep room for one sentinel byte to detect excess decompressed output.
+    if (f.size >= INT_MAX || f.compressed > INT_MAX) return false;
+    if (!f.method) {
+        if (f.compressed != f.size) return false;
+        out.resize(f.size);
+        if (f.size) std::memcpy(out.data(), f.data, f.size);
+    } else {
+        out.resize(size_t(f.size) + 1);
 #ifdef PET_USE_ZLIB
         z_stream stream{};
         if (inflateInit2(&stream, -MAX_WBITS) != Z_OK) return false;
@@ -33,21 +41,25 @@ bool decode(const PetZipFile& f, Bytes& out) {
         if (stbi_zlib_decode_noheader_buffer(reinterpret_cast<char*>(out.data()), int(out.size()),
             reinterpret_cast<const char*>(f.data), int(f.compressed)) != int(f.size)) return false;
 #endif
+        out.pop_back();
     }
-    out.pop_back();
+#ifdef PET_USE_ZLIB
+    return crc32(0L, out.data(), static_cast<uInt>(out.size())) == f.crc;
+#else
     uint32_t crc = ~0u;
     for (auto b : out) {
         crc ^= b;
         for (int bit = 0; bit < 8; ++bit) crc = (crc >> 1) ^ ((crc & 1) ? 0xedb88320u : 0u);
     }
     return ~crc == f.crc;
+#endif
 }
 
 const char *extract(const fs::path& file, const fs::path& dest) {
     if (!fs::is_regular_file(file) || !fs::is_directory(fs::symlink_status(dest)) || !fs::is_empty(dest))
         return "無法開啟 ZIP 或暫存目錄";
     auto name = file.filename().u8string();
-    const bool looksLikeApp = name.rfind("DesktopPet-", 0) == 0;
+    const bool looksLikeApp = name.rfind(u8"DesktopPet-", 0) == 0;
     auto size = fs::file_size(file);
     if (size > 128u*1024*1024) return "ZIP 超過 128 MB";
     Bytes zip(size), data;
@@ -71,7 +83,8 @@ const char *extract(const fs::path& file, const fs::path& dest) {
                 auto pos = text.find(prefix);
                 if (pos != std::string::npos) {
                     pos += prefix.size();
-                    release = text.substr(pos, text.find_first_of(" \r\n",pos) - pos);
+                    const auto end = text.find_first_of(" \r\n", pos);
+                    release = text.substr(pos, end == std::string::npos ? end : end - pos);
                     if (release != DEREQINA_VERSION) return "角色包適用版本不符，請下載同版 ZIP";
                 }
             }
@@ -82,7 +95,7 @@ const char *extract(const fs::path& file, const fs::path& dest) {
         if (folder.empty()) folder = path.substr(0,slash);
         if (folder != path.substr(0,slash)) return "一次只能匯入一個角色";
         if (path.back() == '/') continue;
-        auto target = dest / fs::u8path(path.substr(slash+1));
+        auto target = dest / utf8Path(path.substr(slash+1));
         auto ext = target.extension().string();
         if (ext != ".json" && ext != ".png" && ext != ".deflate" && ext != ".txt")
             return "含有不支援的角色檔案";
@@ -102,6 +115,7 @@ const char *extract(const fs::path& file, const fs::path& dest) {
 
 const char *petAppVersion() { return DEREQINA_VERSION; }
 const char *petExtractPack(const char *archive, const char *destination) {
-    try { return extract(fs::u8path(archive),fs::u8path(destination)); }
+    if (!archive || !destination) return "無法開啟 ZIP 或暫存目錄";
+    try { return extract(utf8Path(archive), utf8Path(destination)); }
     catch (...) { return "匯入失敗，請檢查 ZIP 與資料夾權限"; }
 }

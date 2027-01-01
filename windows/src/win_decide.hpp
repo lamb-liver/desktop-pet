@@ -48,28 +48,11 @@ inline bool trayUnchanged(int lastIndicator, int indicator, bool tipEqual) {
 }
 
 inline Product::StatusInput buildWinStatus(const Companion& pet, double now) {
-    Product::StatusInput in;
-    in.modeTitle = pet.mode == CompanionMode::Stay ? "原地陪伴" : pet.mode == CompanionMode::Quiet ? "安靜陪伴" : "自由活動";
-    in.screenName = pet.screen.name.empty() ? "主螢幕" : pet.screen.name;
-    in.hiddenManual = pet.snoozeUntil.has_value();
-    if (pet.snoozeUntil) {
-        double left = *pet.snoozeUntil - now;
-        if (left < 86400 * 30) in.hideMinutesLeft = std::max(1, int(std::ceil(left / 60.0)));
-    }
-    in.hiddenByAvoidance = ((pet.shielded && *pet.shielded) || pet.refuge.has_value()) && !pet.snoozeUntil;
-    in.passManual = pet.lockClickThrough;
-    in.passTimed = pet.temporaryUntil.has_value();
-    in.quietMode = false; // modeTitle already indicates quiet; user clicks still work
-    in.originalScreenMissing = pet.originalScreenMissing;
-    in.onMainAfterFallback = pet.originalScreenMissing;
-    in.perched = pet.seat.has_value();
-    in.stayOnSill = pet.stayOnSill;
-    if (pet.queuedAction) in.queuedAction = *pet.queuedAction;
-    return in;
+    return pet.statusInput(now);
 }
 
 inline Product::StatusInput buildWinStatus(const Companion& pet) {
-    return buildWinStatus(pet, pet.snoozeUntil && pet.host ? pet.host->unixNow() : 0);
+    return pet.statusInput(pet.host ? pet.host->unixNow() : 0);
 }
 
 inline bool looksLikeGame(const std::string& path, const std::string& title) {

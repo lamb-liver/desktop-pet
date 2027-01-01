@@ -1,5 +1,6 @@
 #pragma once
 #include "energy.hpp"
+#include "visibility.hpp"
 #include "geom.hpp"
 #include <algorithm>
 #include <cmath>
@@ -17,7 +18,7 @@ inline constexpr double kDragThreshold = 3.0;
 inline constexpr double kLowDropHeight = 4.0;
 inline constexpr double kFlightBlendLo = 96.0;
 inline constexpr double kFlightBlendHi = 124.0;
-inline constexpr double kMaxFrameDt = 0.12;
+inline constexpr double kMaxFrameDt = 0.13;
 inline constexpr double kStaleEnergySeconds = 15 * 60;
 inline constexpr double kStaleReminderSeconds = 30 * 60;
 inline constexpr int kEnergyMax = 240;
@@ -119,7 +120,7 @@ struct ActionQueue {
 
     bool offer(const std::string& clip, ActionPriority priority, ActionPriority busy) {
         if (clip.empty()) return false;
-        if (int(priority) > int(busy)) return false;
+        if (priority > busy || (pending && priority > pendingPriority)) return false;
         pending = clip;
         pendingPriority = priority;
         return true;
@@ -206,8 +207,10 @@ struct RuleOutputs {
 inline RuleOutputs resolveRules(const VisibilitySources& vis, const PassLayer& pass, const AutonomySources& life) {
     RuleOutputs out;
     out.visible = !(vis.asleep || vis.manualHide || vis.appHide || vis.avoidance);
-    out.clickThrough = pass.manual || pass.timed || pass.rule;
-    out.autonomous = life.preference && !life.quiet && !life.batterySaver && !life.reduceMotion && out.visible;
+    const Product::PassSources sources{pass.manual, pass.timed, pass.rule};
+    out.clickThrough = Product::effectivePass(sources);
+    out.autonomous = Product::effectiveLife({life.preference, life.batterySaver, life.quiet, false,
+                                            life.reduceMotion, out.visible, true, sources});
     return out;
 }
 
@@ -237,9 +240,30 @@ struct ManualEnergyCheck {
     int current = 0;
     double minutesToFull = 0;
     std::string error;
-    std::string assumption = "上限 240、每 6 分鐘 +1";
+    std::string assumption = "上限 " + std::to_string(kEnergyMax) + "、每 " + std::to_string(kEnergyMinutesPerPoint) + " 分鐘 +1";
     std::string estimate;
 };
+
+inline std::string normalizeEnergyInput(const std::string& raw) {
+    // Fold full-width decimal digits, signs and spaces without changing identifiers.
+    std::string text;
+    for (size_t i = 0; i < raw.size(); ++i) {
+        if (raw.compare(i, 3, "　") == 0) {
+            text += ' ';
+            i += 2;
+        } else if (i + 2 < raw.size() && raw.compare(i, 2, "\xEF\xBC") == 0) {
+            const unsigned char c = raw[i + 2];
+            if (c >= 0x90 && c <= 0x99) text += char('0' + c - 0x90);
+            else if (c == 0x8b || c == 0x8d) text += c == 0x8b ? '+' : '-';
+            else return "?";
+            i += 2;
+        } else text += raw[i];
+    }
+    const char* spaces = " \t\r\n\v\f";
+    const auto first = text.find_first_not_of(spaces);
+    if (first == std::string::npos) return {};
+    return text.substr(first, text.find_last_not_of(spaces) - first + 1);
+}
 
 inline ManualEnergyCheck validateManualEnergy(const std::string& raw, bool cancelled) {
     ManualEnergyCheck out;
@@ -248,16 +272,14 @@ inline ManualEnergyCheck validateManualEnergy(const std::string& raw, bool cance
         out.error = "已取消，原本的電量提醒保持不變。";
         return out;
     }
-    std::string text = raw;
-    while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) text.erase(text.begin());
-    while (!text.empty() && (text.back() == ' ' || text.back() == '\t' || text.back() == '\n')) text.pop_back();
+    const auto text = normalizeEnergyInput(raw);
     if (text.empty()) {
         out.error = "請輸入目前電量。";
         return out;
     }
     try {
         size_t idx = 0;
-        int value = std::stoi(text, &idx);
+        const auto value = std::stoll(text, &idx);
         if (idx != text.size()) {
             out.error = "請輸入整數電量。";
             return out;
@@ -267,7 +289,7 @@ inline ManualEnergyCheck validateManualEnergy(const std::string& raw, bool cance
             return out;
         }
         if (value > kEnergyMax) {
-            out.error = "電量不能超過 240。";
+            out.error = "電量不能超過 " + std::to_string(kEnergyMax) + "。";
             return out;
         }
         if (value >= kEnergyMax) {
@@ -275,7 +297,7 @@ inline ManualEnergyCheck validateManualEnergy(const std::string& raw, bool cance
             return out;
         }
         out.ok = true;
-        out.current = value;
+        out.current = int(value);
         out.minutesToFull = double((kEnergyMax - value) * kEnergyMinutesPerPoint);
         out.estimate = "約 " + std::to_string(int(out.minutesToFull)) + " 分後滿";
         return out;
@@ -341,13 +363,10 @@ inline bool mayAnnounceFull(const EnergySnapshot& snap, double now, EnergyFreshn
     if (alreadyAnnounced) return false;
     auto live = snap.live(now);
     if (live.current < live.max) return false;
-    if (snapshotConfirmedFull(snap)) return freshness == EnergyFreshness::Synced || freshness == EnergyFreshness::Estimating;
-    if (freshness == EnergyFreshness::Stale || freshness == EnergyFreshness::Offline ||
-        freshness == EnergyFreshness::AuthExpired || freshness == EnergyFreshness::FirstLoad)
-        return false;
-    return freshness == EnergyFreshness::Synced;
+    return snapshotConfirmedFull(snap) && (freshness == EnergyFreshness::Synced || freshness == EnergyFreshness::Estimating);
 }
 
+// Host-selected folders may be absolute. Only files inside the pack use safePackMember().
 inline bool packPathSafe(const std::string& path) {
     if (path.empty()) return false;
     if (path.find('\0') != std::string::npos) return false;

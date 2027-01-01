@@ -1,8 +1,10 @@
 #include "pack.hpp"
+#include "pack_path.hpp"
 #include "crypto.hpp"
 #include "json.hpp"
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -19,7 +21,7 @@
 #include "stb_image.h"
 
 static bool readFile(const std::string& path, std::vector<uint8_t>& out, size_t limit) {
-    std::ifstream f(std::filesystem::u8path(path), std::ios::binary);
+    std::ifstream f(utf8Path(path), std::ios::binary);
     if (!f) return false;
     f.seekg(0, std::ios::end);
     auto n = f.tellg();
@@ -40,19 +42,8 @@ static std::string joinPath(const std::string& a, const std::string& b) {
     return a + sep + b;
 }
 
-static bool safeRel(const std::string& rel) {
-    if (rel.empty() || rel[0] == '/' || rel[0] == '\\' || rel.find('\0') != std::string::npos) return false;
-    std::string cur;
-    for (size_t i = 0; i <= rel.size(); i++) {
-        if (i == rel.size() || rel[i] == '/' || rel[i] == '\\') {
-            if (cur == "..") return false;
-            cur.clear();
-        } else cur.push_back(rel[i]);
-    }
-    return true;
-}
-
 static bool inflateRaw(const std::vector<uint8_t>& in, std::vector<uint8_t>& out, size_t expect) {
+    if (in.empty() || !expect || in.size() > INT_MAX || expect > INT_MAX) return false;
     out.resize(expect);
     int len = stbi_zlib_decode_noheader_buffer(reinterpret_cast<char*>(out.data()), int(expect),
                                                reinterpret_cast<const char*>(in.data()), int(in.size()));
@@ -71,6 +62,7 @@ static bool pngHeaderOk(const std::vector<uint8_t>& b, int w, int h) {
 }
 
 static bool decodePng(const std::vector<uint8_t>& bytes, RgbaImage& img) {
+    if (bytes.empty() || bytes.size() > INT_MAX) return false;
     int w = 0, h = 0, n = 0;
     unsigned char* p = stbi_load_from_memory(bytes.data(), int(bytes.size()), &w, &h, &n, 4);
     if (!p) return false;
@@ -172,7 +164,7 @@ static bool validateClip(const std::string& root, const PackClipSpec& s, const P
         err = "片段超出解碼上限 · " + s.id;
         return false;
     }
-    if (!safeRel(s.maskFile)) { err = "路徑不合法 · " + s.maskFile; return false; }
+    if (!safePackMember(s.maskFile)) { err = "路徑不合法 · " + s.maskFile; return false; }
     std::vector<uint8_t> compressed;
     if (!readFile(joinPath(root, s.maskFile), compressed, 20000000) || !budget.reserve(compressed.size(), 0)) {
         err = "缺少檔案、無法讀取或超出容量 · " + s.maskFile;
@@ -188,7 +180,7 @@ static bool validateClip(const std::string& root, const PackClipSpec& s, const P
     snap.frames.resize(s.frames);
     for (int i = 0; i < s.frames; i++) {
         const std::string& rel = s.frameFiles[i];
-        if (!safeRel(rel)) { err = "路徑不合法 · " + rel; return false; }
+        if (!safePackMember(rel)) { err = "路徑不合法 · " + rel; return false; }
         if (!readFile(joinPath(root, rel), snap.frames[i], 8000000) || !budget.reserve(snap.frames[i].size(), 0)) {
             err = "缺少檔案、無法讀取或超出容量 · " + rel;
             return false;
@@ -220,8 +212,8 @@ static bool validateClip(const std::string& root, const PackClipSpec& s, const P
 }
 
 void PetPack::adopt(PetPack& other) {
-    std::lock_guard<std::mutex> lock(mu);
-    std::lock_guard<std::mutex> otherLock(other.mu);
+    if (this == &other) return;
+    std::scoped_lock lock(mu, other.mu);
     cancelClips();
     other.cancelClips();
     rootURL = std::move(other.rootURL);
@@ -248,15 +240,13 @@ void PetPack::adopt(PetPack& other) {
     failed = std::move(other.failed);
 }
 
-bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
+void PetPack::resetForLoad(const std::string& packDir) {
     error.clear();
     cancelClips();
     snapshots.clear();
     releasePoses.clear();
     flightRoutes.clear();
     gaitContact.reset();
-    std::string characterText, extraManifestText;
-    std::string releaseRoot;
     cache = ClipCache{};
     failed.clear();
     hasPoses = false;
@@ -272,187 +262,208 @@ bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
     rootURL = packDir;
     extrasURL.clear();
     assetWarning.clear();
-    std::error_code ec;
-    if (!std::filesystem::is_directory(std::filesystem::u8path(packDir), ec)) {
-        error = "找不到影格包資料夾";
-        return false;
-    }
+    dialogueWarning.clear();
     manifest = {};
-    bool calibrated = false;
-    std::vector<uint8_t> manBytes;
-    if (!readFile(joinPath(packDir, "manifest.json"), manBytes, 2000000)) {
-        error = "缺少檔案、無法讀取或超出容量 · manifest.json";
+}
+
+static CharacterZone parseZone(const Json& item, const HitZones& defaults) {
+    CharacterZone zone;
+    const auto name = item.str("name");
+    if (name.empty()) throw std::runtime_error("角色區域缺少名稱");
+    zone.name = name;
+    if (name == "head") {
+        zone.standMinY = defaults.standHeadY;
+        zone.seatMinY = defaults.seatHeadY;
+    } else if (name == "beret") {
+        zone.standMinY = defaults.hasBeret() ? defaults.standBeretY : std::max(.90, defaults.standHeadY);
+        zone.seatMinY = defaults.hasBeret() ? defaults.seatBeretY : std::max(.73, defaults.seatHeadY);
+    } else if (name == "leftShoe" || name == "rightShoe") {
+        zone.standMaxY = defaults.standShoeY;
+        zone.seatMaxY = defaults.seatShoeY;
+        if (name == "leftShoe") zone.maxX = .5;
+        else zone.minX = .5;
+    } else if (name == "shoulder") {
+        zone.standMinY = zone.seatMinY = defaults.shoulderY;
+        zone.standMaxY = defaults.standHeadY;
+        zone.seatMaxY = defaults.seatHeadY;
+    }
+    auto bound = [&](const char* key, double fallback) {
+        const auto* field = item.get(key);
+        if (!field) return fallback;
+        if (field->type != Json::NUM || !(field->n >= 0 && field->n <= 1))
+            throw std::runtime_error(std::string("角色區域座標有誤 · ") + key);
+        return field->n;
+    };
+    zone.standMinY = bound(item.get("standMinY") ? "standMinY" : "standY", zone.standMinY);
+    zone.seatMinY = bound(item.get("seatMinY") ? "seatMinY" : "seatY", zone.seatMinY);
+    zone.standMaxY = bound("standMaxY", zone.standMaxY);
+    zone.seatMaxY = bound("seatMaxY", zone.seatMaxY);
+    zone.minX = bound("minX", zone.minX);
+    zone.maxX = bound("maxX", zone.maxX);
+    zone.seatMinX = bound("seatMinX", zone.minX);
+    zone.seatMaxX = bound("seatMaxX", zone.maxX);
+    if (zone.standMinY > zone.standMaxY || zone.seatMinY > zone.seatMaxY ||
+        zone.minX > zone.maxX || zone.seatMinX > zone.seatMaxX)
+        throw std::runtime_error("角色區域上下界有誤 · " + name);
+    if ((name == "head" || name == "beret" || name == "shoulder") && (!zone.standMinY || !zone.seatMinY))
+        throw std::runtime_error("角色上半身區域缺少有效下界");
+    if ((name == "leftShoe" || name == "rightShoe") && (zone.standMaxY == 1 || zone.seatMaxY == 1))
+        throw std::runtime_error("角色鞋子區域缺少有效上界");
+    zone.action = item.str("action", "click");
+    zone.dialogue = item.str("dialogue", name);
+    return zone;
+}
+
+bool PetPack::loadCharacterMetadata(std::string& characterText, bool& calibrated) {
+    std::vector<uint8_t> characterBytes;
+    const auto path = joinPath(rootURL, "character.json");
+    if (!readFile(path, characterBytes, 20000)) {
+        std::error_code ec;
+        if (!std::filesystem::exists(utf8Path(path), ec) && !ec) return true;
+        error = "character.json 無法讀取或超過大小限制";
         return false;
     }
-    std::string text(manBytes.begin(), manBytes.end());
-    if (!parseManifest(text, manifest, error)) return false;
-    {
-        std::vector<uint8_t> characterBytes;
-        if (readFile(joinPath(packDir, "character.json"), characterBytes, 20000)) {
-            try {
-                characterText.assign(characterBytes.begin(), characterBytes.end());
-                Json j = parseJson(characterText);
-                if (auto b = j.get("bodyScale")) {
-                    calibrated = true;
-                    manifest.body = {b->num("heightCm",-1),b->num("crownX",-1),b->num("crownY",-1),
-                                     b->num("soleX",-1),b->num("soleY",-1)};
+    try {
+        characterText.assign(characterBytes.begin(), characterBytes.end());
+        Json j = parseJson(characterText);
+        if (j.type != Json::OBJ) throw std::runtime_error("預期 JSON 物件");
+        if (auto b = j.get("bodyScale")) {
+            calibrated = true;
+            manifest.body = {b->num("heightCm",-1),b->num("crownX",-1),b->num("crownY",-1),
+                             b->num("soleX",-1),b->num("soleY",-1)};
+        }
+        if (auto speed = j.get("walkSourceSpeedPxPerSecond")) {
+            if (speed->type != Json::NUM || !petValidWalkSpeed(speed->n, manifest.frameWidth)) {
+                error = "walkSourceSpeedPxPerSecond 步速校準有誤";
+                return false;
+            }
+            manifest.walkSourceSpeedPxPerSecond = speed->n;
+        }
+        std::string id = j.str("id");
+        if (!id.empty()) characterId = id;
+        std::string name = j.str("name");
+        if (name.empty()) name = j.str("label");
+        if (!name.empty()) characterName = name;
+        else if (characterId != "dereqina") characterName = characterId;
+        characterVersion = j.str("version");
+        if (auto* z = j.get("hitZones"); z && z->type == Json::OBJ) {
+            auto take = [&](const char* key, double fallback) {
+                double v = z->num(key, fallback);
+                return (v > 0.05 && v < 0.95) ? v : fallback;
+            };
+            hitZones.standHeadY = take("standHeadY", hitZones.standHeadY);
+            hitZones.seatHeadY = take("seatHeadY", hitZones.seatHeadY);
+            hitZones.standShoeY = take("standShoeY", hitZones.standShoeY);
+            hitZones.seatShoeY = take("seatShoeY", hitZones.seatShoeY);
+            hitZones.shoulderY = take("shoulderY", hitZones.shoulderY);
+            hitZones.shoulderX = take("shoulderX", hitZones.shoulderX);
+            // Missing beret keys keep the old head band. Both keys must be valid.
+            if (z->get("standBeretY") && z->get("seatBeretY")) {
+                hitZones.standBeretY = take("standBeretY", 0);
+                hitZones.seatBeretY = take("seatBeretY", 0);
+                if (!hitZones.hasBeret()) {
+                    hitZones.standBeretY = 0;
+                    hitZones.seatBeretY = 0;
                 }
-                if (auto speed = j.get("walkSourceSpeedPxPerSecond")) {
-                    if (speed->type != Json::NUM || !petValidWalkSpeed(speed->n, manifest.frameWidth)) {
-                        error = "walkSourceSpeedPxPerSecond 步速校準有誤";
-                        return false;
-                    }
-                    manifest.walkSourceSpeedPxPerSecond = speed->n;
-                }
-                std::string id = j.str("id");
-                if (!id.empty()) characterId = id;
-                std::string name = j.str("name");
-                if (name.empty()) name = j.str("label");
-                if (!name.empty()) characterName = name;
-                else if (characterId != "dereqina") characterName = characterId;
-                characterVersion = j.str("version");
-                if (auto* z = j.get("hitZones"); z && z->type == Json::OBJ) {
-                    auto take = [&](const char* key, double fallback) {
-                        double v = z->num(key, fallback);
-                        return (v > 0.05 && v < 0.95) ? v : fallback;
-                    };
-                    hitZones.standHeadY = take("standHeadY", hitZones.standHeadY);
-                    hitZones.seatHeadY = take("seatHeadY", hitZones.seatHeadY);
-                    hitZones.standShoeY = take("standShoeY", hitZones.standShoeY);
-                    hitZones.seatShoeY = take("seatShoeY", hitZones.seatShoeY);
-                    hitZones.shoulderY = take("shoulderY", hitZones.shoulderY);
-                    hitZones.shoulderX = take("shoulderX", hitZones.shoulderX);
-                    // Missing beret keys keep the old head band. Both keys must be valid.
-                    if (z->get("standBeretY") && z->get("seatBeretY")) {
-                        hitZones.standBeretY = take("standBeretY", 0);
-                        hitZones.seatBeretY = take("seatBeretY", 0);
-                        if (!hitZones.hasBeret()) {
-                            hitZones.standBeretY = 0;
-                            hitZones.seatBeretY = 0;
-                        }
-                    }
-                }
-                if (auto* zones = j.get("zones"); zones && zones->type == Json::ARR) {
-                    for (auto& item : zones->a) {
-                        if (item.type != Json::OBJ) continue;
-                        CharacterZone zone;
-                        zone.name = item.str("name");
-                        if (zone.name.empty()) continue;
-                        auto bound = [&](const char* key, double fallback) {
-                            double v = item.num(key, fallback);
-                            return (v >= 0 && v <= 1) ? v : fallback;
-                        };
-                        zone.standMinY = bound("standMinY", item.num("standY", 0));
-                        zone.standMaxY = bound("standMaxY", 1);
-                        zone.seatMinY = bound("seatMinY", item.num("seatY", 0));
-                        zone.seatMaxY = bound("seatMaxY", 1);
-                        zone.minX = bound("minX", 0);
-                        zone.maxX = bound("maxX", 1);
-                        zone.seatMinX = bound("seatMinX", zone.minX);
-                        zone.seatMaxX = bound("seatMaxX", zone.maxX);
-                        zone.action = item.str("action", "click");
-                        zone.dialogue = item.str("dialogue", zone.name);
-                        if (zone.standMinY > zone.standMaxY) std::swap(zone.standMinY, zone.standMaxY);
-                        if (zone.seatMinY > zone.seatMaxY) std::swap(zone.seatMinY, zone.seatMaxY);
-                        characterZones.push_back(zone);
-                    }
-                    auto applyNamed = [&](const char* name, auto setter) {
-                        for (auto& zone : characterZones) if (zone.name == name) setter(zone);
-                    };
-                    applyNamed("head", [&](const CharacterZone& zone) {
-                        hitZones.standHeadY = zone.standMinY;
-                        hitZones.seatHeadY = zone.seatMinY;
-                    });
-                    applyNamed("beret", [&](const CharacterZone& zone) {
-                        hitZones.standBeretY = zone.standMinY;
-                        hitZones.seatBeretY = zone.seatMinY;
-                    });
-                    applyNamed("leftShoe", [&](const CharacterZone& zone) {
-                        hitZones.standShoeY = zone.standMaxY;
-                        hitZones.seatShoeY = zone.seatMaxY;
-                    });
-                    applyNamed("shoulder", [&](const CharacterZone& zone) {
-                        hitZones.shoulderY = zone.standMinY;
-                    });
-                }
-            } catch (...) {
-                // Missing or damaged character data keeps the built-in zones.
-                characterZones.clear();
             }
         }
+        if (auto* zones = j.get("zones"); zones && zones->type == Json::ARR) {
+            for (const auto& item : zones->a) characterZones.push_back(parseZone(item, hitZones));
+            auto applyNamed = [&](const char* name, auto setter) {
+                for (const auto& zone : characterZones) if (zone.name == name) { setter(zone); break; }
+            };
+            applyNamed("head", [&](const CharacterZone& zone) {
+                hitZones.standHeadY = zone.standMinY;
+                hitZones.seatHeadY = zone.seatMinY;
+            });
+            applyNamed("beret", [&](const CharacterZone& zone) {
+                hitZones.standBeretY = zone.standMinY;
+                hitZones.seatBeretY = zone.seatMinY;
+            });
+            applyNamed("leftShoe", [&](const CharacterZone& zone) {
+                hitZones.standShoeY = zone.standMaxY;
+                hitZones.seatShoeY = zone.seatMaxY;
+            });
+            applyNamed("shoulder", [&](const CharacterZone& zone) {
+                hitZones.shoulderY = zone.standMinY;
+            });
+        }
+    } catch (const std::exception& issue) {
+        error = std::string("character.json 格式錯誤 · ") + issue.what();
+        return false;
     }
-    {
-        std::vector<uint8_t> dialogueBytes;
-        dialogueWarning.clear();
-        auto file = joinPath(packDir, "dialogue.json");
-        std::error_code ec;
-        auto status = std::filesystem::symlink_status(std::filesystem::u8path(file), ec);
-        if (std::filesystem::exists(status)) dialogueWarning = "dialogue.json 無法讀取或沒有有效台詞";
-        if (std::filesystem::is_regular_file(status) && readFile(file, dialogueBytes, 65536)) {
-            try {
-                Json j = parseJson(std::string(dialogueBytes.begin(), dialogueBytes.end()));
-                std::string rows;
-                SpeechPolicy policy;
-                const auto* config = j.get("_delivery");
-                bool enabled = config && config->num("version", 0) == 1;
-                if (enabled) {
-                    auto percent = [](double n, int fallback) {
-                        return n >= 0 && n <= 100 && std::floor(n) == n ? int(n) : fallback;
-                    };
-                    policy.oncePerPhase = config->flag("oncePerPhase", false);
-                    policy.specialPercent = percent(config->num("specialPercent", 0), 0);
-                    if (auto* rates = config->get("chance"))
-                        for (const auto& [key,value] : rates->o)
-                            if (value.type == Json::NUM) policy.chance[key] = percent(value.n, 100);
+    return true;
+}
+
+void PetPack::loadDialogue() {
+    const auto file = joinPath(rootURL, "dialogue.json");
+    std::error_code ec;
+    const auto status = std::filesystem::symlink_status(utf8Path(file), ec);
+    if (!std::filesystem::exists(status)) return;
+    dialogueWarning = "dialogue.json 無法讀取或沒有有效台詞";
+    std::vector<uint8_t> dialogueBytes;
+    if (!std::filesystem::is_regular_file(status) || !readFile(file, dialogueBytes, 65536)) return;
+    try {
+        Json j = parseJson(std::string(dialogueBytes.begin(), dialogueBytes.end()));
+        std::string rows;
+        SpeechPolicy policy;
+        const auto* config = j.get("_delivery");
+        bool enabled = config && config->num("version", 0) == 1;
+        if (enabled) {
+            auto percent = [](double n, int fallback) {
+                return n >= 0 && n <= 100 && std::floor(n) == n ? int(n) : fallback;
+            };
+            policy.oncePerPhase = config->flag("oncePerPhase", false);
+            policy.specialPercent = percent(config->num("specialPercent", 0), 0);
+            if (auto* rates = config->get("chance"))
+                for (const auto& [key,value] : rates->o)
+                    if (value.type == Json::NUM) policy.chance[key] = percent(value.n, 100);
+        }
+        auto append = [&](const std::string& event, const std::string& period, const std::string& text, bool special=false) {
+            if (!dialogueFieldSafe(event) || !dialogueFieldSafe(text) || text.size() > 96) return;
+            if (period != "*" && period != "morning" && period != "day" && period != "evening" && period != "night") return;
+            auto row = event + "|" + period + "|" + text;
+            if (enabled && special) policy.specialRows.insert(row);
+            rows += row + "\n";
+        };
+        auto takeLines = [&](const Json& node) {
+            if (node.type == Json::ARR) {
+                for (auto& item : node.a) {
+                    if (item.type == Json::STR) append("general", "*", item.s);
+                    else if (item.type == Json::OBJ)
+                        append(item.str("event", "general"), item.str("period", "*"), item.str("text"), item.flag("special",false));
                 }
-                auto append = [&](const std::string& event, const std::string& period, const std::string& text, bool special=false) {
-                    auto fieldSafe = [](const std::string& value) {
-                        if (value.empty() || value.find('|') != std::string::npos) return false;
-                        for (unsigned char c : value) if (c < 32 || c == 127) return false;
-                        // Swift treats NEL and Unicode line/paragraph separators as newlines too.
-                        return value.find("\xc2\x85") == std::string::npos &&
-                               value.find("\xe2\x80\xa8") == std::string::npos &&
-                               value.find("\xe2\x80\xa9") == std::string::npos;
-                    };
-                    if (!fieldSafe(event) || !fieldSafe(text) || text.size() > 96) return;
-                    if (period != "*" && period != "morning" && period != "day" && period != "evening" && period != "night") return;
-                    auto row = event + "|" + period + "|" + text;
-                    if (enabled && special) policy.specialRows.insert(row);
-                    rows += row + "\n";
-                };
-                auto takeLines = [&](const Json& node) {
-                    if (node.type == Json::ARR) {
-                        for (auto& item : node.a) {
-                            if (item.type == Json::STR) append("general", "*", item.s);
-                            else if (item.type == Json::OBJ)
-                                append(item.str("event", "general"), item.str("period", "*"), item.str("text"), item.flag("special",false));
-                        }
-                    }
-                };
-                if (j.type == Json::ARR) takeLines(j);
-                else if (j.type == Json::OBJ) {
-                    if (auto* lines = j.get("lines")) takeLines(*lines);
-                    for (auto& kv : j.o) {
-                        if (kv.first == "lines") continue;
-                        if (kv.second.type == Json::ARR) {
-                            for (auto& item : kv.second.a) {
-                                if (item.type == Json::STR) append(kv.first, "*", item.s);
-                                else if (item.type == Json::OBJ)
-                                    append(kv.first, item.str("period", "*"), item.str("text", item.s), item.flag("special",false));
-                            }
-                        }
+            }
+        };
+        if (j.type == Json::ARR) takeLines(j);
+        else if (j.type == Json::OBJ) {
+            if (auto* lines = j.get("lines")) takeLines(*lines);
+            for (auto& kv : j.o) {
+                if (kv.first == "lines") continue;
+                if (kv.second.type == Json::ARR) {
+                    for (auto& item : kv.second.a) {
+                        if (item.type == Json::STR) append(kv.first, "*", item.s);
+                        else if (item.type == Json::OBJ)
+                            append(kv.first, item.str("period", "*"), item.str("text", item.s), item.flag("special",false));
                     }
                 }
-                packDialogue = rows;
-                if (!rows.empty()) {
-                    speech = std::move(policy);
-                    dialogueWarning.clear();
-                }
-            } catch (...) {
-                packDialogue.clear();
             }
         }
+        if (!rows.empty()) {
+            packDialogue = std::move(rows);
+            speech = std::move(policy);
+            dialogueWarning.clear();
+        }
+    } catch (...) {
+        packDialogue.clear();
     }
+}
+
+static bool isTransitionClip(const std::string& id) {
+    return id == "sit" || id == "rise" || id == "start" || id == "stop" || id == "rightstart" || id == "rightstop";
+}
+
+bool PetPack::loadBaseClips(size_t manifestBytes) {
     if (manifest.schema != "dereqina-3d-pack-v1" || manifest.fps < 1 || manifest.fps > 120 ||
         manifest.frameWidth < 1 || manifest.frameWidth > 2048 || manifest.frameHeight < 1 || manifest.frameHeight > 2048 ||
         manifest.maskWidth < 1 || manifest.maskWidth > manifest.frameWidth ||
@@ -465,7 +476,7 @@ bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
     std::set<std::string> ids;
     for (auto& s : manifest.clips) {
         if (s.id.empty() || !ids.insert(s.id).second) { error = "片段名稱重複或空白 · " + s.id; return false; }
-        if ((s.id == "sit" || s.id == "rise" || s.id == "start" || s.id == "stop") && s.loop) {
+        if (isTransitionClip(s.id) && s.loop) {
             error = "過渡片段不可循環 · " + s.id;
             return false;
         }
@@ -476,35 +487,42 @@ bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
     if (!missing.empty()) { error = "缺少片段 · " + missing; return false; }
 
     Budget budget;
-    budget.reserve(manBytes.size(), 0);
+    budget.reserve(manifestBytes, 0);
     for (auto& spec : manifest.clips) {
         Snapshot snap;
-        if (!validateClip(packDir, spec, manifest, budget, snap, error)) return false;
+        if (!validateClip(rootURL, spec, manifest, budget, snap, error)) return false;
         snapshots[spec.id] = std::make_shared<Snapshot>(std::move(snap));
     }
+    return true;
+}
 
+void PetPack::warn(const std::string& note) {
+    if (!assetWarning.empty()) assetWarning += " · ";
+    assetWarning += note;
+}
+
+bool PetPack::loadExtras(const std::string& extrasDir, const std::vector<uint8_t>& manBytes,
+                         std::string& extraManifestText) {
     // A normal external selection has no permission to borrow another character's sibling Extras.
     // Local Extras belongs to the pack; an explicitly supplied companion directory is for the host's
     // bundled pair or a developer's explicit --extras, not a search across installations.
-    const auto localExtras = joinPath(packDir, "Extras");
-    ec.clear();
-    const auto localStatus = std::filesystem::symlink_status(std::filesystem::u8path(localExtras), ec);
+    const auto localExtras = joinPath(rootURL, "Extras");
+    std::error_code ec;
+    const auto localStatus = std::filesystem::symlink_status(utf8Path(localExtras), ec);
     if (ec && ec != std::errc::no_such_file_or_directory) { error = "無法檢查 Extras 資料夾"; return false; }
     const bool local = std::filesystem::exists(localStatus);
     if (local && !std::filesystem::is_directory(localStatus)) { error = "Extras 必須是包內實體資料夾"; return false; }
     extrasURL = local ? localExtras : extrasDir;
-    auto warn = [&](const std::string& note) { if (!assetWarning.empty()) assetWarning += " · "; assetWarning += note; };
     if (!extrasURL.empty()) {
         std::vector<uint8_t> extraBytes;
         ec.clear();
-        if (!std::filesystem::is_directory(std::filesystem::symlink_status(std::filesystem::u8path(extrasURL), ec)) ||
+        if (!std::filesystem::is_directory(std::filesystem::symlink_status(utf8Path(extrasURL), ec)) ||
             !readFile(joinPath(extrasURL, "manifest.json"), extraBytes, 200000)) {
             error = "Extras · 缺少或無法讀取 manifest.json"; return false;
         }
         PackManifest extra;
-        std::string extraText(extraBytes.begin(), extraBytes.end());
-        extraManifestText = extraText;
-        if (!parseManifest(extraText, extra, error) || extra.schema != manifest.schema || extra.clips.size() > 64 ||
+        extraManifestText.assign(extraBytes.begin(), extraBytes.end());
+        if (!parseManifest(extraManifestText, extra, error) || extra.schema != manifest.schema || extra.clips.size() > 64 ||
             extra.frameWidth != manifest.frameWidth || extra.frameHeight != manifest.frameHeight ||
             extra.maskWidth != manifest.maskWidth || extra.maskHeight != manifest.maskHeight) {
             error = "Extras · manifest.json 格式、版本、畫布或片段數有誤"; return false;
@@ -523,7 +541,7 @@ bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
                 warn("Extras 同名片段未使用（基礎優先）：" + spec.id);
                 continue;
             }
-            if ((spec.id=="sit" || spec.id=="rise" || spec.id=="start" || spec.id=="stop") && spec.loop) {
+            if (isTransitionClip(spec.id) && spec.loop) {
                 error = "Extras · 過渡片段不可循環 · " + spec.id; return false;
             }
             Snapshot snap;
@@ -531,22 +549,31 @@ bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
             snapshots[spec.id] = std::make_shared<Snapshot>(std::move(snap));
         }
         externalGrab = !explicitStock && hasHeldClips();
-        releaseRoot = extrasURL;
     } else {
         externalGrab = hasHeldClips();
     }
     hasPoses = hasClip("wriggle") || hasClip("nuzzle");
-    auto profileExists = [&](const std::string& root) {
+    return true;
+}
+
+void PetPack::loadCalibrations(const std::string& text, const std::string& extraManifestText,
+                               const std::string& characterText) {
+    auto profileExists = [](const std::string& root) {
         std::error_code check;
-        return !root.empty() && std::filesystem::exists(std::filesystem::symlink_status(std::filesystem::u8path(joinPath(root,"release-pose.json")),check));
+        return !root.empty() && std::filesystem::exists(std::filesystem::symlink_status(utf8Path(joinPath(root,"release-pose.json")),check));
     };
-    if (!profileExists(releaseRoot)) releaseRoot = packDir;
-    else if (profileExists(packDir)) warn("基礎 release-pose 未使用（有效 Extras 校準優先）");
-    if (profileExists(releaseRoot) && !loadReleasePoses(releaseRoot)) warn("release-pose 未使用：校準不符合實際素材或格式");
+    const bool extraProfile = profileExists(extrasURL);
+    const bool baseProfile = profileExists(rootURL);
+    if (extraProfile && baseProfile) warn("基礎 release-pose 未使用（有效 Extras 校準優先）");
+    if ((extraProfile || baseProfile) && !loadReleasePoses(extraProfile ? extrasURL : rootURL))
+        warn("release-pose 未使用：校準不符合實際素材或格式");
     if (!loadFlightRoutes(text) || (!extraManifestText.empty() && !loadFlightRoutes(extraManifestText))) {
         flightRoutes.clear(); warn("flightBridges 未使用：校準不符合實際素材或格式");
     }
     if (!characterText.empty() && !loadGaitContact(characterText)) warn("gaitContact 未使用：校準不符合實際素材或格式");
+}
+
+bool PetPack::prepareIdle(bool calibrated) {
     croppedFrames = snapshots.at("stretch")->cropped;
     LoadedClip idle;
     if (!decodeInto("idle", idle)) { error = "無法解碼 idle"; return false; }
@@ -558,6 +585,30 @@ bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
     }
     cache.insert("idle", std::make_shared<LoadedClip>(std::move(idle)));
     return true;
+}
+
+bool PetPack::load(const std::string& packDir, const std::string& extrasDir) {
+    resetForLoad(packDir);
+    std::error_code ec;
+    if (!std::filesystem::is_directory(utf8Path(packDir), ec)) {
+        error = "找不到影格包資料夾";
+        return false;
+    }
+    std::vector<uint8_t> manBytes;
+    if (!readFile(joinPath(packDir, "manifest.json"), manBytes, 2000000)) {
+        error = "缺少檔案、無法讀取或超出容量 · manifest.json";
+        return false;
+    }
+    std::string text(manBytes.begin(), manBytes.end());
+    if (!parseManifest(text, manifest, error)) return false;
+
+    bool calibrated = false;
+    std::string characterText, extraManifestText;
+    if (!loadCharacterMetadata(characterText, calibrated)) return false;
+    loadDialogue();
+    if (!loadBaseClips(manBytes.size()) || !loadExtras(extrasDir, manBytes, extraManifestText)) return false;
+    loadCalibrations(text, extraManifestText, characterText);
+    return prepareIdle(calibrated);
 }
 
 // Optional author-generated calibration, bound to exact sprite+mask bytes.
@@ -613,23 +664,36 @@ bool PetPack::loadFlightRoutes(const std::string& manifestText) {
     } catch (...) {return false;}
 }
 
-ClipHandle PetPack::flightBridgeFor(const std::string& source,int phase) {
-    auto it=flightRoutes.find(source);
-    if(it==flightRoutes.end() || phase<0 || size_t(phase)>=it->second.phases.size()) return {};
-    const auto [bank,index]=it->second.phases[phase];
-    auto found=snapshots.find(bank);
-    if(found==snapshots.end()) return {};
-    const auto& snap=*found->second;
-    auto original=acquire("flight");
-    if (!original || original->spec.id!="flight") return {};
-    auto result=std::make_shared<LoadedClip>(*original);
-    const size_t stride=size_t(snap.spec.maskWidth)*snap.spec.maskHeight;
+ClipHandle PetPack::flightBridgeFor(const std::string& source, int phase) {
+    const auto it = flightRoutes.find(source);
+    if (it == flightRoutes.end() || phase < 0 || size_t(phase) >= it->second.phases.size()) return {};
+    const auto& [bank, index] = it->second.phases[phase];
+    const auto found = snapshots.find(bank);
+    if (found == snapshots.end() || index < 0 || it->second.prefix <= 0) return {};
+
+    const auto& snap = *found->second;
+    const auto& spec = snap.spec;
+    const size_t first = size_t(index), count = size_t(it->second.prefix);
+    if (spec.frames <= 0 || size_t(spec.frames) != snap.frames.size() ||
+        first > snap.frames.size() || count > snap.frames.size() - first ||
+        spec.maskWidth <= 0 || spec.maskHeight <= 0) return {};
+
+    const auto original = acquire("flight");
+    if (!original || original->spec.id != "flight" || count > original->images.size() ||
+        original->spec.maskWidth != spec.maskWidth || original->spec.maskHeight != spec.maskHeight) return {};
+
+    // Bound the entire source mask before multiplying, including on 32-bit hosts.
+    if (size_t(spec.maskWidth) > size_t(INT_MAX) / spec.maskHeight / snap.frames.size()) return {};
+    const size_t stride = size_t(spec.maskWidth) * spec.maskHeight;
+    if (count > original->mask.size() / stride) return {};
     std::vector<uint8_t> raw;
-    if(!inflateRaw(snap.compressedMask,raw,stride*snap.spec.frames)) return {};
-    for(int j=0;j<it->second.prefix;++j) {
-        auto& image=result->images[j];
-        if (!decodePng(snap.frames[index+j],image) || image.w!=snap.spec.width || image.h!=snap.spec.height) return {};
-        std::copy_n(raw.begin()+stride*(index+j),stride,result->mask.begin()+stride*j);
+    if (!inflateRaw(snap.compressedMask, raw, stride * snap.frames.size())) return {};
+
+    auto result = std::make_shared<LoadedClip>(*original);
+    for (size_t j = 0; j < count; ++j) {
+        auto& image = result->images[j];
+        if (!decodePng(snap.frames[first + j], image) || image.w != spec.width || image.h != spec.height) return {};
+        std::copy_n(raw.begin() + stride * (first + j), stride, result->mask.begin() + stride * j);
     }
     return result;
 }

@@ -61,7 +61,7 @@ LRESULT CALLBACK hoyolabProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 void unlinkHoYoLABFromUI(WinApp& app, HWND hwnd) {
     if (!app.pet.unlinkHoYoLAB()) {
-        MessageBoxW(hwnd, W(app.pet.hoyolabError.empty() ? "無法解除 HoYoLAB 連動。" : app.pet.hoyolabError).c_str(),
+        MessageBoxW(hwnd, W(app.pet.hoyolab.error.empty() ? "無法解除 HoYoLAB 連動。" : app.pet.hoyolab.error).c_str(),
                     L"解除連動失敗", MB_OK | MB_ICONWARNING);
         return;
     }
@@ -76,9 +76,9 @@ void promptHoYoLAB(WinApp& app, HWND owner) {
     wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
     RegisterClassW(&wc);
     HoYoLABWinForm form{app.pet};
-    form.userPicked = app.pet.hoyolabLinked;
+    form.userPicked = app.pet.hoyolab.linked;
     HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"DereqinaHoYoLAB",
-                               app.pet.hoyolabLinked ? L"HoYoLAB 絕區零帳號連動" : L"連動 HoYoLAB 即時電量",
+                               app.pet.hoyolab.linked ? L"HoYoLAB 絕區零帳號連動" : L"連動 HoYoLAB 即時電量",
                                WS_POPUP | WS_CAPTION | WS_SYSMENU, 220, 180, 460, 320,
                                owner, nullptr, wc.hInstance, nullptr);
     if (!dlg) return;
@@ -86,7 +86,7 @@ void promptHoYoLAB(WinApp& app, HWND owner) {
     CreateWindowW(L"STATIC", L"非官方連動。會送出 UID 與兩個 Cookie。可改手動估算。請勿輸入密碼。已存憑證不會填回。",
                   WS_CHILD | WS_VISIBLE, 12, 10, 420, 36, dlg, nullptr, wc.hInstance, nullptr);
     CreateWindowW(L"STATIC", L"UID", WS_CHILD | WS_VISIBLE, 12, 52, 80, 20, dlg, nullptr, wc.hInstance, nullptr);
-    form.uid = CreateWindowW(L"EDIT", W(app.pet.hoyolabRole).c_str(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL,
+    form.uid = CreateWindowW(L"EDIT", W(app.pet.hoyolab.role).c_str(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL,
                              100, 50, 330, 24, dlg, (HMENU)HoyoUid, wc.hInstance, nullptr);
     CreateWindowW(L"STATIC", L"伺服器", WS_CHILD | WS_VISIBLE, 12, 84, 80, 20, dlg, nullptr, wc.hInstance, nullptr);
     form.server = CreateWindowW(L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL,
@@ -99,7 +99,7 @@ void promptHoYoLAB(WinApp& app, HWND owner) {
     CreateWindowW(L"STATIC", L"ltoken_v2", WS_CHILD | WS_VISIBLE, 12, 148, 80, 20, dlg, nullptr, wc.hInstance, nullptr);
     form.ltoken = CreateWindowW(L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL | ES_PASSWORD,
                                 100, 146, 330, 24, dlg, (HMENU)HoyoToken, wc.hInstance, nullptr);
-    form.status = CreateWindowW(L"STATIC", app.pet.hoyolabLinked ? W("目前 UID " + app.pet.maskedRole()).c_str() : L"",
+    form.status = CreateWindowW(L"STATIC", app.pet.hoyolab.linked ? W("目前 UID " + app.pet.maskedRole()).c_str() : L"",
                                 WS_CHILD | WS_VISIBLE, 12, 180, 420, 36, dlg, nullptr, wc.hInstance, nullptr);
     CreateWindowW(L"BUTTON", L"驗證並連動", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, 230, 230, 100, 28, dlg, (HMENU)IDOK, wc.hInstance, nullptr);
     CreateWindowW(L"BUTTON", L"取消", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 340, 230, 90, 28, dlg, (HMENU)IDCANCEL, wc.hInstance, nullptr);

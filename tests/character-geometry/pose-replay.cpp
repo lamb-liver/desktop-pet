@@ -1,6 +1,7 @@
 // Compile against either side of a refactor with -fno-access-control.
 // Write raw pixels and sampled hit coverage for byte-for-byte comparison.
 #include "companion.hpp"
+#include "draw.hpp"
 #include <fstream>
 #include <iostream>
 
@@ -18,14 +19,14 @@ int main(int argc, char** argv) {
         for (auto id : {"walk","rightwalk","stop","sit","perch","rise","wriggle","wind","settle","flight"}) {
             p.facingLeft = true;
             p.enterState(PetState::Action, id, 0);
-            if (!p.shown || p.shown->spec.id != id) return 4;
+            if (!p.renderState.shown || p.renderState.shown->spec.id != id) return 4;
             for (int w : {108,144,216}) for (int variant=0;variant<3;++variant) {
                 p.widthPt=w;
                 p.position={300,200,p.panelW(),p.panelH()};
-                p.shownIndex=(p.shown->spec.frames-1)*variant/2;
-                p.crossfade=variant*.5;
-                p.shownFlip=variant==1;
-                p.dragTilt=variant==1 ? -5.5 : 0;
+                p.renderState.shownIndex=(p.renderState.shown->spec.frames-1)*variant/2;
+                p.renderState.crossfade=variant*.5;
+                p.renderState.shownFlip=variant==1;
+                p.interaction.dragTilt=variant==1 ? -5.5 : 0;
                 p.render(canvas);
                 out.write(reinterpret_cast<const char*>(canvas.px.data()),canvas.px.size());
                 for (int i=0;i<32;i++) for (int j=0;j<32;j++) {

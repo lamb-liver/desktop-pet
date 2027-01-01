@@ -84,7 +84,7 @@ std::string Companion::recoverySummary() const {
     state.hideReason = hideReason();
     state.passReason = passReason();
     auto summary = Safety::recoverySummary(state);
-    if (host && !reminderKind.empty() && reminderFireAt <= host->unixNow() && !interactive())
+    if (host && reminderDueAt(host->unixNow()) && !interactive())
         summary += "；有到期提醒，等待角色恢復顯示";
     return summary;
 }

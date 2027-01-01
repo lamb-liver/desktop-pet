@@ -1,7 +1,13 @@
 import AppKit
 import Foundation
 
-private enum ReminderPresentation {
+enum ReminderPresentation {
+    static func energyText(confirmedFull: Bool, current: EnergySnapshot?, fallback: String) -> String {
+        if confirmedFull { return "絕區零電量已回滿" }
+        guard let current else { return fallback }
+        return "目前電量 \(current.current)/\(current.max)"
+    }
+
     static let bannerDuration: Double = 60
     static let chainCooldown: Double = 6
 }
@@ -77,6 +83,7 @@ extension Companion3D {
         syncMenu()
     }
 
+    // Wait until the display scan has finished replacing the foreground app.
     var canPresentReminder: Bool {
         !desktopMonitor.isScanning && !screensAsleep && shielded == false &&
             (status.interactive || refuge != nil) && panel?.isVisible == true
@@ -90,11 +97,9 @@ extension Companion3D {
             energy.refresh(force: true)
         }
         guard !energy.fetching else { return nil }
-        if energy.confirmedFull { return "絕區零電量已回滿" }
-        if energy.error == nil, energy.pause == nil, let snapshot = energy.snapshot {
-            return "目前電量 \(snapshot.current)/\(snapshot.max)"
-        }
-        return reminder.kind.banner
+        return ReminderPresentation.energyText(confirmedFull: energy.confirmedFull,
+            current: energy.error == nil && energy.pause == nil ? energy.snapshot : nil,
+            fallback: reminder.kind.banner)
     }
 
     private func advanceReminderSchedule(_ active: LocalReminder, now: Double, at date: Date,

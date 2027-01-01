@@ -14,7 +14,7 @@ cp src/Info-pet.plist "$plist"
 if git ls-files --error-unmatch -- src/Info-pet.plist >/dev/null 2>&1 &&
    revision=$(git rev-parse --verify HEAD 2>/dev/null); then
   plutil -insert DereqinaSourceRevision -string "$revision" "$plist"
-  inputs=(../windows/res/DereqinaPet.ico ../shared/pack_import.cpp ../shared/pack_import.h ../shared/pack_zip.h ../shared/body_scale.h ../shared/version.hpp build.sh src NOTICE.txt dialogue.inc Extras pack fonts)
+  inputs=(../windows/res/DereqinaPet.ico ../shared/pack_import.cpp ../shared/pack_import.h ../shared/pack_zip.h ../shared/pack_path.hpp ../shared/body_scale.h ../shared/version.hpp build.sh src NOTICE.txt dialogue.inc Extras pack fonts)
   if ! git diff --quiet HEAD -- "${inputs[@]}" ||
      [[ -n "$(git ls-files --others --exclude-standard -- "${inputs[@]}")" ]]; then
     plutil -insert DereqinaSourceModified -bool YES "$plist"

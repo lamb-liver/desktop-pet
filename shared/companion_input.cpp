@@ -10,34 +10,33 @@
 #include <sstream>
 #include <utility>
 
-void Companion::respond(const std::string& glyph) {
+void Companion::respond(const std::string& glyph, double duration, double initialAge) {
     if (!emotesEnabled || passThrough() || !interactive()) return;
-    if (motionReduced()) {
-        emoteGlyph = glyph;
-        emoteAge = 0;
-        emoteDuration = 1.35;
-        emoteDrift = 0;
-        return;
-    }
     emoteGlyph = glyph;
-    emoteAge = 0;
-    emoteDuration = 1.35;
-    emoteDrift = 3;
+    emoteAge = initialAge;
+    emoteDuration = duration;
+    emoteDrift = motionReduced() ? 0 : 3;
+    // A nonzero age makes the first frame visible before the next animation tick.
+    if (initialAge > 0 && !glyph.empty()) host->requestRedraw();
 }
 
 bool Companion::nearTapAnchor(Pt p) const {
-    if (singleTapUntil <= 0 || host->uptime() > singleTapUntil || !sameTapSeat()) return false;
-    const Pt tolerance = host->doubleClickTolerance();
-    return std::abs(p.x - grabStart.x) <= tolerance.x && std::abs(p.y - grabStart.y) <= tolerance.y;
+    return interaction.singleTapUntil > 0 && nearTapAnchorAt(p, host->uptime());
 }
 
-void Companion::confirmTap() {
-    singleTapUntil = 0;
-    tapActionID.clear();
-    if (interactive() && sameTapSeat() && !held && !passThrough() && !menuOpen && !dragged && canClick()) {
-        if (social.contact(host->uptime())) savePrefs();
-        const std::string key = grabbedDialogue.empty() ? Rules::zoneName(grabbedZone) : grabbedDialogue;
-        speak(tapRepeat.note(key, host->uptime()) ? "repeat" : key);
+bool Companion::nearTapAnchorAt(Pt p, double now) const {
+    if (interaction.singleTapUntil <= 0 || now > interaction.singleTapUntil || !sameTapSeat()) return false;
+    const Pt tolerance = host->doubleClickTolerance();
+    return std::abs(p.x - interaction.grabStart.x) <= tolerance.x && std::abs(p.y - interaction.grabStart.y) <= tolerance.y;
+}
+
+void Companion::confirmTap(double now) {
+    interaction.singleTapUntil = 0;
+    interaction.tapActionID.clear();
+    if (interactive() && sameTapSeat() && !interaction.held && !passThrough() && !menuOpen && !interaction.dragged && canClick()) {
+        if (social.contact(now)) savePrefs();
+        const std::string key = interaction.grabbedDialogue.empty() ? Rules::zoneName(interaction.grabbedZone) : interaction.grabbedDialogue;
+        speakAt(now, interaction.tapRepeat.note(key, now) ? "repeat" : key);
     }
 }
 
@@ -46,32 +45,25 @@ void Companion::tap(int count) {
     if (state == PetState::Action && activeClipID == "stretch" && now < stretchGuardUntil) return;
     inactivity.note(now);
     life.noteInteraction();
-    if (count == 2 && secondAtAnchor) {
-        tapRepeat.reset();
+    if (count == 2 && interaction.secondAtAnchor) {
+        interaction.tapRepeat.reset();
         if (pack.stretchEnabled()) {
             // Only the action started by our first click may be interrupted.
-            if (state == PetState::Action && activeClipID == tapActionID)
+            if (state == PetState::Action && activeClipID == interaction.tapActionID)
                 enterState(PetState::Action, "stretch", now);
             else if (state != PetState::Action) trigger("stretch");
             respond("✦");
         }
         return;
     }
-    const bool shoe = grabbedZone == PetTouch::LeftShoe || grabbedZone == PetTouch::RightShoe;
+    const bool shoe = interaction.grabbedZone == PetTouch::LeftShoe || interaction.grabbedZone == PetTouch::RightShoe;
     const bool optionalReply = seat ? pack.hasClip(shoe ? "swing" : "seatpat") :
-        (shoe && pack.hasClip(touchReply(grabbedZone)));
+        (shoe && pack.hasClip(touchReply(interaction.grabbedZone)));
     const bool useZone = canClick() && (pack.hasPoses || !pack.characterZones.empty() || optionalReply);
-    PetTouch zone = useZone ? grabbedZone : PetTouch::Coat;
-    if (emoteGlyph != "heart") {
-        respond(tapGlyph(zone));
-        if (!emoteGlyph.empty()) {
-            emoteAge = .06;
-            emoteDuration = .38;
-            host->requestRedraw();
-        }
-    }
-    tapSeatID = seat ? std::optional{seat->id} : std::nullopt;
-    tapActionID.clear();
+    PetTouch zone = useZone ? interaction.grabbedZone : PetTouch::Coat;
+    if (emoteGlyph != "heart") respond(tapGlyph(zone), .38, .06);
+    interaction.tapSeatID = seat ? std::optional{seat->id} : std::nullopt;
+    interaction.tapActionID.clear();
     if (seat) standAt = std::max(standAt, now + 6);
     const auto reply = tapAction(zone, seat.has_value(), pack);
     if (canClick() && !reply.empty()) {
@@ -81,14 +73,14 @@ void Companion::tap(int count) {
             visit.reset();
             facingLeft = false;
             enterState(PetState::Action, reply, now, reply == "nuzzle" ? 2 : 0);
-            tapActionID = reply;
+            interaction.tapActionID = reply;
         }
     }
-    singleTapUntil = now + host->doubleClickInterval();
+    interaction.singleTapUntil = now + host->doubleClickInterval();
 }
 
 void Companion::trigger(const std::string& clipID) {
-    singleTapUntil = 0;
+    interaction.singleTapUntil = 0;
     if (refuge || (shielded && *shielded) || !pack.hasClip(clipID) || (clipID == "stretch" && !pack.stretchEnabled())) return;
     double now = host->uptime();
     social.rest();
@@ -119,72 +111,97 @@ void Companion::trigger(const std::string& clipID) {
 
 void Companion::grab(Pt p) {
     if (!interactive() || passThrough()) return;
-    releasePose={};
-    releaseBridge.reset();
-    releaseBridgeClip.reset();
+    const double now = host->uptime();
+    renderState.releasePose={};
+    renderState.releaseBridge.reset();
+    renderState.releaseBridgeClip.reset();
     if (deferredWalk) {
         cancelPendingTurn();
         visit.reset();
     }
-    secondAtAnchor = nearTapAnchor(p);
-    pendingClicks = 1;
-    if (!secondAtAnchor && singleTapUntil > 0) confirmTap();
-    grabMayStroke = grabMoved = false;
-    grabStrokeReply.reset();
-    if (!secondAtAnchor) {
+    interaction.secondAtAnchor = nearTapAnchorAt(p, now);
+    interaction.pendingClicks = 1;
+    if (!interaction.secondAtAnchor && interaction.singleTapUntil > 0) confirmTap(now);
+    interaction.grabMayStroke = interaction.grabMoved = false;
+    interaction.grabStrokeReply.reset();
+    if (!interaction.secondAtAnchor) {
         double nx = (p.x - position.x) / panelW(), ny = (p.y - position.y) / panelH();
-        grabbedZone = touchPack(nx, ny, seat.has_value(), pack);
-        grabbedDialogue = touchDialogueKey(nx, ny, seat.has_value(), pack);
+        interaction.grabbedZone = touchPack(nx, ny, seat.has_value(), pack);
+        interaction.grabbedDialogue = touchDialogueKey(nx, ny, seat.has_value(), pack);
         if (currentPackId == "dereqina" && pack.characterZones.empty() && pack.hitZones.hasBeret() &&
             faceContains(nx, ny, seat.has_value(), panelW(), panelH())) {
-            grabbedZone = PetTouch::Head;
-            grabbedDialogue = "face";
+            interaction.grabbedZone = PetTouch::Head;
+            interaction.grabbedDialogue = "face";
         }
-        grabMayStroke = !Product::hoverVisible(hoverMachine) && strokesEnabled && canClick() && !motionReduced() && !lowPower() &&
+        interaction.grabMayStroke = !Product::hoverVisible(hoverMachine) && strokesEnabled && canClick() && !quiet() && !motionReduced() &&
             state == PetState::Idle && !seat && headPatPack(nx, ny, false, pack) && hitTest(p);
     }
     curiosity.reset(5);
-    motion = FollowThrough();
+    interaction.motion = FollowThrough();
     social.rest();
     if (canClick() && pack.hasPoses) pack.requestClip("look");
-    const bool protectedStretch = state == PetState::Action && activeClipID == "stretch" && host->uptime() < stretchGuardUntil;
+    const bool protectedStretch = state == PetState::Action && activeClipID == "stretch" && now < stretchGuardUntil;
     if (!protectedStretch) emoteGlyph.clear();
-    if (!protectedStretch && (grabbedZone == PetTouch::Head || grabbedZone == PetTouch::Beret)) {
-        respond("heart");
-        if (!emoteGlyph.empty()) {
-            // Draw a visible first frame even before the next animation tick.
-            emoteDuration = 0.36;
-            emoteAge = 0.06;
-            host->requestRedraw();
-        }
+    if (!protectedStretch && (interaction.grabbedZone == PetTouch::Head || interaction.grabbedZone == PetTouch::Beret)) {
+        respond("heart", .36, .06);
     }
-    strokes.interrupt();
-    if (grabMayStroke) strokes.sample((p.x - position.x) / panelW(), host->uptime());
-    singleTapUntil = 0;
+    interaction.strokes.interrupt();
+    if (interaction.grabMayStroke) interaction.strokes.sample((p.x - position.x) / panelW(), now);
+    interaction.singleTapUntil = 0;
     queuedAction.reset();
     preview.reset();
     sillGuide.reset();
-    if (hop) dropToFloor(host->uptime());
-    held = Pt{p.x - position.x, p.y - position.y};
-    grabPanelW = panelW();
-    grabPanelH = panelH();
+    if (hop) dropToFloor(now);
+    interaction.held = Pt{p.x - position.x, p.y - position.y};
+    interaction.grabPanelW = panelW();
+    interaction.grabPanelH = panelH();
 
     hop.reset();
-    dragMotion.begin(p, host->uptime());
-    grabStart = p;
-    lastPointer = p;
-    dragged = false;
+    interaction.dragMotion.begin(p, now);
+    interaction.grabStart = p;
+    interaction.lastPointer = p;
+    interaction.dragged = false;
+}
+
+void Companion::beginDrag(double now) {
+    if (emoteGlyph == "heart") { emoteGlyph.clear(); renderState.lastDrawnIndex = -1; }
+    interaction.grabSpeech.begin(now);
+    if (!seenDragTip && !quiet() && interactive() && !passThrough() && platform == Safety::Platform::Windows) {
+        seenDragTip = true;
+        host->showHint("拖到視窗上緣，看到導引線就放手", "info", 3, false, 1);
+    } else interaction.grabSpeech.noteLift(speakAt(now, "lift"));
+    interaction.tapRepeat.reset();
+    if (pack.hasClip("wriggle") && canClick()) pack.requestClip("wriggle");
+    pack.requestClip("rise");
+    if (pack.hasDragWind() && canClick() && !lowPower() && !motionReduced()) pack.requestClip("wind");
+    bool fromSeat = seat.has_value() || (renderState.shown && (renderState.shown->spec.id == "perch" || renderState.shown->spec.id == "swing" ||
+                                                   renderState.shown->spec.id == "seatpat" || renderState.shown->spec.id == "seattilt" ||
+                                                   renderState.shown->spec.id == "sit"));
+    // Idle is pinned. Never carry a seated pose into the air while the
+    // first held clip is still decoding.
+    if (fromSeat) {
+        setSample(pack.acquire("idle"), 0, false);
+        renderState.prevShown.reset();
+        renderState.crossfade = 1;
+        renderState.crossfadeElapsed = renderState.crossfadeDuration;
+    }
+    if (pack.externalGrab || contactClock() || sway.grip) sway = DragSway{};
+    interaction.lastGrabUpdate = now;
+    interaction.windGate = HeldVariantGate{};
+    if (usesStableWind()) interaction.motion = FollowThrough{};
+    interaction.liftTime = fromSeat ? now - Rules::kHeldPoseDelay : now;
+    interaction.singleTapUntil = 0;
 }
 
 void Companion::drag(Pt p) {
-    if (!held) return;
-    if (grabStrokeReply) { lastPointer = p; return; }
-    double now = host->uptime();
-    if (!dragged) {
-        double dx = p.x - grabStart.x, dy = p.y - grabStart.y;
+    if (!interaction.held) return;
+    if (interaction.grabStrokeReply) { interaction.lastPointer = p; return; }
+    const double now = host->uptime();
+    if (!interaction.dragged) {
+        double dx = p.x - interaction.grabStart.x, dy = p.y - interaction.grabStart.y;
         bool exceeded = Polish::dragExceeded(dx, dy);
-        grabMoved = grabMoved || exceeded;
-        if (grabMayStroke) {
+        interaction.grabMoved = interaction.grabMoved || exceeded;
+        if (interaction.grabMayStroke) {
             // Match the macOS distinction: small horizontal return strokes pet;
             // a firm outward/vertical movement still picks up the character.
             const double distance = hypot2(dx, dy);
@@ -192,49 +209,20 @@ void Companion::drag(Pt p) {
             const double nx = (p.x - position.x) / panelW(), ny = (p.y - position.y) / panelH();
             if (distance > headLimit || (distance > 6 && std::abs(dy) > std::abs(dx) + 2) ||
                 !headPatPack(nx, ny, false, pack) || !hitTest(p)) {
-                grabMayStroke = false;
-                strokes.interrupt();
+                interaction.grabMayStroke = false;
+                interaction.strokes.interrupt();
             } else {
-                grabStrokeReply = strokes.sample(nx, now);
-                lastPointer = p;
+                interaction.grabStrokeReply = interaction.strokes.sample(nx, now);
+                interaction.lastPointer = p;
                 return;
             }
         }
         if (!exceeded) return;
+        beginDrag(now);
     }
-    if (!dragged) {
-        if (emoteGlyph == "heart") { emoteGlyph.clear(); lastDrawnIndex = -1; }
-        grabSpeech.begin(now);
-        if (!seenDragTip && !quiet() && interactive() && !passThrough() && platform == Safety::Platform::Windows) {
-            seenDragTip = true;
-            host->showHint("拖到視窗上緣，看到導引線就放手", "info", 3, false, 1);
-        } else grabSpeech.noteLift(speak("lift"));
-        tapRepeat.reset();
-        if (pack.hasClip("wriggle") && canClick()) pack.requestClip("wriggle");
-        pack.requestClip("rise");
-        if (pack.hasDragWind() && canClick() && !lowPower() && !motionReduced()) pack.requestClip("wind");
-        bool fromSeat = seat.has_value() || (shown && (shown->spec.id == "perch" || shown->spec.id == "swing" ||
-                                                       shown->spec.id == "seatpat" || shown->spec.id == "seattilt" ||
-                                                       shown->spec.id == "sit"));
-        // Idle is pinned. Never carry a seated pose into the air while the
-        // first held clip is still decoding.
-        if (fromSeat) {
-            setSample(pack.acquire("idle"), 0, false);
-            prevShown.reset();
-            crossfade = 1;
-            crossfadeElapsed = crossfadeDuration;
-        }
-        if (pack.externalGrab || contactClock() || sway.grip) sway = DragSway{};
-        lastGrabUpdate = now;
-        windGate = HeldVariantGate{};
-        if (modernMotion() || contactClock()) motion = FollowThrough{};
-        liftTime = fromSeat ? now - Rules::kHeldPoseDelay : now;
-        singleTapUntil = 0;
-        queuedAction.reset();
-    }
-    lastPointer = p;
-    dragMotion.sample(p, now);
-    dragged = true;
+    interaction.lastPointer = p;
+    interaction.dragMotion.sample(p, now);
+    interaction.dragged = true;
     inactivity.note(now);
     life.noteInteraction();
     visit.reset();
@@ -248,165 +236,177 @@ void Companion::drag(Pt p) {
     bool crossed = next && (next->key != screen.key || panelUnit(*next) != panelUnit(screen));
     if (crossed) {
         screen = *next;
-        windGate = HeldVariantGate{};
-        if (modernMotion() || contactClock()) motion = FollowThrough{};
+        interaction.windGate = HeldVariantGate{};
+        if (usesStableWind()) interaction.motion = FollowThrough{};
     }
-    const auto placement = DesktopLayout::drag(p, {held->x, held->y, grabPanelW, grabPanelH},
+    const auto placement = DesktopLayout::drag(p, {interaction.held->x, interaction.held->y, interaction.grabPanelW, interaction.grabPanelH},
                                                crossed, screen.visible, panelW(), panelH());
-    held = Pt{placement.anchor.x, placement.anchor.y};
-    grabPanelW = placement.anchor.panelW;
-    grabPanelH = placement.anchor.panelH;
+    interaction.held = Pt{placement.anchor.x, placement.anchor.y};
+    interaction.grabPanelW = placement.anchor.panelW;
+    interaction.grabPanelH = placement.anchor.panelH;
     position = placement.frame;
     host->place(position);
     updateHeldPose(now);
 }
 
 void Companion::updatePreview() {
-    if (!dragged || !held || !interactive() || passThrough()) {
+    if (!interaction.dragged || !interaction.held || !interactive() || passThrough()) {
         preview.reset();
         sillGuide.reset();
         return;
     }
-    auto hit = sill(sitPoint(), lastPointer);
+    auto hit = sill(sitPoint(), interaction.lastPointer);
     if (!hit) { preview.reset(); sillGuide.reset(); return; }
     preview = hit;
     sillGuide = hit->line.offsetBy(-position.x, -position.y);
 }
 
+static double silhouetteMismatch(const LoadedClip& a, int ia, bool flipA, const LoadedClip& b, int ib) {
+    constexpr int grid = 32;
+    int different = 0, either = 0;
+    for (int y = 0; y < grid; ++y) for (int x = 0; x < grid; ++x) {
+        const double nx = (x + .5) / grid, ny = (y + .5) / grid;
+        const bool before = a.alpha(ia, nx, ny, flipA) > .1;
+        const bool after = b.alpha(ib, nx, ny, false) > .1;
+        either += before || after;
+        different += before != after;
+    }
+    return either ? double(different) / either : 1.0;
+}
+
+void Companion::advanceFade(double dt) {
+    if (!renderState.prevShown) return;
+    renderState.crossfadeElapsed += dt;
+    if (renderState.crossfadeDuration <= 0 || renderState.crossfadeElapsed >= renderState.crossfadeDuration) {
+        renderState.prevShown.reset();
+        renderState.crossfade = 1;
+    } else {
+        renderState.crossfade = smooth01(renderState.crossfadeElapsed / renderState.crossfadeDuration);
+    }
+}
+
+void Companion::beginHeldFade(const LoadedClip& next, int index, bool variant) {
+    // During a reversal retain the dominant held sample.
+    if (!(variant && renderState.prevShown && heldClip(renderState.prevShown->spec.id) && renderState.crossfade < .5)) {
+        renderState.prevShown = renderState.shown;
+        renderState.prevIndex = renderState.shownIndex;
+        renderState.prevFlip = renderState.shownFlip;
+    }
+    renderState.crossfade = 0;
+    renderState.crossfadeElapsed = 0;
+    renderState.crossfadeDuration = motionReduced() ? 0 : (variant ? .09 : .12);
+    if (renderState.crossfadeDuration <= 0) {
+        renderState.prevShown.reset();
+        renderState.crossfade = 1;
+    } else if (variant && usesStableWind() && silhouetteMismatch(*renderState.shown, renderState.shownIndex, renderState.shownFlip, next, index) > .22) {
+        renderState.crossfadeDuration = .06;
+    }
+}
+
+void Companion::applyHeldClip(double t, int level, int windPeriod) {
+    const bool stableWind = usesStableWind();
+    const auto calm = pack.hasClip("wriggle") ? "wriggle" : "idle";
+    auto cHandle = pack.requestClip(level >= 0 ? "wind" : calm);
+    if (!cHandle && stableWind && renderState.shown && heldClip(renderState.shown->spec.id)) {
+        cHandle = renderState.shown;
+        level = renderState.shown->spec.id == "wind" ? renderState.shownIndex / windPeriod : -1;
+    }
+    if (!cHandle && level >= 0) {
+        level = -1;
+        cHandle = pack.requestClip(calm);
+    }
+    if (!cHandle) return;
+    const auto& c = *cHandle;
+    const double f = pack.externalGrab ? t + 0.003 : std::min(t, 2.4) + std::max(0.0, t - 2.4) * 0.36;
+    auto phase = [&](const PackClipSpec& spec, int group) {
+        const int period = std::max(1, group >= 0 ? windPeriod : spec.frames);
+        return std::max(0, group) * period + int(std::fmod(f * spec.fps, period));
+    };
+    const int index = phase(c.spec, level);
+    const bool entering = !renderState.shown || (renderState.shown->spec.id != c.spec.id &&
+        (!heldClip(renderState.shown->spec.id) || c.spec.id == "idle"));
+    const bool variant = usesSuspendedDrag() && renderState.shown && heldVariantChanged(renderState.shown->spec.id, renderState.shownIndex, c.spec.id, index, windPeriod);
+    // A delayed asynchronous clip must not interrupt the current blend.
+    if (variant && stableWind && renderState.prevShown) {
+        const int oldLevel = renderState.shown->spec.id == "wind" ? renderState.shownIndex / windPeriod : -1;
+        setSample(renderState.shown, phase(renderState.shown->spec, oldLevel), false);
+        return;
+    }
+    if (entering || variant) beginHeldFade(c, index, variant);
+    setSample(cHandle, index, false);
+}
+
 void Companion::updateHeldPose(double now) {
     updatePreview();
     speakHeld(now);
-    double t = now - liftTime - Rules::kHeldPoseDelay;
-    Vec v = dragMotion.velocity(now);
+    double t = now - interaction.liftTime - Rules::kHeldPoseDelay;
+    Vec v = interaction.dragMotion.velocity(now);
     const auto* wind = pack.clipSpec("wind");
-    int level = !wind || lowPower() || motionReduced() ? -1 : motion.sample(v, now, bodyScale()).value_or(-1);
+    int level = !wind || lowPower() || motionReduced() ? -1 : interaction.motion.sample(v, now, bodyScale()).value_or(-1);
     if (level >= 0 && wind->windGroups == 1) level = 0;
-    const bool suspended = pack.externalGrab || contactClock() || modernMotion();
-    const double dt = suspended ? clampd(now - lastGrabUpdate, 0, 0.05) : 1.0 / 30.0;
-    const bool stableWind = modernMotion() || contactClock();
-    const double fadeDt = stableWind ? std::max(0., now-lastGrabUpdate) : dt;
-    if (stableWind && fadeDt > .3) windGate = HeldVariantGate{};
-    lastGrabUpdate = now;
-    auto advanceFade = [&] {
-        if (!prevShown) return;
-        crossfadeElapsed += fadeDt;
-        if (crossfadeDuration <= 0 || crossfadeElapsed >= crossfadeDuration) { prevShown = nullptr; crossfade = 1; }
-        else {
-            double u = crossfadeElapsed / crossfadeDuration;
-            crossfade = u*u*(3-2*u);
-        }
-    };
-    if (stableWind) advanceFade();
+    const bool suspended = usesSuspendedDrag();
+    const double dt = suspended ? clampd(now - interaction.lastGrabUpdate, 0, 0.05) : 1.0 / 30.0;
+    const bool stableWind = usesStableWind();
+    const double fadeDt = stableWind ? std::max(0., now-interaction.lastGrabUpdate) : dt;
+    if (stableWind && fadeDt > .3) interaction.windGate = HeldVariantGate{};
+    interaction.lastGrabUpdate = now;
+    // Stable variants finish the old fade before sampling the wind gate.
     if (stableWind) {
-        if (lowPower() || motionReduced()) { windGate = HeldVariantGate{}; level = -1; }
-        else level = windGate.sample(level, now, !prevShown);
+        advanceFade(fadeDt);
+        if (lowPower() || motionReduced()) { interaction.windGate = HeldVariantGate{}; level = -1; }
+        else level = interaction.windGate.sample(level, now, !renderState.prevShown);
     }
     if (t >= 0 && canClick() && pack.hasHeldClips()) {
-        const auto calm = pack.hasClip("wriggle") ? "wriggle" : "idle";
-        const int windPeriod = wind ? wind->windPeriod() : 1;
-        auto cHandle = pack.requestClip(level >= 0 ? "wind" : calm);
-        if (!cHandle && stableWind && shown && heldClip(shown->spec.id)) {
-            cHandle = shown;
-            level = shown->spec.id == "wind" ? shownIndex / windPeriod : -1;
-        }
-        if (!cHandle && level >= 0) {
-            level = -1;
-            cHandle = pack.requestClip(calm);
-        }
-        if (cHandle) {
-            const auto& c = *cHandle;
-            const double f = pack.externalGrab ? t + 0.003 : std::min(t, 2.4) + std::max(0.0, t - 2.4) * 0.36;
-            auto phase = [&](const PackClipSpec& spec, int group) {
-                const int period = group >= 0 ? windPeriod : spec.frames;
-                return std::max(0, group) * period + int(std::fmod(f * spec.fps, period));
-            };
-            const int index = phase(c.spec, level);
-            const bool entering = !shown || (shown->spec.id != c.spec.id &&
-                (!heldClip(shown->spec.id) || c.spec.id == "idle"));
-            const bool variant = (pack.externalGrab || stableWind) && shown && heldVariantChanged(shown->spec.id, shownIndex, c.spec.id, index, windPeriod);
-            // A delayed asynchronous clip must not interrupt the current blend.
-            const bool waitForBlend = variant && stableWind && prevShown;
-            if (!waitForBlend && (entering || variant)) {
-                // Do not restart for ordinary phase changes. Reversal during a blend
-                // starts from the dominant held sample, not two mixed silhouettes.
-                if (!(variant && prevShown && heldClip(prevShown->spec.id) && crossfade < 0.5)) {
-                    prevShown = shown;
-                    prevIndex = shownIndex;
-                    prevFlip = shownFlip;
-                }
-                crossfade = 0;
-                crossfadeElapsed = 0;
-                crossfadeDuration = motionReduced() ? 0 : (variant ? 0.09 : 0.12);
-                if (crossfadeDuration <= 0) {
-                    prevShown.reset(); crossfade = 1; crossfadeElapsed = 0;
-                } else if (variant && stableWind) {
-                    // For widely separated silhouettes use only a brief fade,
-                    // rather than a hard cut or a long double-body blend.
-                    int different = 0, either = 0;
-                    for (int y=0; y<32; ++y) for (int x=0; x<32; ++x) {
-                        double nx=(x+.5)/32., ny=(y+.5)/32.;
-                        bool a=shown->alpha(shownIndex,nx,ny,shownFlip)>.1;
-                        bool b=c.alpha(index,nx,ny,false)>.1;
-                        either += a || b; different += a != b;
-                    }
-                    if (either == 0 || double(different)/either > .22)
-                        crossfadeDuration = .06;
-                }
-            }
-            if (!waitForBlend) setSample(cHandle, index, false);
-            else if (shown) {
-                const int oldLevel = shown->spec.id == "wind" ? shownIndex / windPeriod : -1;
-                setSample(shown, phase(shown->spec, oldLevel), false);
-            }
-        }
+        const int windPeriod = wind && wind->windGroups > 0 ? std::max(1, wind->windPeriod()) : 1;
+        applyHeldClip(t, level, windPeriod);
     }
-    if (!stableWind) advanceFade();
+    if (!stableWind) advanceFade(fadeDt);
 
     double clearance = position.y - floorOrigin(screen.visible);
     double freedom = clampd(clearance / 32, 0, 1);
     if (suspended && motionReduced()) sway = DragSway{};
     else {
-        if (suspended && held) sway.grip = Pt{held->x / panelW(), held->y / panelH()};
+        if (suspended && interaction.held) sway.grip = Pt{interaction.held->x / panelW(), interaction.held->y / panelH()};
         sway.advance(v.dx, dt, true, preview ? 0 : freedom);
     }
-    dragTilt = sway.angle;
+    interaction.dragTilt = sway.angle;
 }
 
 void Companion::release(int clicks, Pt p) {
-    if (!held) return;
+    if (!interaction.held) return;
     auto shownPreview = preview;
-    if (p.x != lastPointer.x || p.y != lastPointer.y) drag(p);
+    if (p.x != interaction.lastPointer.x || p.y != interaction.lastPointer.y) drag(p);
     // Calibrated release poses are bound to exact samples, never a blended image.
-    if (dragged && (pack.externalGrab || modernMotion() || contactClock()) && shown && prevShown && heldClip(shown->spec.id) && heldClip(prevShown->spec.id)) {
-        if (crossfade < .5) setSample(prevShown, prevIndex, prevFlip);
-        prevShown.reset();
-        crossfade = 1;
-        crossfadeElapsed = crossfadeDuration;
+    if (interaction.dragged && usesSuspendedDrag() && renderState.shown && renderState.prevShown && heldClip(renderState.shown->spec.id) && heldClip(renderState.prevShown->spec.id)) {
+        if (renderState.crossfade < .5) setSample(renderState.prevShown, renderState.prevIndex, renderState.prevFlip);
+        renderState.prevShown.reset();
+        renderState.crossfade = 1;
+        renderState.crossfadeElapsed = renderState.crossfadeDuration;
     }
-    held.reset();
+    interaction.held.reset();
     // The shown preview is copied above for release validation only. It is
     // never a persistent decoration of the seated/standing sprite.
     preview.reset();
     sillGuide.reset();
-    auto strokeReply = std::move(grabStrokeReply);
-    grabStrokeReply.reset();
-    grabMayStroke = false;
-    strokes.interrupt();
+    auto strokeReply = std::move(interaction.grabStrokeReply);
+    interaction.grabStrokeReply.reset();
+    interaction.grabMayStroke = false;
+    interaction.strokes.interrupt();
     double now = host->uptime();
     previousTime = now;
-    if (dragged && tryPerch(sitPoint(), std::nullopt, shownPreview ? &*shownPreview : nullptr, p)) {
-        if (sway.grip) { sway = DragSway{}; dragTilt = 0; }
+    if (interaction.dragged && tryPerch(sitPoint(), std::nullopt, shownPreview ? &*shownPreview : nullptr, p)) {
+        if (sway.grip) { sway = DragSway{}; interaction.dragTilt = 0; }
         respond("♪");
-        dragged = false;
-        grabSpeech.end();
+        interaction.dragged = false;
+        interaction.grabSpeech.end();
         return;
     }
-    if (dragged) {
-        dragged = false;
-        auto event = grabSpeech.releaseEvent(false, now);
+    if (interaction.dragged) {
+        interaction.dragged = false;
+        auto event = interaction.grabSpeech.releaseEvent(false, now);
         if (!event.empty()) speak(event);
-        grabSpeech.end();
-        Vec impulse = dragMotion.release(now);
+        interaction.grabSpeech.end();
+        Vec impulse = interaction.dragMotion.release(now);
         dropToFloor(now, DropCause::Release, impulse.dy, impulse.dx);
         return;
     }
@@ -422,5 +422,5 @@ void Companion::release(int clicks, Pt p) {
         trigger(reply);
         return;
     }
-    if (!grabMoved && !drop) tap(clicks);
+    if (!interaction.grabMoved && !drop) tap(clicks);
 }

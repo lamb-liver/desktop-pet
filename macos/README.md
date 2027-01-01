@@ -1,6 +1,6 @@
-# 桌寵 1.0.0 · macOS
+# 桌寵 1.0.1 · macOS
 
-Apple Silicon，macOS 13 以上。版本號 `1.0.0`，Bundle ID `local.dereqina.pet3d.companion`。建置目標為 `arm64-apple-macos13.0`。Intel Mac 不在此版支援範圍。
+Apple Silicon，macOS 13 以上。版本號 `1.0.1`，Bundle ID `local.dereqina.pet3d.companion`。建置目標為 `arm64-apple-macos13.0`。Intel Mac 不在此版支援範圍。
 
 本機產物以 `codesign --sign -` 做臨時簽章，未經公證。若系統無法驗證開發者，先確認來源，參閱[根目錄的開啟說明](../README.md#macos)及 [Apple 安全指引](https://support.apple.com/zh-tw/102445)。
 
@@ -8,7 +8,7 @@ Apple Silicon，macOS 13 以上。版本號 `1.0.0`，Bundle ID `local.dereqina.
 
 ## 第一次開啟
 
-由[發行頁](https://github.com/lamb-liver/desktop-pet/releases)下載同版 `DesktopPet-macOS-arm64-1.0.0.zip` 與 `SHA256SUMS.txt`。若此版尚未公開，請使用 Latest 的版本與該版指南。以 `shasum -a 256 DesktopPet-macOS-arm64-1.0.0.zip` 核對雜湊後完整解壓，再把 `桌寵.app` 移到「應用程式」。
+由[發行頁](https://github.com/lamb-liver/desktop-pet/releases)下載同版 `DesktopPet-macOS-arm64-1.0.1.zip` 與 `SHA256SUMS.txt`。若此版尚未公開，請使用 Latest 的版本與該版指南。以 `shasum -a 256 DesktopPet-macOS-arm64-1.0.1.zip` 核對雜湊後完整解壓，再把 `桌寵.app` 移到「應用程式」。
 
 App 顯示名稱為「桌寵」。從 v0.10.2 起，請開啟 `桌寵.app`，內部執行檔為 `DesktopPet`。桌寵沒有 Dock 圖示。點螢幕頂端選單列的角色圖示，或在角色身上按右鍵，就能開啟選單。
 
@@ -23,6 +23,9 @@ App 顯示名稱為「桌寵」。從 v0.10.2 起，請開啟 `桌寵.app`，內
 
 ## 開發版行為
 
+- 開啟「減少動態效果」後，互動和電量提示的表情會停止左右飄動。
+- 取消點擊或切換角色會清除尚未確認的單擊與連點位置。
+- 匯入角色包 ZIP 時會用 zlib 核對每一筆的 CRC。壓縮檔上限為 128 MiB，最多 8,192 筆，解壓後單檔最多 32 MiB，合計最多 256 MiB。
 - 「重新載入台詞」會先檢查整份檔案。格式有誤時保留目前使用的台詞，切換角色則改讀新角色的設定。
 - 手動輸入電量可使用半形或全形數字。
 - 角色包缺少 `character.json` 時仍支援舊版格式。若檔案存在但格式錯誤或超過 20,000 位元組，會回報載入錯誤。
@@ -104,7 +107,7 @@ python3 verification/test.py "$PWD/pack" --body-scale
 
 ## 影格包
 
-德蕾琪娜為內建角色。菲歐妮與蕾米埃爾請下載同版 `phoenix-fantasy-1.0.0.zip`、`remielle-shadow-pool-1.0.0.zip`。角色大小 108～216（標準 144）表示相對縮放設定；有本體校準時不是固定畫布寬度，各角色保留身高比例及翅膀。
+德蕾琪娜為內建角色。菲歐妮與蕾米埃爾請下載同版 `phoenix-fantasy-1.0.1.zip`、`remielle-shadow-pool-1.0.1.zip`。角色大小 108～216（標準 144）表示相對縮放設定；有本體校準時不是固定畫布寬度，各角色保留身高比例及翅膀。
 
 在「設定 → 支援」按「匯入角色包 ZIP…」，或把同版 ZIP 拖進設定視窗。驗證成功會直接切換。同 ID 更新需確認，舊包會保留在角色包目錄下的隱藏備份。也可沿用資料夾安裝。
 

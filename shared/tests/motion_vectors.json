@@ -1,4 +1,38 @@
 {
+  "frameTimes": [
+    {"elapsed": 0.125, "expected": 0.125},
+    {"elapsed": 0.16, "expected": 0.13},
+    {"elapsed": -1, "expected": 0}
+  ],
+  "energyInput": [
+    {"raw": "　２３９　", "minutes": 6},
+    {"raw": "＋１２０", "minutes": 720},
+    {"raw": "－１", "minutes": 0},
+    {"raw": "２４０", "minutes": 0},
+    {"raw": "\r\n０\t", "minutes": 1440},
+    {"raw": "２.０", "minutes": 0}
+  ],
+  "visibility": [
+    {"manual": false, "timed": false, "rule": false, "quiet": false, "autonomous": true, "status": "原地陪伴 · 主螢幕", "action": "立即收起"},
+    {"manual": false, "timed": false, "rule": false, "quiet": true, "autonomous": false, "status": "安靜陪伴中", "action": "立即收起"},
+    {"manual": true, "timed": false, "rule": false, "quiet": false, "autonomous": false, "status": "滑鼠穿透中 · 手動開啟", "action": "恢復互動"},
+    {"manual": false, "timed": true, "rule": false, "quiet": false, "autonomous": false, "status": "滑鼠穿透中", "action": "恢復互動"},
+    {"manual": true, "timed": true, "rule": true, "quiet": true, "autonomous": false, "status": "滑鼠穿透中 · 依 App 規則", "action": "查看生效規則…"}
+  ],
+  "taps": [
+    {"time": 1, "repeatTap": false}, {"time": 2, "repeatTap": false},
+    {"time": 3, "repeatTap": true}, {"time": 4, "repeatTap": false},
+    {"time": 2, "repeatTap": false}, {"time": 3, "repeatTap": false}
+  ],
+  "members": [
+    {"path": "frames/idle/000.png", "allowed": true},
+    {"path": "角色/遮罩", "allowed": true},
+    {"path": "../other", "allowed": false},
+    {"path": "/absolute", "allowed": false},
+    {"path": "a//b", "allowed": false},
+    {"path": "a/./b", "allowed": false},
+    {"path": "C:\\pack", "allowed": false}
+  ],
   "walk": [
     {
       "elapsed": 0.0,

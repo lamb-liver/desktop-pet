@@ -1,4 +1,5 @@
 #include "companion.hpp"
+#include "panel_frame.hpp"
 #include "motion.hpp"
 #include "rules.hpp"
 #include "version.hpp"
@@ -13,15 +14,15 @@
 #include "companion_rng.hpp"
 
 double Companion::releasePoseStrength() const {
-    return releasePose.enabled && !held && !motionReduced() && releaseBridge=="settle" &&
-           shown && shown->spec.id=="settle" ? ReleasePoseOffset::strength(clipTime) : 0;
+    return renderState.releasePose.enabled && !interaction.held && !motionReduced() && renderState.releaseBridge=="settle" &&
+           renderState.shown && renderState.shown->spec.id=="settle" ? ReleasePoseOffset::strength(clipTime) : 0;
 }
 SpritePose Companion::spritePose() const {
-    return {shown, prevShown, shownIndex, prevIndex, shownFlip, prevFlip, crossfade, spriteXform(), releasePose, releasePoseStrength()};
+    return {renderState.shown, renderState.prevShown, renderState.shownIndex, renderState.prevIndex, renderState.shownFlip, renderState.prevFlip, renderState.crossfade, spriteXform(), renderState.releasePose, releasePoseStrength()};
 }
 
 double Companion::visibleAlpha(Pt local) const {
-    if (!shown || position.w <= 0 || position.h <= 0) return 0;
+    if (!renderState.shown || position.w <= 0 || position.h <= 0) return 0;
     return spritePose().alpha(local.x / position.w, local.y / position.h);
 }
 
@@ -29,7 +30,7 @@ SpriteXform Companion::spriteXform() const {
     SpriteXform xf;
     xf.scaleX = squash.scaleX;
     xf.scaleY = squash.scaleY;
-    xf.tiltDeg = dragTilt;
+    xf.tiltDeg = interaction.dragTilt;
     if (sway.grip && position.h > 0 && position.w > 0) {
         xf.grip = sway.grip;
         xf.aspect = position.w / position.h;
@@ -60,12 +61,12 @@ PanelFrame Companion::panelFrame() const {
 #endif
     double clearance = std::max(0.0, position.y - floorOrigin(screen.visible));
     ShadowPose shadow = contactShadowPose(clearance, anatomyHeight(), std::abs(walkSpeed), squash.scaleY, seat.has_value());
-    if (dragged) shadow.alpha *= std::max(0.0, 1 - clearance / 36.0) / std::max(0.05, 1 - clampd(clearance / std::max(40.0, anatomyHeight() * 0.65), 0, 1));
+    if (interaction.dragged) shadow.alpha *= std::max(0.0, 1 - clearance / 36.0) / std::max(0.05, 1 - clampd(clearance / std::max(40.0, anatomyHeight() * 0.65), 0, 1));
     double yFrac = seat ? pack.manifest.seatYFrac : pack.manifest.footYFrac;
     return {spritePose(), int(std::lround(panelW()*scale)), int(std::lround(panelH()*scale)),
-            held.has_value() && dragged && sillGuide.has_value(), insideShelf, yFrac, shadow, emoteGlyph,
+            interaction.held.has_value() && interaction.dragged && sillGuide.has_value(), insideShelf, yFrac, shadow, emoteGlyph,
             emoteAge, emoteDuration, emoteX, emoteY, emoteDrift, batteryFrac,
-            pack.manifest.body.heightCm > 0 ? (seat ? pack.manifest.sitXFrac : (shownFlip ? 1-headXFrac() : headXFrac())) : .5,
+            pack.manifest.body.heightCm > 0 ? (seat ? pack.manifest.sitXFrac : (renderState.shownFlip ? 1-headXFrac() : headXFrac())) : .5,
             anatomyWidth()/std::max(1.0,panelW()), anatomyHeight()/std::max(1.0,panelH())};
 }
 
@@ -75,7 +76,7 @@ void Companion::render(Canvas& canvas) {
 
 std::string Companion::activityName() const {
     if (!interactive()) return statusTitle();
-    if (dragged) return "拖曳中";
+    if (interaction.dragged) return "拖曳中";
     switch (state) {
     case PetState::Rising: return "正在起身";
     case PetState::Hopping: return "跳上窗沿";
@@ -92,7 +93,7 @@ std::string Companion::activityName() const {
     case PetState::StopWalk: return "正在收步";
     case PetState::Action: return "互動";
     case PetState::Idle:
-        if (shown && (shown->spec.id == "gaze" || shown->spec.id == "breath")) return "看著游標";
+        if (renderState.shown && (renderState.shown->spec.id == "gaze" || renderState.shown->spec.id == "breath")) return "看著游標";
         if (social.stage == 2) return "休息中";
         return statusTitle();
     }
@@ -111,9 +112,9 @@ std::string Companion::statusTitle() const {
 
 int Companion::trayIndicator() const {
     if (interactive() && passThrough()) return 1;
-    if (!reminderKind.empty()) return 2;
-    if (hoyolabLinked && energy) {
-        auto live = energy->live(host ? host->unixNow() : 0);
+    if (nearestReminder()) return 2;
+    if (hoyolab.linked && hoyolab.energy) {
+        auto live = hoyolab.energy->live(host ? host->unixNow() : 0);
         if (live.current >= live.max) return 3;
     }
     return 0;

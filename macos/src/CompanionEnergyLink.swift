@@ -79,7 +79,7 @@ extension Companion3D {
             return true
         }
         if emotesEnabled {
-            view.emote = EmoteParticle(text: "⚡️", color: PetIcons.lime, duration: 3.2, startXFrac: 0.78, startYFrac: 0.62, driftX: 4)
+            view.emote = EmoteParticle(text: "⚡️", color: PetIcons.lime, duration: 3.2, startXFrac: 0.78, startYFrac: 0.62, driftX: reduceMotionEnabled ? 0 : 4)
         }
         speak("full", notice: message, full: true)
         if state == .idle && seat == nil && !quiet && !passThrough && !reduceMotionEnabled {

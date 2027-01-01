@@ -1,17 +1,17 @@
-# 桌寵 1.0.0 · Windows
+# 桌寵 1.0.1 · Windows
 
 適用於 Windows 10 1703 以上或 Windows 11（x64）。[從原始碼重建](#從原始碼重建) · [恢復控制](#恢復控制)
 
 ## 開啟已建置的資料夾
 
-由[發行頁](https://github.com/lamb-liver/desktop-pet/releases)取得同版 `DesktopPet-windows-1.0.0.zip` 與 `SHA256SUMS.txt`。若尚未公開，請以 Latest 及該版指南為準。可在 PowerShell 用 `Get-FileHash DesktopPet-windows-1.0.0.zip -Algorithm SHA256` 核對雜湊。
+由[發行頁](https://github.com/lamb-liver/desktop-pet/releases)取得同版 `DesktopPet-windows-1.0.1.zip` 與 `SHA256SUMS.txt`。若尚未公開，請以 Latest 及該版指南為準。可在 PowerShell 用 `Get-FileHash DesktopPet-windows-1.0.1.zip -Algorithm SHA256` 核對雜湊。
 
 1. 對 ZIP 按右鍵選「全部解壓縮」。保留所有資料夾，雙擊 DesktopPet.exe。
 2. 輕點頭或帽子看愛心，雙擊伸懶腰。按住拖到其他視窗上緣，等導引線出現再放手。
 3. 在設定匯入同版角色 ZIP，或右鍵 →「角色」切換已安裝的角色。德蕾琪娜內建；菲歐妮與蕾米埃爾另行下載。
 4. 暫時不想被打擾可選「立即收起」。找不到或點不到她？重開 DesktopPet.exe，選「顯示角色」或「恢復互動」。要完全退出請選「結束桌寵」。
 
-Win32 x64 分層視窗、系統匣、認證管理員、WinHTTP。版本字串 `1.0.0`。資訊清單宣告 Per-Monitor V2 DPI。
+Win32 x64 分層視窗、系統匣、認證管理員、WinHTTP。版本字串 `1.0.1`。資訊清單宣告 Per-Monitor V2 DPI。
 
 與 macOS 共用 `macos/pack` 與 `macos/Extras`。`DesktopPet.exe` 必須與 `pack`、`Extras` 放在同一層。
 
@@ -34,6 +34,13 @@ sh build_win.sh
 若要在 Linux 打包，請先安裝 Python 3 和 zip，在倉庫根目錄執行 `sh windows/package.sh "$(python3 .github/scripts/release_bundle.py check-version)"`。腳本從 `windows/dist/` 建立 ZIP。
 
 把整個 `dist/` 複製到 Windows 使用。
+
+## 開發版行為
+
+- 安靜陪伴仍可點擊。手動或計時穿透會暫停自主動作並隱藏懸停列，可從系統匣選單恢復互動。
+- 省電模式下撫摸的停留時間依實際經過時間計算。連點同一區域時，第三下觸發一次連點回應。
+- 手動電量接受全形數字。只有伺服器確認回滿才會發出滿電通知，手動估算提醒仍可使用。
+- 重新載入台詞失敗會保留目前台詞。角色包內的檔案使用相對路徑，右行起步與收步片段不能循環。缺少 `character.json` 的舊版角色包仍可使用，已提供的檔案須為有效 JSON，大小上限為 20,000 位元組。
 
 ## 操作
 
@@ -61,9 +68,11 @@ HoYoLAB 連動入口在系統匣「提醒與電量」。需填 UID、伺服器�
 
 ## 新增角色
 
-下載同版 `phoenix-fantasy-1.0.0.zip`（菲歐妮）或 `remielle-shadow-pool-1.0.0.zip`（蕾米埃爾）。角色大小 108～216（標準 144）表示相對縮放設定；本體校準不受翅膀或透明留白影響。
+下載同版 `phoenix-fantasy-1.0.1.zip`（菲歐妮）或 `remielle-shadow-pool-1.0.1.zip`（蕾米埃爾）。角色大小 108～216（標準 144）表示相對縮放設定；本體校準不受翅膀或透明留白影響。
 
 在「設定 → 陪伴設定…」按「匯入角色包 ZIP…」，或把同版 ZIP 拖進設定視窗。驗證成功會直接切換。同 ID 更新需確認，舊包會保留在角色包目錄下的隱藏備份。也可沿用資料夾安裝。
+
+開發版會逐項檢查角色包 ZIP 的 CRC。壓縮檔上限為 128 MiB，最多 8,192 筆，解壓後單檔最多 32 MiB，合計最多 256 MiB。
 
 開發中版本在切換成功時清除上一個角色的落地縮放、拖曳和步態狀態。匯入失敗或取消更新會保留原角色。迎風與放手片段的設定見[角色包格式](../docs/character-pack.md#拖曳與放手開發中)。
 

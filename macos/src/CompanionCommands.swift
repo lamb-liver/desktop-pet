@@ -420,7 +420,7 @@ extension Companion3D {
         unregisterGlobalHotkeys()
         timer?.invalidate(); timer = nil
         activityTimer?.invalidate(); activityTimer = nil
-        singleTap?.invalidate(); singleTap = nil
+        cancelTap()
         stopEnergyTimer()
         hideHoverChrome()
         for window in allPanels { window.orderOut(nil) }

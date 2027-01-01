@@ -2,7 +2,7 @@
 // Test-only, for the two 15 fps packs. Sample the planted forefoot
 // and heel as two distinct runs one pixel above the shoe's bottom.
 static double sole(const Companion& p,bool trailing=false,int row=301,int frame=-1) {
-    const auto& im=p.shown->images.at(frame<0?p.shownIndex:frame);
+    const auto& im=p.renderState.shown->images.at(frame<0?p.renderState.shownIndex:frame);
     bool fio=im.h==346;
     bool check=row==300;
     if(fio) row=check?334:333;
@@ -16,7 +16,7 @@ static double sole(const Companion& p,bool trailing=false,int row=301,int frame=
     }
     require(edges.size()>=4 && (fio || edges[3]-edges[0]<=36),"unrecognized contact");
     bool landing=(fio || check) && edges.size()==8 && p.state!=PetState::StopWalk &&
-        (p.state==PetState::Walk?p.shownIndex%9==8:p.shownIndex==23);
+        (p.state==PetState::Walk?p.renderState.shownIndex%9==8:p.renderState.shownIndex==23);
     int k=(trailing || landing) && edges.size()==8?4:0;
     // FIO's back heel merges with the landing shoe during braking.
     // Track leading boundaries of the two sole runs up to toe-off.
@@ -28,8 +28,8 @@ static double sole(const Companion& p,bool trailing=false,int row=301,int frame=
 // never a clip pointer: the four-clip LRU may evict decoded frames.
 static double anchorX(const Companion& p,int frame) {
     static std::map<std::string,std::vector<double>> table;
-    auto& values=table[p.shown->spec.id];
-    if(values.empty()) values.resize(p.shown->spec.frames,-1);
+    auto& values=table[p.renderState.shown->spec.id];
+    if(values.empty()) values.resize(p.renderState.shown->spec.frames,-1);
     auto& x=values.at(frame);
     if(x<0) x=sole(p,false,301,frame)/p.panelW();
     return x*p.panelW();
@@ -43,19 +43,19 @@ static void presentStep(Probe& h) {
     const double sign=p.facingLeft?-1:1;
     if(p.state==PetState::Walk) {
         int sample=int(std::floor(p.walkElapsed*15+1e-8));
-        int index=sample%p.shown->spec.frames;
-        if(index!=p.shownIndex) {
-            p.frameIndex=p.shownIndex=index;
+        int index=sample%p.renderState.shown->spec.frames;
+        if(index!=p.renderState.shownIndex) {
+            p.frameIndex=p.renderState.shownIndex=index;
             h.dirty=true;
         }
         p.clipTime=p.walkElapsed;
         x=p.walkOrigin+sign*sample*p.strideSpeed()/15;
     } else if(p.state==PetState::StartWalk || p.state==PetState::StopWalk) {
-        double residual=gaitTravel(p.activeClipID,p.gaitClipTime)-gaitTravel(p.activeClipID,2*p.shownIndex);
+        double residual=gaitTravel(p.activeClipID,p.gaitClipTime)-gaitTravel(p.activeClipID,2*p.renderState.shownIndex);
         x-=sign*residual*p.strideSpeed()/(30*.19);
     }
     // Subpixel calibration of the active stance using the original image.
-    int i=p.shownIndex;
+    int i=p.renderState.shownIndex;
     int first=p.state==PetState::Walk?i/9*9:(p.state==PetState::StartWalk?15:0);
     if(p.state==PetState::Walk || (p.state==PetState::StartWalk && i>=15)
         || (p.state==PetState::StopWalk && i<=10)) {
@@ -69,7 +69,7 @@ static void presentStep(Probe& h) {
     x=clampd(x,p.screen.visible.x,p.screen.visible.maxX()-p.panelW());
     if(h.dirty) {
         p.render(h.app->render.canvas);
-        p.lastDrawnIndex=p.shownIndex;
+        p.renderState.lastDrawnIndex=p.renderState.shownIndex;
     }
     int y=desktopYDown(GetSystemMetrics(SM_YVIRTUALSCREEN),GetSystemMetrics(SM_CYVIRTUALSCREEN),p.position.maxY());
     if(h.dirty || bounds(h.app->panel).x!=std::lround(x))
@@ -81,7 +81,7 @@ struct Drift {
     double ref=0,peak=0,hold=0,lockX=0,check=0,independent=0;
     int last=-1,frame=-1,groups=0,observations=0;
     void sample(const Companion& p,double x) {
-        int i=p.shownIndex;
+        int i=p.renderState.shownIndex;
         double shoe=x+sole(p);
         if(last<0 || i<last || (p.state==PetState::Walk && i/9!=last/9)) {
             ref=shoe;
@@ -107,7 +107,7 @@ static void requestTurn(Probe& h,Rect area,double destination,bool moving,bool t
     auto& p=h.app->pet;
     double before=bounds(h.app->panel).x;
     const double sign=p.facingLeft?-1:1,speed=p.strideSpeed();
-    int phase=p.shownIndex%9;
+    int phase=p.renderState.shownIndex%9;
     double lastFoot=before+(moving?sole(p):0);
     if(trial && moving) p.position.x=before;
     require(p.planWalk(destination,area,h.clock),"reverse request");
@@ -116,18 +116,18 @@ static void requestTurn(Probe& h,Rect area,double destination,bool moving,bool t
         // the shoe behind its contact point. Prefer a nearby pose
         // with the same foot at the same world position.
         if(trial && phase>0 && phase<=5) {
-            int best=p.shownIndex;
-            for(int i=std::max(1,p.shownIndex-2);i<=std::min(9,p.shownIndex+2);i++) {
+            int best=p.renderState.shownIndex;
+            for(int i=std::max(1,p.renderState.shownIndex-2);i<=std::min(9,p.renderState.shownIndex+2);i++) {
                 if(std::abs(before+sole(p,false,301,i)-lastFoot) <
                    std::abs(before+sole(p,false,301,best)-lastFoot)) best=i;
             }
-            if(best!=p.shownIndex) {
-                p.frameIndex=p.shownIndex=p.phaseOffset=best;
+            if(best!=p.renderState.shownIndex) {
+                p.frameIndex=p.renderState.shownIndex=p.phaseOffset=best;
                 p.clipTime=best/15.;
                 p.gaitClipTime=best*2;
             }
         }
-        r.stopIndex=p.shownIndex;
+        r.stopIndex=p.renderState.shownIndex;
         auto distance=[&](bool trailing) {
             return std::abs(bounds(h.app->panel).x+sole(p,trailing)-lastFoot);
         };
@@ -136,7 +136,7 @@ static void requestTurn(Probe& h,Rect area,double destination,bool moving,bool t
             // pull the character toward the abandoned destination.
             double local=sole(p,distance(true)<distance(false));
             double limit=speed/30;
-            double expected=gaitTravel("stop",2*p.shownIndex)*speed/(30*.19);
+            double expected=gaitTravel("stop",2*p.renderState.shownIndex)*speed/(30*.19);
             double adjust=sole(p,false,301,0)-sole(p)-sign*expected;
             p.position.x=clampd(before+clampd(lastFoot-before-local-clampd(adjust,-1.5,1.5),-limit,limit),
                 area.x,area.maxX()-p.panelW());
@@ -174,10 +174,10 @@ static Run reverseRun(Probe& h,Rect area,bool left,int at,bool trial,bool live,d
     for(int t=0;t<1200;t++) {
         double before=bounds(h.app->panel).x;
         if(!requested && pending<0 && ((at<0 && !p.walking()) ||
-            (at>=0 && p.state==PetState::Walk && p.shownIndex==at))) pending=h.clock;
+            (at>=0 && p.state==PetState::Walk && p.renderState.shownIndex==at))) pending=h.clock;
         // Near the end of stance, the outgoing foot is behind every
         // available braking pose. Wait for double support, at most 0.25 s.
-        if(!requested && pending>=0 && (!trial || at<0 || p.shownIndex%9<6 ||
+        if(!requested && pending>=0 && (!trial || at<0 || p.renderState.shownIndex%9<6 ||
                 h.clock-pending>=.25 || p.state!=PetState::Walk)) {
             r.delay=h.clock-pending;
             if(edge) {
@@ -192,7 +192,7 @@ static Run reverseRun(Probe& h,Rect area,bool left,int at,bool trial,bool live,d
         double plant=queued ? before+sole(p) : 0;
         h.frame(live);
         if(queued && p.state==PetState::StopWalk) {
-            r.stopIndex=p.shownIndex;
+            r.stopIndex=p.renderState.shownIndex;
             r.delay=h.clock-pending;
             r.transition=std::abs(bounds(h.app->panel).x+sole(p,true)-plant);
         }
@@ -207,11 +207,11 @@ static Run reverseRun(Probe& h,Rect area,bool left,int at,bool trial,bool live,d
             }
         }
         r.maxJump=std::max(r.maxJump,std::abs(x-before));
-        if(p.state==PetState::StartWalk && p.shownIndex>=15) r.begin.sample(p,x);
+        if(p.state==PetState::StartWalk && p.renderState.shownIndex>=15) r.begin.sample(p,x);
         else r.begin.last=-1;
         if(p.state==PetState::Walk) r.cruise.sample(p,x);
         else r.cruise.last=-1;
-        if(p.state==PetState::StopWalk && p.shownIndex<=(p.pack.manifest.frameHeight==346?9:10)) r.stop.sample(p,x);
+        if(p.state==PetState::StopWalk && p.renderState.shownIndex<=(p.pack.manifest.frameHeight==346?9:10)) r.stop.sample(p,x);
         else r.stop.last=-1;
         if(requested && !returning && p.state==PetState::StartWalk) {
             require(p.facingLeft!=left && p.walkGoal.has_value(),"wrong direction");

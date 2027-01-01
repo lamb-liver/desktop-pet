@@ -15,8 +15,8 @@
 
 void Companion::dropToFloor(double now, DropCause cause, double downward, double horizontal) {
     curiosity.reset();
-    strokes.interrupt();
-    singleTapUntil = 0;
+    interaction.strokes.interrupt();
+    interaction.singleTapUntil = 0;
     walkGoal.reset();
     drop.reset();
     seat.reset();
@@ -35,12 +35,12 @@ void Companion::dropToFloor(double now, DropCause cause, double downward, double
     double height = position.y - floorOrigin(area);
     if (height <= Polish::kLowDropHeight) { finishLanding(area, now); return; }
     double start = 31;
-    if (shown) {
-        double progress = double(shownIndex) / std::max(1, shown->spec.frames - 1);
-        if (shown->spec.id == "perch" || shown->spec.id == "swing" || shown->spec.id == "seatpat" ||
-            shown->spec.id == "seattilt") start = 0;
-        else if (shown->spec.id == "rise") start = progress * 35;
-        else if (shown->spec.id == "sit") start = (1 - progress) * 35;
+    if (renderState.shown) {
+        double progress = double(renderState.shownIndex) / std::max(1, renderState.shown->spec.frames - 1);
+        if (renderState.shown->spec.id == "perch" || renderState.shown->spec.id == "swing" || renderState.shown->spec.id == "seatpat" ||
+            renderState.shown->spec.id == "seattilt") start = 0;
+        else if (renderState.shown->spec.id == "rise") start = progress * 35;
+        else if (renderState.shown->spec.id == "sit") start = (1 - progress) * 35;
     }
     DropPlan plan(cause, height, bodyScale(), downward, start, position.x, horizontal, area.minX(),
                   std::max(area.minX(), area.maxX() - panelW()));
@@ -64,8 +64,8 @@ void Companion::advanceDrop(const Rect& area, double now) {
             state = PetState::Landing;
             auto curve = Polish::landingCurve(drop->height, drop->topSpeed, bodyScale());
             squash.impact(drop->topSpeed * std::max(0.15, curve.impact), bodyScale());
-            prevShown = nullptr;
-            crossfade = 1;
+            renderState.prevShown = nullptr;
+            renderState.crossfade = 1;
         }
     }
     if (step.finished) finishLanding(area, now);
@@ -114,7 +114,7 @@ bool Companion::tryPerch(Pt point, std::optional<unsigned long long> expected, c
     if (!placement) return false;
     seatApproach.reset();
     const double distance = hypot2(position.x-placement->frame.x, position.y-placement->frame.y) / panelUnit(screen);
-    if (modernMotion() && dragged && !motionReduced() && distance > 28) {
+    if (modernMotion() && interaction.dragged && !motionReduced() && distance > 28) {
         seatApproach = DesktopLayout::SeatApproach{position, screen.key,
             clampd(.12 + (distance-28)/1700., .12, .18)};
         insideShelf = false;
@@ -228,7 +228,7 @@ bool Companion::planWalk(double x, const Rect& area, double now) {
         deferredWalk = Gait::Turn{goal, wantLeft};
         // With the stance foot already behind the available stop poses,
         // finish this contact before handing over to the other foot.
-        if (state == PetState::Walk && contactClock() && Gait::late(shownIndex))
+        if (state == PetState::Walk && contactClock() && Gait::late(renderState.shownIndex))
             return true;
         if (state != PetState::StopWalk) enterState(PetState::StopWalk, "stop", host ? host->uptime() : 0);
         return true;
@@ -277,7 +277,7 @@ void Companion::rest(double now) {
 }
 
 void Companion::advanceGait(const std::string& clip, const Rect& area) {
-    const LoadedClip& specClip = shown ? *shown : pack.clip(clip);
+    const LoadedClip& specClip = renderState.shown ? *renderState.shown : pack.clip(clip);
     const double duration = double(specClip.spec.frames) / specClip.spec.fps;
     double f = std::min(clipTime, duration) * 30.0;
     if (genericGaitClock()) f = Gait::quantizedTime(clipTime, specClip.spec.fps, duration) * 30.;

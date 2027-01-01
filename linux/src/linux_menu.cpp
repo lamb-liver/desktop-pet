@@ -17,27 +17,6 @@ static void addChoice(GtkWidget* menu, const char* title, bool on, bool radio, G
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
 }
 
-Product::StatusInput linuxStatus(LinuxApp* app) {
-    Product::StatusInput in;
-    in.modeTitle = app->pet.mode == CompanionMode::Stay ? "原地陪伴" : app->pet.mode == CompanionMode::Quiet ? "安靜陪伴" : "自由活動";
-    in.screenName = app->pet.screen.name.empty() ? "主螢幕" : app->pet.screen.name;
-    in.hiddenManual = app->pet.snoozeUntil.has_value();
-    if (app->pet.snoozeUntil && app->pet.host) {
-        double left = *app->pet.snoozeUntil - app->pet.host->unixNow();
-        if (left < 86400 * 30) in.hideMinutesLeft = std::max(1, int(std::ceil(left / 60.0)));
-    }
-    in.hiddenByAvoidance = ((app->pet.shielded && *app->pet.shielded) || app->pet.refuge.has_value()) && !app->pet.snoozeUntil;
-    in.passManual = app->pet.lockClickThrough;
-    in.passTimed = app->pet.temporaryUntil.has_value();
-    in.quietMode = false; // modeTitle already indicates quiet; user clicks still work
-    in.originalScreenMissing = app->pet.originalScreenMissing;
-    in.onMainAfterFallback = app->pet.originalScreenMissing;
-    in.perched = app->pet.seat.has_value();
-    in.stayOnSill = app->pet.stayOnSill;
-    if (app->pet.queuedAction) in.queuedAction = *app->pet.queuedAction;
-    return in;
-}
-
 void addDisabled(GtkWidget* menu, const std::string& title) {
     GtkWidget* it = gtk_menu_item_new_with_label(title.c_str());
     gtk_widget_set_sensitive(it, FALSE);
@@ -55,13 +34,14 @@ void rebuildMenu(LinuxApp* app) {
     g_signal_connect(app->menu, "selection-done", G_CALLBACK(end), app);
     g_signal_connect(app->menu, "hide", G_CALLBACK(end), app);
     g_signal_connect(app->menu, "destroy", G_CALLBACK(end), app);
-    auto status = linuxStatus(app);
+    auto status = app->pet.statusInput(app->pet.host->unixNow());
     addDisabled(app->menu, Product::statusSummary(status));
-    std::string recovery = Product::recoveryAction(status);
-    std::string hideTitle = Product::hideShowTitle(status.hiddenManual);
-    if (recovery != hideTitle) {
-        if (recovery == "恢復互動") addItem(app->menu, "恢復互動", G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->pet.recoverInteraction(); }), app);
-        else if (recovery == "查看生效規則…" || recovery == "編輯此規則…")
+    const Product::MenuControls controls(status);
+    const std::string hideTitle = Product::title(controls.visibility);
+    for (auto command : controls.shortcuts) {
+        const std::string recovery = Product::title(command);
+        if (command == Product::MenuCommand::RestoreInteraction) addItem(app->menu, recovery.c_str(), G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->pet.recoverInteraction(); }), app);
+        else if (command == Product::MenuCommand::Rules || command == Product::MenuCommand::EditRule)
             addItem(app->menu, recovery.c_str(), G_CALLBACK(+[](GtkWidget*, gpointer d) {
                 auto* app = static_cast<LinuxApp*>(d);
                 GtkWidget* dlg = gtk_message_dialog_new(app->settingsWindow ? GTK_WINDOW(app->settingsWindow) : nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_INFO, GTK_BUTTONS_NONE, "%s", app->pet.recoverySummary().c_str());
@@ -71,14 +51,14 @@ void rebuildMenu(LinuxApp* app) {
                 gtk_widget_destroy(dlg);
                 if (settings) showDesktopSettings(app);
             }), app);
-        else if (recovery == "取消下一個動作") addItem(app->menu, "取消下一個動作", G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->pet.queuedAction.reset(); }), app);
+        else if (command == Product::MenuCommand::CancelQueued) addItem(app->menu, recovery.c_str(), G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->pet.queuedAction.reset(); }), app);
     }
-    if (hideTitle == "顯示角色")
+    if (controls.visibility == Product::MenuCommand::Show)
         addItem(app->menu, Safety::menuTitle(hideTitle, app->pet.hideHotkey).c_str(), G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->pet.recoverShowCharacter(); }), app);
     else
         addItem(app->menu, Safety::menuTitle(hideTitle, app->pet.hideHotkey).c_str(), G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->pet.toggleHide(); }), app);
     addChoice(app->menu, Safety::menuTitle("滑鼠穿透", app->pet.passHotkey).c_str(), app->pet.passThrough(), false, G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->pet.togglePass(); }), app);
-    auto passNote = Product::passAnnotation({app->pet.lockClickThrough, app->pet.temporaryUntil.has_value(), false, false});
+    auto passNote = Product::passAnnotation(status.pass);
     if (!passNote.empty()) addDisabled(app->menu, passNote);
     GtkWidget* timed = gtk_menu_item_new_with_label("計時選項");
     GtkWidget* timedMenu = gtk_menu_new();
@@ -127,26 +107,26 @@ void rebuildMenu(LinuxApp* app) {
     addItem(remindMenu, "25 分鐘後提醒休息", G_CALLBACK(+[](GtkWidget*, gpointer d) { requestReminder(static_cast<LinuxApp*>(d), "rest", 25); }), app);
     addItem(remindMenu, "45 分鐘後提醒喝水", G_CALLBACK(+[](GtkWidget*, gpointer d) { requestReminder(static_cast<LinuxApp*>(d), "water", 45); }), app);
     addItem(remindMenu, "手動輸入目前電量…", G_CALLBACK(+[](GtkWidget*, gpointer d) { promptManualEnergy(static_cast<LinuxApp*>(d)); }), app);
-    if (app->pet.hoyolabLinked) {
+    if (app->pet.hoyolab.linked) {
         addDisabled(remindMenu, "UID " + app->pet.maskedRole() + " · " + zzzServerTitle(app->pet.hoyolabServer));
         addItem(remindMenu, "更改 HoYoLAB 連動…", G_CALLBACK(+[](GtkWidget*, gpointer d) { promptHoYoLAB(static_cast<LinuxApp*>(d)); }), app);
         addItem(remindMenu, "解除 HoYoLAB 連動", G_CALLBACK(+[](GtkWidget*, gpointer d) { unlinkHoYoLABFromUI(static_cast<LinuxApp*>(d)); }), app);
     } else {
         addItem(remindMenu, "連動 HoYoLAB 即時電量…", G_CALLBACK(+[](GtkWidget*, gpointer d) { promptHoYoLAB(static_cast<LinuxApp*>(d)); }), app);
-        if (!app->pet.hoyolabError.empty())
+        if (!app->pet.hoyolab.error.empty())
             addItem(remindMenu, "重試清除 HoYoLAB 憑證", G_CALLBACK(+[](GtkWidget*, gpointer d) { unlinkHoYoLABFromUI(static_cast<LinuxApp*>(d)); }), app);
     }
     if (!app->pet.hoyolabLinkStatus.empty()) addDisabled(remindMenu, app->pet.hoyolabLinkStatus);
     if (app->pet.hoyolabLinkPending)
         addItem(remindMenu, "取消待驗證的 HoYoLAB 連動", G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->pet.cancelHoYoLABLink(); }), app);
     if (!app->pet.reminderStatus().empty()) addDisabled(remindMenu, app->pet.reminderStatus());
-    if (!app->pet.reminderKind.empty() || app->pet.reminderDue)
+    if (app->pet.nearestReminder())
         addItem(remindMenu, "取消最近一筆提醒", G_CALLBACK(+[](GtkWidget*, gpointer d) {
             auto* app = static_cast<LinuxApp*>(d);
             app->pet.cancelReminder();
             refreshSettingsStatus(app);
         }), app);
-    if (app->pet.hoyolabLinked) addDisabled(remindMenu, app->pet.hoyolabStatus(true));
+    if (app->pet.hoyolab.linked) addDisabled(remindMenu, app->pet.hoyolabStatus(true));
     if (app->pet.packFallbackNotice) {
         addItem(remindMenu, "回到內建素材", G_CALLBACK(+[](GtkWidget*, gpointer d) { static_cast<LinuxApp*>(d)->selectBuiltin(); }), app);
     }
@@ -227,7 +207,7 @@ void rebuildMenu(LinuxApp* app) {
 void openMenu(LinuxApp* app, const GdkEvent* event, bool fromTray, guint button, guint time) {
     if (app->pet.menuOpen) return;
     rebuildMenu(app);
-    app->pet.singleTapUntil = 0;
+    app->pet.interaction.singleTapUntil = 0;
     app->pet.menuOpen = true;
     app->pet.hoverMachine = {};
     app->hoverPressed = app->hoverIndex = -1;

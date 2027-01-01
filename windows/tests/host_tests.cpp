@@ -61,8 +61,8 @@ static bool statusAndPackTests() {
     pet.lockClickThrough = true;
     pet.temporaryUntil = 500;
     auto state = buildWinStatus(pet, 100);
-    if (!state.hiddenByAvoidance || !state.onMainAfterFallback || !state.passManual ||
-        !state.passTimed || state.screenName != "主螢幕") return false;
+    if (!state.hiddenByAvoidance || !state.onMainAfterFallback || !state.pass.preferenceManual ||
+        !state.pass.timed || state.screenName != "主螢幕") return false;
     pet.snoozeUntil = 161;
     state = buildWinStatus(pet, 100);
     if (state.hiddenByAvoidance || !state.hiddenManual || state.hideMinutesLeft != 2) return false;

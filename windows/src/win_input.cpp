@@ -27,18 +27,18 @@ LRESULT CALLBACK panelProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_LBUTTONDOWN: {
         if (!app->pet.interactive() || app->pet.passThrough()) return 0;
         app->pet.grab(app->host.cursor());
-        app->pet.pendingClicks = msg == WM_LBUTTONDBLCLK ? 2 : 1;
+        app->pet.interaction.pendingClicks = msg == WM_LBUTTONDBLCLK ? 2 : 1;
         SetCapture(hwnd);
         return 0;
     }
     case WM_MOUSEMOVE:
-        if (app->pet.held) {
+        if (app->pet.interaction.held) {
             app->pet.drag(app->host.cursor());
         }
         return 0;
     case WM_LBUTTONUP: {
         ReleaseCapture();
-        app->pet.release(app->pet.pendingClicks, app->host.cursor());
+        app->pet.release(app->pet.interaction.pendingClicks, app->host.cursor());
         return 0;
     }
     case WM_RBUTTONUP: showMenu(*app, hwnd); return 0;

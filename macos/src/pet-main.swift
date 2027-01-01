@@ -169,17 +169,20 @@ final class Companion3D: NSObject, NSApplicationDelegate {
         }
     }
 
-    var singleTap: Timer?
-
-    var pendingTap: PetTouch?
-    var tapAnchor: CGPoint?
-    var tapSeatID: CGWindowID?
-    var tapDeadline = 0.0
-    var tapActionID: String?
-    var interruptTapOnRelease: String?
+    struct TapState {
+        var timer: Timer?
+        var zone: PetTouch?
+        var anchor: CGPoint?
+        var seatID: CGWindowID?
+        var deadline = 0.0
+        var actionID: String?
+        var interruptOnRelease: String?
+        var dialogue = ""
+    }
+    var tapState = TapState()
+    // The stretch guard survives cancellation of a pending single click.
     var stretchGuardUntil = 0.0
     var grabbedDialogue = ""
-    var pendingDialogue = ""
 
     var tapRepeat = TapRepeat()
 
@@ -574,12 +577,6 @@ final class Companion3D: NSObject, NSApplicationDelegate {
         syncMenu()
     }
 
-    // MARK: - Gentle Local-Only Reminders
-
-    // Only the completed display scan can release a held reminder. Never consume
-
-    // one while the previous foreground app is still being replaced.
-
     @objc func toggleFreeRoamDesktop() {
         freeRoamDesktop.toggle()
         DesktopFlag.freeRoamDesktop.save(freeRoamDesktop, to: PetRuntime.defaults)
@@ -634,41 +631,37 @@ final class Companion3D: NSObject, NSApplicationDelegate {
     @objc func doze() { triggerAction("drowsy") }
 
 
-    // Motion & State Machine
-
-    // Drag & Gravity
-
     var inDescent: Bool { state.inDescent }
-
-    // Window-Ledge Perch Tracking
 
     func playbackID(_ id: String) -> String {
         ClipID(id).playback(hasRightGait: pack.hasRightGait, facingLeft: facingLeft).rawValue
     }
-
-    // Game & Fullscreen Avoidance
 
     var bodyScale: CGFloat {
         let cm = pack.bodyScale.heightCm
         return CGFloat(widthPt)/144 * (cm > 0 ? cm/140 : 1)
     }
     var soleXFrac: CGFloat {
-        pack.bodyScale.heightCm > 0 ? CGFloat(pack.bodyScale.soleX)/CGFloat(pack.manifest.frameWidth) : 0.5
+        guard pack.bodyScale.heightCm > 0, pack.manifest.frameWidth > 0 else { return 0.5 }
+        return CGFloat(pack.bodyScale.soleX) / CGFloat(pack.manifest.frameWidth)
     }
     var anatomyWidth: CGFloat { pack.bodyScale.heightCm > 0 ? 144 * bodyScale : panelSize.width }
     var anatomyHeight: CGFloat { pack.bodyScale.heightCm > 0 ? 156 * bodyScale : panelSize.height }
-    var headXFrac: CGFloat { pack.bodyScale.heightCm > 0 ? CGFloat(pack.bodyScale.crownX)/CGFloat(pack.manifest.frameWidth) : 0.5 }
-    var headYFrac: CGFloat { pack.bodyScale.heightCm > 0 ? 1-CGFloat(pack.bodyScale.crownY)/CGFloat(pack.manifest.frameHeight) : 0.87 }
+    var headXFrac: CGFloat {
+        guard pack.bodyScale.heightCm > 0, pack.manifest.frameWidth > 0 else { return 0.5 }
+        return CGFloat(pack.bodyScale.crownX) / CGFloat(pack.manifest.frameWidth)
+    }
+    var headYFrac: CGFloat {
+        guard pack.bodyScale.heightCm > 0, pack.manifest.frameHeight > 0 else { return 0.87 }
+        return 1 - CGFloat(pack.bodyScale.crownY) / CGFloat(pack.manifest.frameHeight)
+    }
     var panelSize: NSSize { PetSizes.size(widthPt) }
 
     var sitPoint: CGPoint {
-        CGPoint(
-            x: position.x + panel.frame.width * CGFloat(pack.manifest.sitXFrac),
-            y: position.y + panel.frame.height * CGFloat(pack.manifest.seatYFrac)
-        )
+        let size = panel?.frame.size ?? panelSize
+        return CGPoint(x: position.x + size.width * CGFloat(pack.manifest.sitXFrac),
+                       y: position.y + size.height * CGFloat(pack.manifest.seatYFrac))
     }
-
-    // Optional session-only constraint. Never fall back to the main display.
 
     // MARK: - Lifecycle
 
@@ -685,6 +678,12 @@ final class Companion3D: NSObject, NSApplicationDelegate {
         if recoveryPending { handleRelaunchRecovery() }
     }
 
+    private var avoidanceReason: String {
+        if foregroundRule == .rest { return "\(ruleName ?? "App") 的避開所在螢幕規則" }
+        let reason = desktopMonitor.protectionReason
+        return reason.isEmpty ? "遊戲或全螢幕自動避讓" : reason + "自動避讓"
+    }
+
     func currentRecoveryState() -> Safety.RecoveryState {
         var state = Safety.RecoveryState()
         state.hidden = !status.interactive
@@ -698,12 +697,10 @@ final class Companion3D: NSObject, NSApplicationDelegate {
             state.hideReason = end == .distantFuture ? "手動收起中" : "計時收起中"
         } else if foregroundRule == .hide { state.hideReason = "\(ruleName ?? "App") 規則要求隱藏" }
         else if shielded == true {
-            let reason = foregroundRule == .rest ? "\(ruleName ?? "App") 的避開所在螢幕規則" : (desktopMonitor.protectionReason.isEmpty ? "遊戲或全螢幕自動避讓" : desktopMonitor.protectionReason + "自動避讓")
-            state.hideReason = "\(reason)生效，結束後會自動恢復。可到設定 → 桌面查看規則"
+            state.hideReason = "\(avoidanceReason)生效，結束後會自動恢復。可到設定 → 桌面查看規則"
         }
         else if refuge != nil {
-            let reason = foregroundRule == .rest ? "\(ruleName ?? "App") 的避開所在螢幕規則" : (desktopMonitor.protectionReason.isEmpty ? "遊戲或全螢幕自動避讓" : desktopMonitor.protectionReason + "自動避讓")
-            state.hideReason = "\(reason)生效，已移到安全螢幕休息。暫停互動直到避讓解除。可到設定 → 桌面查看規則"
+            state.hideReason = "\(avoidanceReason)生效，已移到安全螢幕休息。暫停互動直到避讓解除。可到設定 → 桌面查看規則"
         }
         var reasons = [String]()
         if manualPassThrough { reasons.append(launchPassThrough ? "本次啟動穿透" : "手動持續穿透") }
@@ -744,19 +741,16 @@ final class Companion3D: NSObject, NSApplicationDelegate {
         let alert = NSAlert()
         alert.messageText = "桌寵 · 恢復控制"
         alert.informativeText = summary
-        let reveal = alert.addButton(withTitle: "顯示角色")
-        let restore = alert.addButton(withTitle: "恢復互動")
-        alert.addButton(withTitle: "查看生效規則")
-        alert.addButton(withTitle: "結束")
-        let close = alert.addButton(withTitle: "關閉")
-        reveal.isEnabled = Safety.canRevealCharacter(state)
-        restore.isEnabled = Safety.canRestoreInteraction(state)
-        close.keyEquivalent = "\u{1b}"
-        let response = alert.runModal()
-        if response == .alertFirstButtonReturn { recoverShowCharacter() }
-        else if response == .alertSecondButtonReturn { recoverInteraction() }
-        else if response == .alertThirdButtonReturn { showActiveRules() }
-        else if response.rawValue == NSApplication.ModalResponse.alertThirdButtonReturn.rawValue + 1 { quitApp() }
+        let actions: [(title: String, enabled: Bool, run: () -> Void)] = [
+            ("顯示角色", Safety.canRevealCharacter(state), recoverShowCharacter),
+            ("恢復互動", Safety.canRestoreInteraction(state), recoverInteraction),
+            ("查看生效規則", true, showActiveRules),
+            ("結束", true, quitApp)
+        ]
+        for action in actions { alert.addButton(withTitle: action.title).isEnabled = action.enabled }
+        alert.addButton(withTitle: "關閉").keyEquivalent = "\u{1b}"
+        let index = alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+        if actions.indices.contains(index) { actions[index].run() }
     }
 
     @objc func recoverShowCharacter() {
@@ -845,7 +839,7 @@ final class Companion3D: NSObject, NSApplicationDelegate {
 
     func respond(_ glyph: String, _ color: NSColor) {
         guard emotesEnabled, !quiet, !passThrough, status.interactive else { return }
-        view.emote = EmoteParticle(text:glyph, color:color, startXFrac:0.78, startYFrac:0.62, driftX:3)
+        view.emote = EmoteParticle(text:glyph, color:color, startXFrac:0.78, startYFrac:0.62, driftX: reduceMotionEnabled ? 0 : 3)
     }
 
     // Temporary pass-through never writes the user's permanent setting.

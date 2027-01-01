@@ -42,8 +42,8 @@ std::string Companion::dialogueFilePath() const {
 }
 
 void Companion::applyPackDialogue() {
-    singleTapUntil = 0;
-    tapRepeat.reset();
+    interaction.singleTapUntil = 0;
+    interaction.tapRepeat.reset();
     dialogue = Rules::Dialogue{};
     dialogue.speech = pack.speech;
     dialogue.useBuiltin = currentPackId == "dereqina";
@@ -217,41 +217,27 @@ void Companion::pollPack() {
 void Companion::activatePack(PetPack& next, std::string path, std::string id, std::string extras) {
     packLoader.invalidate();
     packProgress.clear();
-    shown.reset();
-    prevShown.reset();
-    releaseBridge.reset();
-    releaseBridgeClip.reset();
-    releasePose={};
+    renderState = {};
+    interaction = {};
     queuedAction.reset();
     visit.reset(); seat.reset(); seatApproach.reset(); walkGoal.reset(); deferredWalk.reset();
     drop.reset(); hop.reset(); stayOnSill = false;
     preview.reset(); sillGuide.reset(); insideShelf = false;
-    grabSpeech.end(); midWalkPaused = false;
-    held.reset(); dragged = false; pendingClicks = 0; emoteGlyph.clear();
+    midWalkPaused = false;
+    emoteGlyph.clear();
     squash = LandingSquash{};
-    dragMotion = DragMotion{};
     sway = DragSway{};
-    facingLeft = shownFlip = prevFlip = false;
-    shownIndex = prevIndex = frameIndex = phaseOffset = 0;
+    facingLeft = false;
+    frameIndex = phaseOffset = 0;
     state = PetState::Idle;
     activeClipID = "idle";
-    clipTime = liftTime = lastGrabUpdate = stretchGuardUntil = 0;
-    crossfade = crossfadeElapsed = 1;
+    clipTime = stretchGuardUntil = 0;
     walkCycles = 0;
     walkSpeed = walkElapsed = walkSpan = gaitClipTime = 0;
     trackedWindow = {}; invalidSeatSince = -1;
     life = BehaviorScheduler{}; curiosity = Curiosity{}; glance = GlanceWatch{};
-    strokes = HeadStroke{}; petting = PettingDetector{}; pettingDwell = 0;
-    lastUserCursor.reset(); lastCursorSpeed = 0;
     gazeGate = GazeHysteresis{};
     social.gazeX = social.gazeY = social.watching = 0;
-    grabMayStroke = grabMoved = secondAtAnchor = false;
-    grabStrokeReply.reset(); tapActionID.clear(); tapSeatID.reset();
-    grabbedDialogue = "coat"; grabbedZone = PetTouch::Coat;
-    windGate = HeldVariantGate{};
-    motion = FollowThrough{};
-    dragTilt = 0;
-    lastDrawnIndex = -1;
     pack.adopt(next);
     packDir = std::move(path);
     packGait = Gait::resolve(pack, packDir == builtinPackDir);

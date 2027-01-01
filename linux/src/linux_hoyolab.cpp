@@ -41,7 +41,7 @@ void onHoYoLABServerChanged(GtkComboBox*, gpointer data) {
 void unlinkHoYoLABFromUI(LinuxApp* app) {
     if (!app->pet.unlinkHoYoLAB()) {
         GtkWidget* err = gtk_message_dialog_new(app->settingsWindow ? GTK_WINDOW(app->settingsWindow) : nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_OK,
-            "%s", app->pet.hoyolabError.empty() ? "無法解除 HoYoLAB 連動。" : app->pet.hoyolabError.c_str());
+            "%s", app->pet.hoyolab.error.empty() ? "無法解除 HoYoLAB 連動。" : app->pet.hoyolab.error.c_str());
         gtk_dialog_run(GTK_DIALOG(err));
         gtk_widget_destroy(err);
         return;
@@ -53,7 +53,7 @@ void unlinkHoYoLABFromUI(LinuxApp* app) {
 }
 
 void promptHoYoLAB(LinuxApp* app) {
-    GtkWidget* dlg = gtk_dialog_new_with_buttons(app->pet.hoyolabLinked ? "HoYoLAB 絕區零帳號連動" : "連動 HoYoLAB 即時電量",
+    GtkWidget* dlg = gtk_dialog_new_with_buttons(app->pet.hoyolab.linked ? "HoYoLAB 絕區零帳號連動" : "連動 HoYoLAB 即時電量",
                                                  app->settingsWindow ? GTK_WINDOW(app->settingsWindow) : nullptr, GTK_DIALOG_MODAL,
                                                  "驗證並連動", GTK_RESPONSE_ACCEPT, "取消", GTK_RESPONSE_CANCEL, nullptr);
     gtk_window_set_default_size(GTK_WINDOW(dlg), 440, 280);
@@ -68,7 +68,7 @@ void promptHoYoLAB(LinuxApp* app) {
     gtk_grid_set_column_spacing(GTK_GRID(grid), 8);
     GtkWidget* uid = gtk_entry_new();
     gtk_entry_set_placeholder_text(GTK_ENTRY(uid), "遊戲內 UID，例如 15xxxxxxxx");
-    if (!app->pet.hoyolabRole.empty()) gtk_entry_set_text(GTK_ENTRY(uid), app->pet.hoyolabRole.c_str());
+    if (!app->pet.hoyolab.role.empty()) gtk_entry_set_text(GTK_ENTRY(uid), app->pet.hoyolab.role.c_str());
     GtkWidget* server = gtk_combo_box_text_new();
     for (auto& s : kZZZServers)
         gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(server), s.code, zzzServerMenuTitle(s.code).c_str());
@@ -87,11 +87,11 @@ void promptHoYoLAB(LinuxApp* app) {
     gtk_grid_attach(GTK_GRID(grid), gtk_label_new("ltoken_v2"), 0, 3, 1, 1);
     gtk_grid_attach(GTK_GRID(grid), ltoken, 1, 3, 1, 1);
     gtk_box_pack_start(GTK_BOX(box), grid, FALSE, FALSE, 4);
-    GtkWidget* status = gtk_label_new(app->pet.hoyolabLinked ? ("目前 UID " + app->pet.maskedRole()).c_str() : " ");
+    GtkWidget* status = gtk_label_new(app->pet.hoyolab.linked ? ("目前 UID " + app->pet.maskedRole()).c_str() : " ");
     gtk_label_set_line_wrap(GTK_LABEL(status), TRUE);
     gtk_label_set_xalign(GTK_LABEL(status), 0);
     gtk_box_pack_start(GTK_BOX(box), status, FALSE, FALSE, 4);
-    HoYoLABForm form{app, uid, server, app->pet.hoyolabLinked, true};
+    HoYoLABForm form{app, uid, server, app->pet.hoyolab.linked, true};
     hoyolabSelectServer(&form, zzzSavedServer(app->pet.hoyolabServer));
     form.filling = false;
     g_signal_connect(uid, "changed", G_CALLBACK(onHoYoLABUidChanged), &form);

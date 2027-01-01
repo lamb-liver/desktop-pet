@@ -2,15 +2,19 @@
 #include "product.hpp"
 #include <algorithm>
 #include <cmath>
-#include <cstring>
+
+static constexpr std::array<double, 4> releaseKnots{0.21, 0.42, 0.63, 0.83};
 
 static uint8_t sat(int v) { return uint8_t(std::max(0, std::min(255, v))); }
 static double clamp01(double v) { return std::max(0.0, std::min(1.0, v)); }
 
 void Canvas::resize(int width, int height) {
+    width = std::max(0, width);
+    height = std::max(0, height);
     if (w == width && h == height && px.size() == size_t(w) * size_t(h) * 4) return;
-    w = width; h = height;
-    px.assign(size_t(w) * h * 4, 0);
+    px.assign(size_t(width) * height * 4, 0);
+    w = width;
+    h = height;
 }
 void Canvas::clear() { std::fill(px.begin(), px.end(), 0); }
 
@@ -68,6 +72,31 @@ void Canvas::fillEllipse(double cx, double cy, double rx, double ry, uint8_t r, 
     }
 }
 
+void Canvas::blitCanvas(const Canvas& src, int dstX, int dstY, uint8_t alpha) {
+    if (!alpha || src.px.empty() || px.empty()) return;
+    // Clip before computing destination coordinates, including negative offsets.
+    const int x0 = int(std::clamp<int64_t>(-int64_t(dstX), 0, src.w));
+    const int y0 = int(std::clamp<int64_t>(-int64_t(dstY), 0, src.h));
+    const int x1 = int(std::min<int64_t>(src.w, int64_t(w) - dstX));
+    const int y1 = int(std::min<int64_t>(src.h, int64_t(h) - dstY));
+    for (int y = y0; y < y1; ++y) for (int x = x0; x < x1; ++x) {
+        const auto* p = src.px.data() + (size_t(y) * src.w + x) * 4;
+        // Preserve the battery overlay's channel order and coverage rounding.
+        if (p[3]) blendPixel(dstX + x, dstY + y, p[2], p[1], p[0], uint8_t(p[3] * alpha / 255));
+    }
+}
+
+// Both sampling loops already restrict x and y to the destination canvas.
+static inline void compositePixel(Canvas& canvas, int x, int y, uint8_t r, uint8_t g,
+                                  uint8_t b, uint8_t a, bool plusLighter) {
+    if (!plusLighter) return canvas.blendPixel(x, y, r, g, b, a);
+    auto* d = canvas.px.data() + (size_t(y) * canvas.w + x) * 4;
+    d[0] = sat(d[0] + b * a / 255);
+    d[1] = sat(d[1] + g * a / 255);
+    d[2] = sat(d[2] + r * a / 255);
+    d[3] = sat(d[3] + a);
+}
+
 void Canvas::blitScaled(const RgbaImage& img, bool flipX, double alpha, bool plusLighter) {
     if (img.w <= 0 || img.h <= 0 || w <= 0 || h <= 0) return;
     // Every row uses the same horizontal weights. Keep the original operation
@@ -99,13 +128,7 @@ void Canvas::blitScaled(const RgbaImage& img, bool flipX, double alpha, bool plu
             uint8_t a = sat(int(channel(3) * alpha));
             if (!a) continue;
             uint8_t r = sat(int(channel(0))), g = sat(int(channel(1))), b = sat(int(channel(2)));
-            if (plusLighter) {
-                uint8_t* d = px.data() + (size_t(y) * w + x) * 4;
-                d[0] = sat(d[0] + b * a / 255);
-                d[1] = sat(d[1] + g * a / 255);
-                d[2] = sat(d[2] + r * a / 255);
-                d[3] = sat(d[3] + a);
-            } else blendPixel(x, y, r, g, b, a);
+            compositePixel(*this, x, y, r, g, b, a, plusLighter);
         }
     }
 }
@@ -119,11 +142,10 @@ double ReleasePoseOffset::strength(double elapsed) {
 
 void ReleasePoseOffset::inverse(double& x, double& yUp, double weight) const {
     if (!enabled || weight <= 0) return;
-    constexpr double knots[] = {0.21, 0.42, 0.63, 0.83};
     const double y = 1 - yUp;
     size_t k = 0;
-    while (k < 2 && y > knots[k + 1]) ++k;
-    double t = clamp01((y - knots[k]) / (knots[k + 1] - knots[k]));
+    while (k + 2 < releaseKnots.size() && y > releaseKnots[k + 1]) ++k;
+    double t = clamp01((y - releaseKnots[k]) / (releaseKnots[k + 1] - releaseKnots[k]));
     x -= weight * (bands[k].x + t * (bands[k+1].x - bands[k].x));
     yUp += weight * (bands[k].y + t * (bands[k+1].y - bands[k].y));
 }
@@ -140,7 +162,6 @@ ReleasePoseOffset fitReleasePose(const RgbaImage& outgoing, const std::vector<Rg
     a.resize(w,h); b.resize(w,h);
     a.blitScaled(outgoing, false, 1, false);
     b.blitScaled(incoming, false, 1, false);
-    constexpr double knots[] = {0.21, 0.42, 0.63, 0.83};
     auto pixel = [](const Canvas& c, int x, int y, int ch) {
         if (x < 0 || x >= c.w || y < 0 || y >= c.h) return 0;
         return int(c.px[(size_t(y)*c.w+x)*4+ch]);
@@ -155,8 +176,8 @@ ReleasePoseOffset fitReleasePose(const RgbaImage& outgoing, const std::vector<Rg
         }
         return score / (255 * std::max(1,n));
     };
-    for (int k=0; k<4; ++k) {
-        int lo = std::max(0,int((knots[k]-.115)*h)), hi = std::min(h,int((knots[k]+.115)*h));
+    for (size_t k = 0; k < releaseKnots.size(); ++k) {
+        int lo = std::max(0,int((releaseKnots[k]-.115)*h)), hi = std::min(h,int((releaseKnots[k]+.115)*h));
         double best = diff(a,b,0,0,lo,hi,2);
         int bx=0,by=0;
         auto probe = [&](int dx,int dy) {
@@ -259,13 +280,7 @@ void Canvas::blitSprite(const RgbaImage& img, bool flipX, double alpha, bool plu
             uint8_t a = sat(int(ch[3] * alpha));
             if (!a) continue;
             uint8_t r = sat(int(ch[0])), g = sat(int(ch[1])), b = sat(int(ch[2]));
-            if (plusLighter) {
-                uint8_t* d = px.data() + (size_t(y) * w + x) * 4;
-                d[0] = sat(d[0] + b * a / 255);
-                d[1] = sat(d[1] + g * a / 255);
-                d[2] = sat(d[2] + r * a / 255);
-                d[3] = sat(d[3] + a);
-            } else blendPixel(x, y, r, g, b, a);
+            compositePixel(*this, x, y, r, g, b, a, plusLighter);
         }
     }
 }
@@ -323,7 +338,6 @@ static void drawGlyphMark(Canvas& c, const std::string& g, int cx, int cy, int s
         line(cx, cy - s / 2, cx, cy + 1);
         c.fillEllipse(cx, cy + s / 3, 1.6, 1.6, r, gg, b, 255);
     } else if (g == "question" || g == "?") {
-        c.fillEllipse(cx, cy - 2, s * 0.28, s * 0.22, r, gg, b, 0);
         line(cx - 3, cy - 3, cx + 3, cy - 4);
         line(cx + 3, cy - 4, cx, cy + 1);
         c.fillEllipse(cx, cy + s / 3, 1.6, 1.6, r, gg, b, 255);
@@ -340,10 +354,11 @@ static void drawGlyphMark(Canvas& c, const std::string& g, int cx, int cy, int s
     } else if (g == "close" || g == "×") {
         line(cx - 5, cy - 5, cx + 5, cy + 5);
         line(cx + 5, cy - 5, cx - 5, cy + 5);
-    } else if (g == "pass") {
+    } else if (g == "pass" || g == "passoff") {
         line(cx - 4, cy - 6, cx - 4, cy + 5);
         line(cx - 4, cy + 5, cx + 1, cy + 1);
         line(cx + 1, cy + 1, cx + 4, cy + 6);
+        if (g == "passoff") line(cx - 6, cy + 6, cx + 6, cy - 6);
     } else if (g == "hide") {
         line(cx - 6, cy, cx + 6, cy);
         line(cx - 3, cy + 4, cx + 3, cy + 4);
@@ -390,10 +405,7 @@ void drawEmoteBadge(Canvas& c, const std::string& glyph, double age, double dura
     if (glyph == "battery" || glyph == "⚡️") {
         Canvas tmp; tmp.resize(int(side * 0.62), int(side * 0.62));
         drawBatteryIcon(tmp, batteryFrac);
-        for (int y = 0; y < tmp.h; y++) for (int x = 0; x < tmp.w; x++) {
-            uint8_t* p = tmp.px.data() + (y * tmp.w + x) * 4;
-            if (p[3]) c.blendPixel(int(cx - tmp.w / 2 + x), int(cy - tmp.h / 2 + y), p[2], p[1], p[0], sat(p[3] * a / 255));
-        }
+        c.blitCanvas(tmp, int(cx - tmp.w / 2), int(cy - tmp.h / 2), a);
     } else {
         uint8_t ar = 0xC6, ag = 0xF6, ab = 0x00;
         if (glyph == "♥" || glyph == "heart") { ar = 255; ag = 107; ab = 158; }
@@ -422,10 +434,7 @@ void drawHintPill(Canvas& c, const std::string& text, bool battery, double batte
     if (battery) {
         Canvas tmp; tmp.resize(18, 18);
         drawBatteryIcon(tmp, batteryFrac);
-        for (int y = 0; y < tmp.h; y++) for (int x = 0; x < tmp.w; x++) {
-            uint8_t* p = tmp.px.data() + (y * tmp.w + x) * 4;
-            if (p[3]) c.blendPixel(8 + x, (c.h - 18) / 2 + y, p[2], p[1], p[0], p[3]);
-        }
+        c.blitCanvas(tmp, 8, (c.h - tmp.h) / 2);
     }
     (void)text;
 }
@@ -447,7 +456,6 @@ void drawTrayIcon(Canvas& c, int indicator) {
         uint8_t r = 255, g = 158, b = 38;
         if (indicator == 2) { r = 0xC6; g = 0xF6; b = 0x00; }
         if (indicator == 3) { r = 0x9E; g = 0xF0; b = 0x1A; }
-        c.fillEllipse(15.2, 4.2, 3.2, 3.2, 0, 0, 0, 0);
         // punch hole then dot
         for (int y = 0; y < c.h; y++) for (int x = 12; x < c.w; x++) {
             double d = std::hypot(x + 0.5 - 15.8, y + 0.5 - 3.6);

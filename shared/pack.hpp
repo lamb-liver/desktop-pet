@@ -34,7 +34,7 @@ struct PackManifest {
     PetExtent extent(int pt, double dpi = 1) const {
         return petExtent(body, frameWidth, frameHeight, pt, dpi);
     }
-    double soleXFrac() const { return body.heightCm > 0 ? body.soleX/frameWidth : .5; }
+    double soleXFrac() const { return body.heightCm > 0 && frameWidth > 0 ? body.soleX/frameWidth : .5; }
     std::string schema, label, physicsMode;
     double fps = 15;
     int canonicalPt = 144;
@@ -133,6 +133,17 @@ public:
     };
 
 private:
+    void resetForLoad(const std::string& packDir);
+    bool loadCharacterMetadata(std::string& characterText, bool& calibrated);
+    void loadDialogue();
+    bool loadBaseClips(size_t manifestBytes);
+    bool loadExtras(const std::string& extrasDir, const std::vector<uint8_t>& manBytes,
+                    std::string& extraManifestText);
+    void loadCalibrations(const std::string& text, const std::string& extraManifestText,
+                          const std::string& characterText);
+    bool prepareIdle(bool calibrated);
+    void warn(const std::string& note);
+
     std::map<std::string, std::shared_ptr<const Snapshot>> snapshots;
     std::deque<std::string> pending;
     std::string decoding;

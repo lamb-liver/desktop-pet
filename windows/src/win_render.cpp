@@ -132,7 +132,7 @@ void WinApp::syncAnimationTimer() {
     }
     // Never advance a motion by the time spent hidden. The activity timer retries on failure.
     pet.previousTime = host.uptime();
-    pet.lastDrawnIndex = -1;
+    pet.renderState.lastDrawnIndex = -1;
     render.panelStamp.reset();
     animationTimer = SetTimer(trayWnd, animationId, 33, nullptr) != 0;
 }

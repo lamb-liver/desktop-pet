@@ -11,8 +11,8 @@
 #include <utility>
 
 void Companion::togglePass() {
-    singleTapUntil = 0;
-    tapRepeat.reset();
+    interaction.singleTapUntil = 0;
+    interaction.tapRepeat.reset();
     if (temporaryUntil) temporaryUntil.reset();
     else lockClickThrough = !lockClickThrough;
     savePrefs();
@@ -40,7 +40,7 @@ void Companion::setMode(CompanionMode m) {
 }
 
 bool Companion::sizeBusy() const {
-    return held.has_value() || hop.has_value() || drop.has_value() || walking() ||
+    return interaction.held.has_value() || hop.has_value() || drop.has_value() || walking() ||
            state == PetState::SitDown || state == PetState::Rising || refuge.has_value() ||
            !interactive();
 }
@@ -128,7 +128,7 @@ void Companion::resetToDefaults() {
     passHotkey = {};
     hideHotkey = {};
     reminders.clear();
-    syncReminder();
+    reconcileReminderRefresh();
     setWidth(144);
 }
 

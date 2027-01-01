@@ -15,14 +15,14 @@ std::string encodeCredentials(const std::string& role, const std::string& server
 
 bool readCredentials(Companion& pet, std::string& uid, std::string& token) {
     auto* host = pet.host;
-    if (!pet.hoyolabBundledCredentials)
+    if (!pet.hoyolab.bundledCredentials)
         return host->secretRead("ltuid_v2", uid) && host->secretRead("ltoken_v2", token);
     std::string raw;
     if (!host->secretRead(credentialBundle, raw)) return false;
     try {
         auto j = parseJson(raw);
         // Never send credentials belonging to a different saved account.
-        if (j.str("role") != pet.hoyolabRole || j.str("server") != pet.hoyolabServer) return false;
+        if (j.str("role") != pet.hoyolab.role || j.str("server") != pet.hoyolabServer) return false;
         uid = j.str("uid");
         token = j.str("token");
         return !uid.empty() && !token.empty();
@@ -51,17 +51,17 @@ bool Companion::linkHoYoLAB(const std::string& role, const std::string& server, 
             } else {
                 ++hoyolabEpoch;
                 host->cancelNoteRefresh();
-                fetching = false;
-                hoyolabLinked = true;
-                hoyolabBundledCredentials = true;
-                hoyolabRole = role;
+                hoyolab.fetching = false;
+                hoyolab.linked = true;
+                hoyolab.bundledCredentials = true;
+                hoyolab.role = role;
                 hoyolabServer = selectedServer;
-                hoyolabError.clear();
-                energyOffline = energyAuthExpired = false;
+                hoyolab.error.clear();
+                hoyolab.offline = hoyolab.authExpired = false;
                 const double fetchedAt = host->unixNow();
-                nextPoll = fetchedAt + 600;
-                energy = EnergySnapshot{role, selectedServer, note.current, note.max, note.restore, fetchedAt};
-                energyAnnouncedFull = false;
+                hoyolab.nextPoll = fetchedAt + 600;
+                hoyolab.energy = EnergySnapshot{role, selectedServer, note.current, note.max, note.restore, fetchedAt};
+                hoyolab.announcedFull = false;
                 savePrefs();
                 // Migration: the new record replaces the two old entries in one
                 // vault write. Old clients can still relink using their own forms.
@@ -76,7 +76,7 @@ bool Companion::linkHoYoLAB(const std::string& role, const std::string& server, 
     return true;
 }
 
-std::string Companion::maskedRole() const { return Safety::maskUID(hoyolabRole); }
+std::string Companion::maskedRole() const { return Safety::maskUID(hoyolab.role); }
 
 void Companion::cancelHoYoLABLink() {
     ++hoyolabLinkEpoch;
@@ -89,13 +89,8 @@ bool Companion::unlinkHoYoLAB() {
     hoyolabEpoch += 1;
     cancelHoYoLABLink();
     if (host) host->cancelNoteRefresh();
-    hoyolabBundledCredentials = false;
-    fetching = false;
-    nextPoll = 0;
-    hoyolabLinked = false;
-    hoyolabRole.clear();
-    energy.reset();
-    hoyolabError.clear();
+    // Retain both request epochs so late callbacks cannot revive this account.
+    hoyolab = {};
     std::string deletionError;
     bool allDeleted = true;
     for (const char* key : {"ltuid_v2", "ltoken_v2", credentialBundle}) {
@@ -110,70 +105,76 @@ bool Companion::unlinkHoYoLAB() {
     prefs.remove("pet.hoyolab.snapshot.v2");
     savePrefs();
     if (!allDeleted) {
-        hoyolabError = deletionError.empty() ? "無法刪除登入憑證，請稍後再試。" : deletionError;
-        hoyolabLinkStatus = hoyolabError;
+        hoyolab.error = deletionError.empty() ? "無法刪除登入憑證，請稍後再試。" : deletionError;
+        hoyolabLinkStatus = hoyolab.error;
         return false;
     }
     return true;
 }
 
 void Companion::refreshHoYoLAB(bool force) {
-    if (!hoyolabLinked || fetching) return;
-    double now = host->unixNow();
-    if (!force && now < nextPoll) return;
-    nextPoll = now + 600;
+    if (host) refreshHoYoLABAt(force, host->unixNow());
+}
+
+void Companion::refreshHoYoLABAt(bool force, double now) {
+    if (!hoyolab.linked || hoyolab.fetching) return;
+    if (!force && now < hoyolab.nextPoll) return;
+    hoyolab.nextPoll = now + 600;
     std::string uid, token;
     if (!readCredentials(*this, uid, token)) {
-        energyAuthExpired = true;
-        energyOffline = false;
-        hoyolabError = "找不到有效的登入憑證，請重新連動 HoYoLAB。";
+        hoyolab.authExpired = true;
+        hoyolab.offline = false;
+        hoyolab.error = "找不到有效的登入憑證，請重新連動 HoYoLAB。";
         return;
     }
-    fetching = true;
+    hoyolab.fetching = true;
     int ticket = hoyolabEpoch;
-    host->httpGetNote(hoyolabRole, hoyolabServer, uid, token, [this, ticket](bool ok, ZZZNote note, std::string err) {
-        if (Safety::staleHoYoLABResponse(ticket, hoyolabEpoch, hoyolabLinked)) return;
-        fetching = false;
+    host->httpGetNote(hoyolab.role, hoyolabServer, uid, token, [this, ticket](bool ok, ZZZNote note, std::string err) {
+        if (Safety::staleHoYoLABResponse(ticket, hoyolabEpoch, hoyolab.linked)) return;
+        hoyolab.fetching = false;
         if (!ok) {
-            hoyolabError = err;
-            energyAuthExpired = err.find("登入") != std::string::npos || err.find("憑證") != std::string::npos;
-            energyOffline = !energyAuthExpired;
+            hoyolab.error = err;
+            hoyolab.authExpired = err.find("登入") != std::string::npos || err.find("憑證") != std::string::npos;
+            hoyolab.offline = !hoyolab.authExpired;
             return;
         }
-        hoyolabError.clear();
-        energyOffline = false;
-        energyAuthExpired = false;
+        hoyolab.error.clear();
+        hoyolab.offline = false;
+        hoyolab.authExpired = false;
         EnergySnapshot snap;
-        snap.role = hoyolabRole;
+        snap.role = hoyolab.role;
         snap.server = hoyolabServer;
         snap.current = note.current;
         snap.max = note.max;
         snap.restore = note.restore;
         snap.fetchedAt = host->unixNow();
-        energy = snap;
+        hoyolab.energy = snap;
         savePrefs();
     });
 }
 
 Polish::EnergyFreshness Companion::energyFreshness() const {
-    double now = host ? host->unixNow() : 0;
-    return Polish::classifyFreshness(hoyolabLinked, fetching, energy.has_value(), energyAuthExpired,
-                                     energyOffline, energy ? energy->fetchedAt : 0, now);
+    return energyFreshnessAt(host ? host->unixNow() : 0);
+}
+
+Polish::EnergyFreshness Companion::energyFreshnessAt(double now) const {
+    return Polish::classifyFreshness(hoyolab.linked, hoyolab.fetching, hoyolab.energy.has_value(), hoyolab.authExpired,
+                                     hoyolab.offline, hoyolab.energy ? hoyolab.energy->fetchedAt : 0, now);
 }
 
 std::string Companion::energyFreshnessLine() const {
-    return Polish::freshnessText(energyFreshness(), energy ? energy->fetchedAt : 0);
+    return Polish::freshnessText(energyFreshness(), hoyolab.energy ? hoyolab.energy->fetchedAt : 0);
 }
 
 std::string Companion::hoyolabStatus(bool compact) const {
-    if (!hoyolabLinked) return "尚未連動 HoYoLAB";
-    if (!energy) return hoyolabError.empty() ? "正在讀取 HoYoLAB…" : hoyolabError;
-    auto live = energy->live(host ? host->unixNow() : energy->fetchedAt);
+    if (!hoyolab.linked) return "尚未連動 HoYoLAB";
+    if (!hoyolab.energy) return hoyolab.error.empty() ? "正在讀取 HoYoLAB…" : hoyolab.error;
+    auto live = hoyolab.energy->live(host ? host->unixNow() : hoyolab.energy->fetchedAt);
     batteryFrac = double(live.current) / std::max(1, live.max);
     std::ostringstream o;
     o << "電量 " << live.current << "/" << live.max;
     auto freshness = energyFreshness();
-    if (Polish::mayAnnounceFull(*energy, host->unixNow(), freshness, false))
+    if (Polish::mayAnnounceFull(*hoyolab.energy, host->unixNow(), freshness, false))
         o << " · 已回滿";
     else if (live.current >= live.max) o << " · 推算已滿，待同步確認";
     else if (!live.secondsToFull) o << " · 回滿時間未知";

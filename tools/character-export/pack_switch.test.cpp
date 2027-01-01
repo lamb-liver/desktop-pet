@@ -18,7 +18,7 @@ int main(int argc,char** argv) {
         auto key=app.dialoguePreferenceKey();
         if (key==previous || app.dialogue.speech.oncePerPhase!=(index==4) ||
             app.dialogue.useBuiltin!=(index==1) || !app.dialogue.custom.empty() ||
-            app.grabSpeech.active || app.dialogue.memory.recent("previous")) return 4;
+            app.interaction.grabSpeech.active || app.dialogue.memory.recent("previous")) return 4;
         bool first=prefs.insert(key).second;
         if (!first && app.prefs.str(key+".probe")!=std::to_string(index)) return 5;
         app.prefs.setStr(key+".probe",std::to_string(index));
@@ -27,7 +27,7 @@ int main(int argc,char** argv) {
         app.dialogue.custom="head|*|override\n";
         if (app.dialogue.candidate("head",12,10,0,99,99)!="override") return 7;
         app.dialogue.shown("previous",10);
-        app.grabSpeech.begin(10);
+        app.interaction.grabSpeech.begin(10);
         previous=key;
         std::cout<<app.currentPackId<<" OK\n";
     }

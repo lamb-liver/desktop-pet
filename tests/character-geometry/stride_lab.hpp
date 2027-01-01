@@ -63,7 +63,7 @@ struct StrideLab {
     bool tuned() const {return feet.valid && mode!=Original;}
     bool balanced() const {return mode==Balanced || mode==Half;}
     bool late(const Companion& p) const {
-        return tuned() && p.state==PetState::Walk && p.shownIndex%9>=6;
+        return tuned() && p.state==PetState::Walk && p.renderState.shownIndex%9>=6;
     }
     void advance(Companion& p,double now,bool pending) {
         if(!tuned()) {p.tick();return;}
@@ -75,8 +75,8 @@ struct StrideLab {
             // Keep every pose. Approach double support in three 50 ms
             // exposures instead of three 66.7 ms exposures.
             if(pending && late(p)) rate=4./3;
-            if(p.deferredWalk && p.state==PetState::StopWalk && p.shownIndex>=10) rate=1.2;
-            if(braking && p.state==PetState::StartWalk && p.shownIndex<7) rate=1.15;
+            if(p.deferredWalk && p.state==PetState::StopWalk && p.renderState.shownIndex>=10) rate=1.2;
+            if(braking && p.state==PetState::StartWalk && p.renderState.shownIndex<7) rate=1.15;
         }
         double next=p.walkElapsed+dt*rate;
         if(cruise && next>=duration-1e-8) p.walkElapsed=duration;
@@ -94,7 +94,7 @@ struct StrideLab {
             p.walkSpeed=p.strideSpeed();
             p.walkElapsed=p.clipTime=cruise?std::min(duration,next):0;
             p.position.x=p.walkOrigin+(p.facingLeft?-1:1)*p.walkElapsed*p.walkSpan/std::max(.6,duration);
-            p.frameIndex=p.shownIndex=int(std::floor(p.walkElapsed*15+1e-7))%18;
+            p.frameIndex=p.renderState.shownIndex=int(std::floor(p.walkElapsed*15+1e-7))%18;
         }
     }
     int x(Companion& p) const {
@@ -103,7 +103,7 @@ struct StrideLab {
         if(!tuned()) return clamp(p.position.x);
         auto& f=feet.side[p.facingLeft];
         double scale=p.panelW()/288., sign=p.facingLeft?-1:1;
-        int i=p.shownIndex;
+        int i=p.renderState.shownIndex;
         if(p.state==PetState::Walk) {
             int step=int(std::floor(p.walkElapsed*15+1e-7));
             int j=(i/9)*9;
@@ -151,7 +151,7 @@ struct StrideLab {
     }
     bool turn(Companion& p,double destination,double now) {
         const bool match=tuned() && p.state==PetState::Walk;
-        const int before=x(p),i=p.shownIndex;
+        const int before=x(p),i=p.renderState.shownIndex;
         if(!p.planWalk(destination,p.screen.visible,now)) return false;
         if(!match) return true;
         auto& f=feet.side[p.facingLeft];
@@ -163,7 +163,7 @@ struct StrideLab {
         stopFrom=best;
         braking=true;
         p.position.x=stopBase;
-        p.shownIndex=p.frameIndex=p.phaseOffset=best;
+        p.renderState.shownIndex=p.frameIndex=p.phaseOffset=best;
         p.clipTime=best/15.;
         p.gaitClipTime=best*2;
         if(balanced() && p.deferredWalk) p.deferredWalk->remaining=.10;

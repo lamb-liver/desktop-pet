@@ -1,4 +1,4 @@
-﻿桌寵 1.0.0 Windows 版｜第一次見面
+﻿桌寵 1.0.1 Windows 版｜第一次見面
 
 1. 全部解壓縮後，確認 DesktopPet.exe 和 pack、Extras、fonts 在同一層，再雙擊 DesktopPet.exe。
 2. 輕點頭或帽子看愛心，雙擊伸懶腰。
