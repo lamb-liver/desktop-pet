@@ -20,6 +20,23 @@ enum ProductTests {
         pass.timed = true
         pass = Product.clearTimedPass(pass)
         check(!pass.timed && pass.rule, "timer expiry keeps rule")
+        let all = Product.LifeSources(batteryPause: true, quietPause: true, systemLowPower: true, reducedMotion: true,
+                                      interactive: false, responses: false,
+                                      pass: .init(preferenceManual: true, timed: true, rule: true))
+        check(Product.lifeAnnotation(all) == "收起或避讓中、安靜陪伴、手動穿透、計時穿透、App 規則穿透、macOS 低耗電模式、使用電池、減少動態效果、互動反應已關閉，暫停自主動作",
+              "ordered reasons include all overlapping pauses")
+        let situations: [(Product.StatusInput, String, Product.MenuCommand)] = [
+            (.init(hiddenManual: true, hiddenByApp: true), "已收起", .show),
+            (.init(hiddenByApp: true, hiddenByAvoidance: true), "因 App 暫停顯示", .editRule),
+            (.init(hiddenByAvoidance: true, passManual: true), "遊戲或全螢幕避讓中", .rules),
+            (.init(passManual: true, passTimed: true, passRule: true), "滑鼠穿透中 · 依 App 規則", .rules),
+            (.init(passManual: true, passTimed: true), "滑鼠穿透中 · 手動開啟", .restoreInteraction),
+            (.init(passTimed: true, powerPaused: true), "滑鼠穿透中", .restoreInteraction)
+        ]
+        for (input, summary, action) in situations {
+            check(Product.statusSummary(input) == summary && Product.MenuControls(input).primary == action, summary)
+        }
+        check(Product.introHintText(menuBar: false, companionOnly: true).contains("系統匣"), "tray intro in privacy mode")
         let quiet = Product.StatusInput(modeTitle: "安靜陪伴")
         check(Product.statusSummary(quiet).hasPrefix("安靜陪伴"), "quiet alone is interactive")
         check(Product.MenuControls(quiet).primary.rawValue == "立即收起", "no false pass recovery")

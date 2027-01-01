@@ -37,6 +37,15 @@ enum PolishTests {
         check(Polish.allowCrossfade(prevFlip: true, nextFlip: true, prevClip: "idle", nextClip: "start",
                                     instantImpact: false, reduceMotion: true), "reduce motion still records a same-facing switch")
 
+        // Playback tolerates 8 Hz. The spring's separate cap intentionally limits catch-up after a stall.
+        for hz in [8.0, 15, 30] {
+            let elapsed = 1 / hz
+            check(Polish.clampFrameDt(elapsed) == elapsed, "regular tick preserved")
+            var spring = Spring1D(), reference = Spring1D()
+            spring.advance(target: 1, freq: 8, damp: 1, dt: elapsed)
+            reference.advance(target: 1, freq: 8, damp: 1, dt: min(elapsed, 0.05))
+            check(spring.x == reference.x && spring.v == reference.v, "spring uses its own catch-up cap")
+        }
         let tiny = Polish.landingCurve(height: 3, impactSpeed: 40, scale: 1)
         check(tiny.skipDrop && tiny.crouch == 0, "2-4 pt drop skips crouch")
         let low = Polish.landingCurve(height: 24, impactSpeed: 80, scale: 1)
@@ -52,6 +61,11 @@ enum PolishTests {
         check(queue.offer("stretch", priority: .user, busy: .autonomous), "pending user action is replaceable")
         check(queue.pending == "stretch", "latest user action wins")
         check(!queue.offer("look", priority: .autonomous, busy: .user), "autonomy cannot override user")
+        check(!queue.offer("look", priority: .autonomous, busy: .autonomous) && queue.take() == "stretch",
+              "autonomy cannot displace a pending user action even after the busy action ends")
+        check(queue.offer("look", priority: .autonomous, busy: .autonomous) &&
+              queue.offer("tuck", priority: .user, busy: .autonomous) && queue.take() == "tuck",
+              "user action supersedes queued autonomy")
         queue.clear()
         check(queue.pending == nil, "drag hide pack switch clears pending")
         check(Polish.quietAllowsUserClick(quiet: true, interactive: true, passThrough: false), "quiet keeps clicks")
@@ -72,6 +86,14 @@ enum PolishTests {
         check(Polish.largePoseChange(prevClip: "seattilt", nextClip: "idle"), "leaving the sill remains a large pose change")
         check(Polish.dissimilarPose(0.017) && !Polish.dissimilarPose(0.0006), "pose diff shortens blend")
 
+        for pass in [Polish.PassLayer(manual: true), Polish.PassLayer(timed: true), Polish.PassLayer(rule: true)] {
+            let result = Polish.resolveRules(.init(), pass, .init())
+            check(result.visible && result.clickThrough && !result.autonomous, "each pass source pauses autonomy")
+        }
+        for scale in [0.75, 1.0, 1.5] {
+            check(Polish.landingCurve(height: 4, impactSpeed: 90, scale: scale).skipDrop &&
+                 !Polish.landingCurve(height: 4.01, impactSpeed: 90, scale: scale).skipDrop, "point threshold stays physical")
+        }
         var vis = Polish.VisibilitySources(asleep: false, manualHide: true, appHide: true, avoidance: false)
         var pass = Polish.PassLayer(manual: true, timed: true, rule: true)
         var life = Polish.AutonomySources(preference: true, quiet: true, batterySaver: true, reduceMotion: false)
@@ -121,7 +143,11 @@ enum PolishTests {
 
         check(!Polish.packPathSafe("../secret"), "path traversal rejected")
         check(!Polish.packPathSafe("/tmp/pack/../../etc"), "nested traversal rejected")
-        check(Polish.packPathSafe("/tmp/pack"), "normal pack path allowed")
+        check(Polish.packPathSafe("frames/idle/001.png"), "pack-relative files allowed")
+        for path in ["/tmp/pack", "C:\\pack", "\\\\host\\share", "C:/pack", "a/../b", "./a", "a//b"] {
+            check(!Polish.packPathSafe(path), "require a relative member path")
+        }
+        check(Polish.validateManualEnergy(" ２３９ ", cancelled: false).minutesToFull == 6, "full-width energy digits")
         check(Polish.packFallbackMessage("資料夾已移動").contains("內建素材"), "fallback copy is actionable")
 
         check(Rules.morningHour(6) && Rules.morningHour(10) && !Rules.morningHour(11) && !Rules.morningHour(5), "morning hours")

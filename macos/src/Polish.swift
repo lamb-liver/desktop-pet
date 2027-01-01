@@ -88,7 +88,8 @@ enum Polish {
         var pendingPriority: ActionPriority = .autonomous
         mutating func clear() { pending = nil; pendingPriority = .autonomous }
         mutating func offer(_ clip: String, priority: ActionPriority, busy: ActionPriority) -> Bool {
-            if clip.isEmpty || priority.rawValue > busy.rawValue { return false }
+            guard !clip.isEmpty, priority.rawValue <= busy.rawValue,
+                  pending == nil || priority.rawValue <= pendingPriority.rawValue else { return false }
             pending = clip
             pendingPriority = priority
             return true
@@ -149,8 +150,10 @@ enum Polish {
     static func resolveRules(_ vis: VisibilitySources, _ pass: PassLayer, _ life: AutonomySources) -> RuleOutputs {
         var out = RuleOutputs()
         out.visible = !(vis.asleep || vis.manualHide || vis.appHide || vis.avoidance)
-        out.clickThrough = pass.manual || pass.timed || pass.rule
-        out.autonomous = life.preference && !life.quiet && !life.batterySaver && !life.reduceMotion && out.visible
+        let sources = Product.PassSources(preferenceManual: pass.manual, timed: pass.timed, rule: pass.rule)
+        out.clickThrough = Product.effectivePass(sources)
+        out.autonomous = Product.effectiveLife(.init(preference: life.preference, batteryPause: life.batterySaver,
+            quietPause: life.quiet, reducedMotion: life.reduceMotion, interactive: out.visible, pass: sources))
         return out
     }
 
@@ -188,7 +191,7 @@ enum Polish {
             out.error = "已取消，原本的電量提醒保持不變。"
             return out
         }
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines).folding(options: .widthInsensitive, locale: nil)
         if text.isEmpty { out.error = "請輸入目前電量。"; return out }
         guard let value = Int(text) else { out.error = "請輸入整數電量。"; return out }
         if value < 0 { out.error = "電量不能是負數。"; return out }
@@ -243,8 +246,10 @@ enum Polish {
     }
 
     static func packPathSafe(_ path: String) -> Bool {
-        if path.isEmpty || path.contains("\0") { return false }
-        return !path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).contains("..")
+        guard !path.isEmpty, !path.contains("\0"), !path.contains("\\"), !path.contains(":") else { return false }
+        return path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy {
+            !$0.isEmpty && $0 != "." && $0 != ".."
+        }
     }
 
     static func packFallbackMessage(_ detail: String) -> String {

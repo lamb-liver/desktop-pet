@@ -285,12 +285,9 @@ enum Product {
     }
 
     static func introHintText(menuBar: Bool, companionOnly: Bool = false) -> String {
-        if companionOnly {
-            return "選單在螢幕頂端狀態列 · 點擊或輕撫角色 · 可從選單立即收起"
-        }
-        return menuBar
-            ? "選單在螢幕頂端狀態列 · 拖曳可放上窗沿 · 可從選單立即收起"
-            : "選單在系統匣 · 拖曳可放上窗沿 · 可從選單立即收起"
+        let location = menuBar ? "螢幕頂端狀態列" : "系統匣"
+        let interaction = companionOnly ? "點擊或輕撫角色" : "拖曳可放上窗沿"
+        return "選單在\(location) · \(interaction) · 可從選單立即收起"
     }
 
     enum LoginKind { case enabled, disabled, requiresApproval, failed }
