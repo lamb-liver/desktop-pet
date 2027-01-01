@@ -35,15 +35,17 @@ final class FrameStore {
 
     func frame(_ sample: DisplaySample, pack: PetPack, pixels: CGSize, policy: CachePolicy? = nil,
                render: () -> Frame?) -> Frame? {
-        if self.pack !== pack || self.pixels != pixels {
-            clear(); self.pack = pack; self.pixels = pixels
+        if self.pack !== pack {
+            clear(); self.pack = pack
         }
-        let key = FrameKey(clip: sample.clip.renderKey, index: sample.index, variant: sample.clip.variantID)
+        self.pixels = pixels
+        let key = FrameKey(clip: sample.clip.renderKey, index: sample.index, variant: sample.clip.variantID,
+                           pixelWidth: Int(pixels.width.rounded()), pixelHeight: Int(pixels.height.rounded()))
         return cache.frame(key: key, policy: policy ?? Self.policy(for: sample.clip.spec, pixels: pixels), render: render)
     }
 
     static func sourceImage(_ sample: DisplaySample, pack: PetPack) -> CGImage? {
-        guard let data = sample.clip.frameOverrides[sample.index] ?? pack.frameData(sample.clip.spec.id, at: sample.index)
+        guard let data = sample.clip.pngData(at: sample.index) ?? pack.frameData(sample.clip.spec.id, at: sample.index)
         else { return nil }
         return FrameDecoder.sourceImage(data)
     }

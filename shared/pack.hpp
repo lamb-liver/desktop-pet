@@ -62,10 +62,48 @@ struct RgbaImage {
 
 struct LoadedClip {
     PackClipSpec spec;
-    std::vector<RgbaImage> images;
+    std::vector<std::vector<uint8_t>> png;
     std::vector<uint8_t> mask;
+    LoadedClip();
+    LoadedClip(const LoadedClip& other);
+    LoadedClip& operator=(const LoadedClip& other);
+    LoadedClip(LoadedClip&& other) noexcept;
+    LoadedClip& operator=(LoadedClip&& other) noexcept;
+    ~LoadedClip();
+
+    struct FrameList {
+        const LoadedClip* clip = nullptr;
+        size_t size() const;
+        bool empty() const { return size() == 0; }
+        const RgbaImage& operator[](size_t index) const;
+        const RgbaImage& at(size_t index) const;
+        const RgbaImage& front() const;
+        const RgbaImage& back() const;
+        struct iterator {
+            const LoadedClip* clip = nullptr;
+            size_t index = 0;
+            const RgbaImage& operator*() const;
+            iterator& operator++() { ++index; return *this; }
+            bool operator!=(const iterator& other) const { return index != other.index || clip != other.clip; }
+        };
+        iterator begin() const { return {clip, 0}; }
+        iterator end() const { return {clip, size()}; }
+    };
+    FrameList images{this};
+
+    const std::vector<uint8_t>& pngBytes(int frame) const;
+    void setPng(int frame, std::vector<uint8_t> bytes);
+    const RgbaImage& image(int frame) const;
+    RgbaImage displayImage(int frame, int width, int height, bool sharpen) const;
+    std::vector<RgbaImage> decodeAll() const;
+    void dropDecoded() const;
     bool opaque(int frame, double normX, double normYFromBottom, bool flippedX, uint8_t threshold) const;
     double alpha(int frame, double x, double yFromBottom, bool flipped) const;
+
+private:
+    struct Cache;
+    mutable std::unique_ptr<Cache> cache;
+    Cache& state() const;
 };
 
 class PetPack {

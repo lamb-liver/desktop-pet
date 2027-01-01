@@ -62,7 +62,9 @@ final class FrameCanvas: NSView {
                 child.position = CGPoint(x: bounds.midX, y: bounds.midY)
                 child.contentsScale = scale
             }
-            clearFrames()
+            // Keep the previous bitmap on screen while the new device size is built.
+            store.clearBlend()
+            shadowKey = []
         }
 
         guard view.currentImage != nil else {
@@ -73,6 +75,9 @@ final class FrameCanvas: NSView {
         }
         autoreleasepool {
             if let frame = directFrame(view, scale: scale) {
+                var keep = Set<Int>()
+                if let sample = view.sample { keep.insert(sample.index); sample.clip.dropDecoded(except: keep) }
+                if let previous = view.previousSample { previous.clip.dropDecoded(except: [previous.index]) }
                 let key = [view.shadowYFrac, view.shadowAlpha, view.shadowWidthScale, view.shadowHeightScale, view.shadowXFrac, view.shadowBodyWidth, view.shadowBodyHeight]
                 if key != shadowKey {
                     shadeLayer.contents = bitmap(bounds, scale: scale) { view.drawContactShadow() }?.makeImage()

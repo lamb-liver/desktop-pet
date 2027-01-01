@@ -16,8 +16,8 @@ from typing import Literal, Optional
 
 ROOT = Path(__file__).resolve().parents[2]
 PACK_REGISTRY = Path(".github/releases/characters.json")
-MAX_PACK_BYTES = 128 * 1024 * 1024
-MAX_EXPANDED_BYTES = 256 * 1024 * 1024
+MAX_PACK_BYTES = 256 * 1024 * 1024
+MAX_EXPANDED_BYTES = 512 * 1024 * 1024
 MAX_ENTRY_BYTES = 32 * 1024 * 1024
 MAX_ENTRIES = 8192
 

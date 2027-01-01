@@ -1,6 +1,6 @@
-# 桌寵 1.0.1 · Linux
+# 桌寵 1.1.0 · Linux
 
-C++17、GTK 3、Cairo、Xlib（EWMH）。版本字串 `1.0.1`。與 macOS 共用 `macos/pack` 與 `macos/Extras`。
+C++17、GTK 3、Cairo、Xlib（EWMH）。版本字串 `1.1.0`。與 macOS 共用 `macos/pack` 與 `macos/Extras`。
 
 程式啟動時執行 `gdk_set_allowed_backends("x11")`，只走 X11。Wayland 工作階段必須提供 XWayland；沒有 XWayland 時無法啟動。原生 Wayland 的窗沿、全螢幕與全域快捷鍵不在支援範圍。
 
@@ -122,11 +122,11 @@ HoYoLAB 連動入口在「設定 → 提醒」與「提醒與電量」選單。�
 
 ## 影格包
 
-德蕾琪娜內建；菲歐妮與蕾米埃爾請下載同版 `phoenix-fantasy-1.0.1.zip`、`remielle-shadow-pool-1.0.1.zip`。角色大小 108～216（標準 144）表示相對縮放設定；本體校準不受翅膀或透明留白影響。
+德蕾琪娜內建；菲歐妮與蕾米埃爾請下載同版 `phoenix-fantasy-1.1.0.zip`、`remielle-shadow-pool-1.1.0.zip`。角色大小 108～216（標準 144）表示相對縮放設定；本體校準不受翅膀或透明留白影響。
 
 在「設定 → 角色與台詞」按「匯入角色包 ZIP…」，或把同版 ZIP 拖進設定視窗。驗證成功會直接切換。同 ID 更新需確認，舊包會保留在角色包目錄下的隱藏備份。也可沿用資料夾安裝。
 
-開發版會逐項檢查角色包 ZIP 的 CRC。壓縮檔上限為 128 MiB，最多 8,192 筆，解壓後單檔最多 32 MiB，合計最多 256 MiB。
+開發版會逐項檢查角色包 ZIP 的 CRC。壓縮檔上限為 256 MiB，最多 8,192 筆，解壓後單檔最多 32 MiB，合計最多 512 MiB。
 
 開發中版本在切換成功時清除上一個角色的落地縮放、拖曳和步態狀態。匯入失敗或取消更新會保留原角色。迎風與放手片段的設定見[角色包格式](../docs/character-pack.md#拖曳與放手開發中)。
 

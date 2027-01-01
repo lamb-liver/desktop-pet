@@ -43,7 +43,7 @@ private func checkShippedPacks(packRoot: URL, packsDir: URL, builtin: PetPack, f
             check(FrameStore.sourceImage(sample,pack:fio) != nil,"actual frame source resolves")
         }
         check(bridge.renderKey != originalFlight.renderKey && bridge.spec.id=="flight","isolated derived clip key")
-        check(bridge.images[4] === originalFlight.images[4] && bridge.mask.dropFirst(4*routeMaskSize)==originalFlight.mask.dropFirst(4*routeMaskSize),"exact flight tail")
+        check(bridge.images[4].tiffRepresentation == originalFlight.images[4].tiffRepresentation && bridge.mask.dropFirst(4*routeMaskSize)==originalFlight.mask.dropFirst(4*routeMaskSize),"exact flight tail")
         bridgeCount+=1
     }
     check(bridgeCount==240 && builtin.flightBridge("wind",5)==nil && fio.flightBridge("wind",240)==nil,"route phase bounds and no cross-pack fallback")

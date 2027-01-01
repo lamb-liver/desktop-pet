@@ -2,6 +2,7 @@
 #include "pack_path.hpp"
 #include "crypto.hpp"
 #include "json.hpp"
+#include "frame_scale.hpp"
 
 #include <algorithm>
 #include <climits>
@@ -11,8 +12,10 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <mutex>
 #include <set>
 #include <sstream>
+#include <tuple>
 #include <utility>
 
 #define STB_IMAGE_IMPLEMENTATION
@@ -77,7 +80,7 @@ bool LoadedClip::opaque(int frame, double normX, double normYFromBottom, bool fl
 }
 
 double LoadedClip::alpha(int frame, double x, double yFromBottom, bool flipped) const {
-    if (images.empty() || mask.empty()) return 0;
+    if (png.empty() || mask.empty()) return 0;
     int f = std::max(0, std::min(spec.frames - 1, frame));
     double mx = flipped ? 1.0 - x : x;
     int col = std::max(0, std::min(spec.maskWidth - 1, int(mx * spec.maskWidth)));
@@ -138,10 +141,10 @@ static bool parseManifest(const std::string& text, PackManifest& m, std::string&
 }
 
 struct Budget {
-    long long remaining = 192LL * 1024 * 1024;
+    long long remaining = 384LL * 1024 * 1024;
     long long pixels = 0;
     bool reserve(long long bytes, long long px) {
-        if (bytes > remaining || pixels + px > 300000000) return false;
+        if (bytes > remaining || pixels + px > 1200000000) return false;
         remaining -= bytes;
         pixels += px;
         return true;
@@ -160,7 +163,7 @@ static bool validateClip(const std::string& root, const PackClipSpec& s, const P
     }
     long long px = 1LL * s.width * s.height * s.frames;
     long long mx = 1LL * s.maskWidth * s.maskHeight * s.frames;
-    if (!budget.reserve(0, px) || px > 48000000 || mx > 16000000) {
+    if (!budget.reserve(0, px) || px > 192000000 || mx > 64000000) {
         err = "片段超出解碼上限 · " + s.id;
         return false;
     }
@@ -691,10 +694,12 @@ ClipHandle PetPack::flightBridgeFor(const std::string& source, int phase) {
 
     auto result = std::make_shared<LoadedClip>(*original);
     for (size_t j = 0; j < count; ++j) {
-        auto& image = result->images[j];
+        RgbaImage image;
         if (!decodePng(snap.frames[first + j], image) || image.w != spec.width || image.h != spec.height) return {};
+        result->setPng(int(j), snap.frames[first + j]);
         std::copy_n(raw.begin() + stride * (first + j), stride, result->mask.begin() + stride * j);
     }
+    result->dropDecoded();
     return result;
 }
 
@@ -799,14 +804,14 @@ bool PetPack::decodeInto(const std::string& id, LoadedClip& out) {
 bool PetPack::decodeSnapshot(const Snapshot& snap, LoadedClip& out, const std::atomic_bool* stop) {
     if (stop && stop->load()) return false;
     out.spec = snap.spec;
+    out.png = snap.frames;
+    out.images.clip = &out;
     if (!inflateRaw(snap.compressedMask, out.mask, size_t(snap.spec.frames) * snap.spec.maskWidth * snap.spec.maskHeight))
         return false;
-    out.images.resize(snap.frames.size());
-    for (size_t i = 0; i < snap.frames.size(); i++) {
-        if (stop && stop->load()) return false;
-        if (!decodePng(snap.frames[i], out.images[i])) return false;
-        if (out.images[i].w != snap.spec.width || out.images[i].h != snap.spec.height) return false;
-    }
+    if (out.png.empty()) return false;
+    RgbaImage probe;
+    if (!decodePng(out.png.front(), probe) || probe.w != snap.spec.width || probe.h != snap.spec.height)
+        return false;
     return true;
 }
 
@@ -911,4 +916,126 @@ std::string PetPack::stretchNote() const {
     o << "伸懶腰第 " << croppedFrames.front() << "–" << croppedFrames.back() << " 格有 " << croppedFrames.size()
       << " 格觸頂，" << (stretchEnabled() ? "僅往返播放完整前段" : "已暫停播放") << "。";
     return o.str();
+}
+
+struct LoadedClip::Cache {
+    std::mutex mu;
+    std::map<int, RgbaImage> full;
+    std::vector<int> order;
+    std::map<std::tuple<int,int,int,bool>, RgbaImage> display;
+    std::vector<std::tuple<int,int,int,bool>> displayOrder;
+    size_t displayBytes = 0;
+};
+
+static constexpr size_t kDisplayBudget = 64ull * 1024 * 1024;
+static constexpr int kFullKeep = 6;
+
+LoadedClip::Cache& LoadedClip::state() const {
+    if (!cache) cache = std::make_unique<Cache>();
+    return *cache;
+}
+
+LoadedClip::LoadedClip() : images{this} {}
+LoadedClip::LoadedClip(const LoadedClip& other)
+    : spec(other.spec), png(other.png), mask(other.mask), images{this} {}
+LoadedClip& LoadedClip::operator=(const LoadedClip& other) {
+    if (this == &other) return *this;
+    spec = other.spec; png = other.png; mask = other.mask; images.clip = this;
+    cache.reset();
+    return *this;
+}
+LoadedClip::LoadedClip(LoadedClip&& other) noexcept
+    : spec(std::move(other.spec)), png(std::move(other.png)), mask(std::move(other.mask)),
+      images{this}, cache(std::move(other.cache)) {}
+LoadedClip& LoadedClip::operator=(LoadedClip&& other) noexcept {
+    if (this == &other) return *this;
+    spec = std::move(other.spec); png = std::move(other.png); mask = std::move(other.mask);
+    cache = std::move(other.cache); images.clip = this;
+    return *this;
+}
+LoadedClip::~LoadedClip() = default;
+
+size_t LoadedClip::FrameList::size() const { return clip ? clip->png.size() : 0; }
+const RgbaImage& LoadedClip::FrameList::operator[](size_t index) const { return clip->image(int(index)); }
+const RgbaImage& LoadedClip::FrameList::at(size_t index) const { return clip->image(int(index)); }
+const RgbaImage& LoadedClip::FrameList::front() const { return clip->image(0); }
+const RgbaImage& LoadedClip::FrameList::back() const { return clip->image(int(size() ? size() - 1 : 0)); }
+const RgbaImage& LoadedClip::FrameList::iterator::operator*() const { return clip->image(int(index)); }
+
+const std::vector<uint8_t>& LoadedClip::pngBytes(int frame) const {
+    static const std::vector<uint8_t> empty;
+    if (frame < 0 || size_t(frame) >= png.size()) return empty;
+    return png[size_t(frame)];
+}
+
+void LoadedClip::setPng(int frame, std::vector<uint8_t> bytes) {
+    if (frame < 0 || size_t(frame) >= png.size()) return;
+    png[size_t(frame)] = std::move(bytes);
+    dropDecoded();
+}
+
+void LoadedClip::dropDecoded() const {
+    if (!cache) return;
+    std::lock_guard<std::mutex> lock(cache->mu);
+    cache->full.clear();
+    cache->order.clear();
+    cache->display.clear();
+    cache->displayOrder.clear();
+    cache->displayBytes = 0;
+}
+
+const RgbaImage& LoadedClip::image(int frame) const {
+    static const RgbaImage empty;
+    if (frame < 0 || size_t(frame) >= png.size()) return empty;
+    auto& st = state();
+    std::lock_guard<std::mutex> lock(st.mu);
+    auto found = st.full.find(frame);
+    if (found != st.full.end()) {
+        st.order.erase(std::remove(st.order.begin(), st.order.end(), frame), st.order.end());
+        st.order.push_back(frame);
+        return found->second;
+    }
+    RgbaImage decoded;
+    if (!decodePng(png[size_t(frame)], decoded) || decoded.w != spec.width || decoded.h != spec.height)
+        return empty;
+    st.full.emplace(frame, std::move(decoded));
+    st.order.push_back(frame);
+    while (int(st.order.size()) > kFullKeep) {
+        int victim = st.order.front();
+        st.order.erase(st.order.begin());
+        if (victim != frame) st.full.erase(victim);
+    }
+    return st.full.find(frame)->second;
+}
+
+RgbaImage LoadedClip::displayImage(int frame, int width, int height, bool sharpen) const {
+    if (width <= 0 || height <= 0) return image(frame);
+    auto key = std::make_tuple(frame, width, height, sharpen);
+    auto& st = state();
+    {
+        std::lock_guard<std::mutex> lock(st.mu);
+        auto found = st.display.find(key);
+        if (found != st.display.end()) return found->second;
+    }
+    RgbaImage scaled = FrameScale::toDisplay(image(frame), width, height, sharpen);
+    std::lock_guard<std::mutex> lock(st.mu);
+    size_t cost = scaled.px.size();
+    while (!st.displayOrder.empty() && st.displayBytes + cost > kDisplayBudget) {
+        auto victim = st.displayOrder.front();
+        st.displayOrder.erase(st.displayOrder.begin());
+        auto it = st.display.find(victim);
+        if (it != st.display.end()) {
+            st.displayBytes -= it->second.px.size();
+            st.display.erase(it);
+        }
+    }
+    st.displayBytes += cost;
+    st.displayOrder.push_back(key);
+    return st.display.emplace(key, std::move(scaled)).first->second;
+}
+
+std::vector<RgbaImage> LoadedClip::decodeAll() const {
+    std::vector<RgbaImage> all(png.size());
+    for (size_t i = 0; i < png.size(); ++i) all[i] = image(int(i));
+    return all;
 }

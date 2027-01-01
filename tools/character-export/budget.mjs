@@ -44,8 +44,8 @@ export function estimate(ref,width,height) {
   return {width,height,frames,clips:byFrames.length,
     diskBytes:Math.round(ref.diskBytes*scale),snapshotBytes:Math.round(snapshotBytes*scale),
     fourClips:decoded(4),sixClips:decoded(6),sevenClips:decoded(7),
-    overClipLimit:byFrames[0]*area>48000000 || byFrames[0]*area/4>16000000,
-    overSectionLimit:ref.sections.some(s=>s.pixels*scale>300000000 || s.bytes*scale>192*1024*1024)}
+    overClipLimit:byFrames[0]*area>192000000 || byFrames[0]*area/4>64000000,
+    overSectionLimit:ref.sections.some(s=>s.pixels*scale>1200000000 || s.bytes*scale>384*1024*1024)}
 }
 
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
