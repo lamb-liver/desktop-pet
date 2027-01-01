@@ -7,10 +7,10 @@ import CryptoKit
 // GET https://sg-act-public-api.hoyolab.com/event/game_record_zzz/api/zzz/note?server=…&role_id=…
 // ============================================================================
 
-enum PetKeychain {
-    static let service = "local.dereqina3d.hoyolab"
+struct KeychainStore {
+    let service: String
 
-    private static func base(_ account: String) -> [String: Any] {
+    private func base(_ account: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: service,
          kSecAttrAccount as String: account]
@@ -31,11 +31,11 @@ enum PetKeychain {
         }
     }
 
-    static func read(_ account: String) throws -> String {
+    func read(_ account: String) throws -> String {
         var query = base(account)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
-        return try withSilentQuery(query) { request in
+        return try Self.withSilentQuery(query) { request in
             var item: CFTypeRef?
             let status = SecItemCopyMatching(request, &item)
             guard status == errSecSuccess else { throw Failure.status(status) }
@@ -46,11 +46,11 @@ enum PetKeychain {
 
     // Never update a pre-existing item during migration. The caller must
     // read it back silently and compare all fields, including on duplicate.
-    static func insertIfAbsent(_ account: String, _ value: String) throws {
+    func insertIfAbsent(_ account: String, _ value: String) throws {
         var add = base(account)
         add[kSecValueData as String] = Data(value.utf8)
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        try withSilentQuery(add) { request in
+        try Self.withSilentQuery(add) { request in
             let status = SecItemAdd(request, nil)
             guard status == errSecSuccess || status == errSecDuplicateItem else { throw Failure.status(status) }
         }
@@ -74,7 +74,8 @@ enum PetKeychain {
         return try perform(query as CFDictionary)
     }
 
-    static func write(_ account: String, _ value: String) throws {
+    // Explicit user-authorized linking may allow the system Keychain prompt.
+    func write(_ account: String, _ value: String) throws {
         let data = Data(value.utf8)
         let status = SecItemUpdate(base(account) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
         if status == errSecSuccess { return }
@@ -86,8 +87,9 @@ enum PetKeychain {
         guard result == errSecSuccess else { throw Failure.status(result) }
     }
 
-    static func delete(_ account: String) -> Safety.SecretDeleteResult {
-        deletionResult(SecItemDelete(base(account) as CFDictionary))
+    // Explicit user-authorized unlink may allow system authentication.
+    func delete(_ account: String) -> Safety.SecretDeleteResult {
+        Self.deletionResult(SecItemDelete(base(account) as CFDictionary))
     }
 
     static func deletionResult(_ status: OSStatus) -> Safety.SecretDeleteResult {
@@ -110,37 +112,47 @@ enum PetKeychain {
     }
 }
 
-struct ZZZServer {
-    let code: String
-    let title: String
-    static let all: [ZZZServer] = [
-        ZZZServer(code: "prod_gf_jp", title: "亞服 Asia"),
-        ZZZServer(code: "prod_gf_sg", title: "台港澳 TW/HK/MO"),
-        ZZZServer(code: "prod_gf_us", title: "美服 America"),
-        ZZZServer(code: "prod_gf_eu", title: "歐服 Europe")
-    ]
-    static func title(for code: String) -> String { all.first { $0.code == code }?.title ?? code }
-    static func known(_ code: String) -> Bool { all.contains { $0.code == code } }
+enum PetKeychain {
+    typealias Failure = KeychainStore.Failure
+    static let service = "local.dereqina3d.hoyolab"
+    private static let standard = KeychainStore(service: service)
+    static func read(_ account: String) throws -> String { try standard.read(account) }
+    static func write(_ account: String, _ value: String) throws { try standard.write(account, value) }
+    static func insertIfAbsent(_ account: String, _ value: String) throws { try standard.insertIfAbsent(account, value) }
+    static func delete(_ account: String) -> Safety.SecretDeleteResult { standard.delete(account) }
+    static func deletionResult(_ status: OSStatus) -> Safety.SecretDeleteResult { KeychainStore.deletionResult(status) }
+}
+
+enum ZZZServer: String, CaseIterable {
+    case jp = "prod_gf_jp", sg = "prod_gf_sg", us = "prod_gf_us", eu = "prod_gf_eu"
+    static let fallback = Self.jp
+    static let all = allCases
+    var code: String { rawValue }
+    var title: String {
+        switch self {
+        case .jp: return "亞服 Asia"
+        case .sg: return "台港澳 TW/HK/MO"
+        case .us: return "美服 America"
+        case .eu: return "歐服 Europe"
+        }
+    }
+    static func title(for code: String) -> String { Self(rawValue: code)?.title ?? code }
+    static func known(_ code: String) -> Bool { Self(rawValue: code) != nil }
     /// 國際服 UID 共 10 碼，前兩碼對應伺服器。
     static func guess(uid: String) -> String? {
         guard uid.count == 10 else { return nil }
         switch uid.prefix(2) {
-        case "10": return "prod_gf_us"
-        case "13": return "prod_gf_jp"
-        case "15": return "prod_gf_eu"
-        case "17": return "prod_gf_sg"
+        case "10": return Self.us.rawValue
+        case "13": return Self.jp.rawValue
+        case "15": return Self.eu.rawValue
+        case "17": return Self.sg.rawValue
         default: return nil
         }
     }
-    /// UID 前綴只在使用者尚未手動改過下拉選單時作為建議。
     static func suggested(uid: String, current: String, userPicked: Bool) -> String {
-        if userPicked { return known(current) ? current : "prod_gf_jp" }
-        return guess(uid: uid) ?? (known(current) ? current : "prod_gf_jp")
+        userPicked ? saved(current) : (guess(uid: uid) ?? saved(current))
     }
-    /// 儲存一律採用最終下拉選擇。
-    static func saved(_ dropdown: String) -> String {
-        known(dropdown) ? dropdown : "prod_gf_jp"
-    }
+    static func saved(_ dropdown: String) -> String { (Self(rawValue: dropdown) ?? fallback).rawValue }
 }
 
 struct ZZZNote {
@@ -169,20 +181,7 @@ enum ZZZNoteError: LocalizedError {
     }
 }
 
-enum HoYoLABZZZ {
-    static let endpoint = "https://sg-act-public-api.hoyolab.com/event/game_record_zzz/api/zzz/note"
-    static let ltuidAccount = "ltuid_v2"
-    static let ltokenAccount = "ltoken_v2"
-
-    /// 海外版 DS：t,r,md5("salt=…&t=…&r=…")
-    static func ds(now: Date = Date()) -> String {
-        let t = Int(now.timeIntervalSince1970)
-        let letters = Array("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
-        let r = String((0..<6).map { _ in letters.randomElement() ?? "a" })
-        let digest = Insecure.MD5.hash(data: Data("salt=6s25p5ox5y14umn1p61aqyyvbvvl3lrt&t=\(t)&r=\(r)".utf8))
-        return "\(t),\(r)," + digest.map { String(format: "%02x", $0) }.joined()
-    }
-
+enum CookieParser {
     /// 允許使用者直接貼上整段 Cookie，自動取出指定欄位。
     static func credentials(id: String, token: String) -> (String, String)? {
         func field(_ text: String, _ name: String) -> String? {
@@ -199,16 +198,18 @@ enum HoYoLABZZZ {
         }
         // An entire cookie line in the token field must be self-contained.
         // Never silently pair an incomplete paste with the previous account.
-        let fromCookie = token.contains(";") ? field(token, ltuidAccount) : nil
+        let fromCookie = token.contains(";") ? field(token, HoYoLABZZZ.ltuidAccount) : nil
         if token.contains(";") && fromCookie == nil { return nil }
-        guard let uid = fromCookie ?? field(id, ltuidAccount),
+        guard let uid = fromCookie ?? field(id, HoYoLABZZZ.ltuidAccount),
               !uid.isEmpty, uid.allSatisfy({ $0.isASCII && $0.isNumber }),
-              let secret = field(token, ltokenAccount), !secret.isEmpty,
+              let secret = field(token, HoYoLABZZZ.ltokenAccount), !secret.isEmpty,
               !secret.contains(where: { $0.isWhitespace || $0 == ";" })
         else { return nil }
         return (uid, secret)
     }
 
+}
+enum ZZZNoteDecoder {
     static func intValue(_ any: Any?) -> Int? {
         if let n = any as? NSNumber {
             guard CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
@@ -251,24 +252,21 @@ enum HoYoLABZZZ {
         return note
     }
 
-    private final class NoRedirect: NSObject, URLSessionTaskDelegate {
-        func urlSession(_ session: URLSession, task: URLSessionTask,
-                        willPerformHTTPRedirection response: HTTPURLResponse,
-                        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-            completionHandler(nil)
-        }
+}
+enum ZZZRequestBuilder {
+    /// 海外版 DS：t,r,md5("salt=…&t=…&r=…")
+    static func ds(now: Date = Date()) -> String {
+        let t = Int(now.timeIntervalSince1970)
+        let letters = Array("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
+        let r = String((0..<6).map { _ in letters.randomElement() ?? "a" })
+        let digest = Insecure.MD5.hash(data: Data("salt=6s25p5ox5y14umn1p61aqyyvbvvl3lrt&t=\(t)&r=\(r)".utf8))
+        return "\(t),\(r)," + digest.map { String(format: "%02x", $0) }.joined()
     }
-    static let session: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.httpShouldSetCookies = false
-        config.httpCookieAcceptPolicy = .never
-        config.httpCookieStorage = nil
-        config.urlCache = nil
-        return URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
-    }()
 
     static func noteRequest(roleID: String, server: String, ltuid: String, ltoken: String) -> URLRequest? {
-        var comps = URLComponents(string: endpoint)!
+        guard ZZZServer.known(server), !roleID.isEmpty, roleID.allSatisfy({ $0.isASCII && $0.isNumber }),
+              let pair = CookieParser.credentials(id: ltuid, token: ltoken), pair.0 == ltuid, pair.1 == ltoken else { return nil }
+        var comps = URLComponents(string: HoYoLABZZZ.endpoint)!
         comps.queryItems = [URLQueryItem(name: "server", value: server), URLQueryItem(name: "role_id", value: roleID)]
         guard let url = comps.url else { return nil }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
@@ -284,25 +282,64 @@ enum HoYoLABZZZ {
         return request
     }
 
+}
+final class HoYoLABClient {
+    private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+    static let defaultSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.httpCookieAcceptPolicy = .never
+        config.httpCookieStorage = nil
+        config.urlCache = nil
+        return URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
+    }()
+
+    let session: URLSession
+    init(session: URLSession = HoYoLABClient.defaultSession) { self.session = session }
+
     // A form and a linked account can share the session without sharing cancellation.
-    static func fetch(roleID: String, server: String, ltuid: String, ltoken: String,
+    func fetch(roleID: String, server: String, ltuid: String, ltoken: String,
                       completion: @escaping (Result<ZZZNote, Error>) -> Void) -> () -> Void {
-        guard let request = noteRequest(roleID: roleID, server: server, ltuid: ltuid, ltoken: ltoken) else {
+        guard let request = ZZZRequestBuilder.noteRequest(roleID: roleID, server: server, ltuid: ltuid, ltoken: ltoken) else {
             completion(.failure(ZZZNoteError.badResponse))
             return {}
         }
         let task = session.dataTask(with: request) { data, response, error in
             let result: Result<ZZZNote, Error>
-            if error != nil {
+            if let error = error as? URLError, error.code == .cancelled {
+                result = .failure(CancellationError())
+            } else if error != nil {
                 result = .failure(ZZZNoteError.network)
             } else if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                 result = .failure(http.statusCode == 401 ? ZZZNoteError.notLoggedIn : ZZZNoteError.server(http.statusCode))
             } else if let data {
-                do { result = .success(try parse(data)) } catch { result = .failure(error) }
+                do { result = .success(try ZZZNoteDecoder.parse(data)) } catch { result = .failure(error) }
             } else { result = .failure(ZZZNoteError.badResponse) }
             DispatchQueue.main.async { completion(result) }
         }
         task.resume()
         return { task.cancel() }
+    }
+}
+enum HoYoLABZZZ {
+    static let endpoint = "https://sg-act-public-api.hoyolab.com/event/game_record_zzz/api/zzz/note"
+    static let ltuidAccount = "ltuid_v2"
+    static let ltokenAccount = "ltoken_v2"
+    private static let client = HoYoLABClient()
+    static var session: URLSession { client.session }
+    static func credentials(id: String, token: String) -> (String, String)? { CookieParser.credentials(id: id, token: token) }
+    static func parse(_ data: Data) throws -> ZZZNote { try ZZZNoteDecoder.parse(data) }
+    static func noteRequest(roleID: String, server: String, ltuid: String, ltoken: String) -> URLRequest? {
+        ZZZRequestBuilder.noteRequest(roleID: roleID, server: server, ltuid: ltuid, ltoken: ltoken)
+    }
+    static func fetch(roleID: String, server: String, ltuid: String, ltoken: String,
+                      completion: @escaping (Result<ZZZNote, Error>) -> Void) -> () -> Void {
+        client.fetch(roleID: roleID, server: server, ltuid: ltuid, ltoken: ltoken, completion: completion)
     }
 }

@@ -246,6 +246,16 @@ func verifyUnreadableReminders() {
         LocalReminder.persist([mirror], defaults)
         check(defaults.data(forKey: LocalReminder.listKey + ".unreadable") == original,
               "explicit new list retains recovery bytes")
+        let older = Data("[{\"kind\":\"water\",\"fireAt\":\(now.timeIntervalSinceReferenceDate + 600)}]".utf8)
+        defaults.set(older, forKey: LocalReminder.listKey)
+        mirror.save(defaults)
+        let migrated = LocalReminder.restore(defaults)
+        check(migrated.count == 1 && migrated[0].interval == 0 &&
+              migrated == LocalReminder.restore(defaults), "old schema defaults missing fields and persists stable ID")
+        let independent = LocalReminder(kind: .rest, fireAt: now + 1200)
+        let replacement = LocalReminder(kind: .zzzBattery, fireAt: now + 300)
+        check(ReminderStore.merge(list: [mirror, independent], legacy: nil) == [independent], "legacy consume/cancel affects only mirror")
+        check(ReminderStore.merge(list: [mirror, independent], legacy: replacement) == [independent, replacement], "legacy replacement is isolated")
         let paused = LocalReminder(kind: .rest, fireAt: now - 600, remaining: 180)
         check(paused.statusLine(at: now).contains("已暫停"), "paused reminder is not shown as overdue")
     }
