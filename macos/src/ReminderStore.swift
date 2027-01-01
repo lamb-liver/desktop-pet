@@ -35,7 +35,14 @@ struct ReminderStore {
         }
         guard let list = try? JSONDecoder().decode([LocalReminder].self, from: raw) else {
             saveUnreadable(raw)
-            return previous.map { [$0] } ?? []
+            // If only a future or malformed record is unreadable, retain the
+            // supported records rather than throwing away an entire list.
+            // Keep the full original bytes for repair by a newer version.
+            var supported = Self.salvage(raw)
+            if let previous, !supported.contains(where: {
+                $0.kind == previous.kind && abs($0.fireAt.timeIntervalSince(previous.fireAt)) <= 0.001
+            }) { supported.append(previous) }
+            return supported
         }
         let merged = Self.merge(list: list, legacy: previous)
         // Older lists lacking newly defaulted fields must get stable IDs.
@@ -44,6 +51,16 @@ struct ReminderStore {
         if requiresMigration { saveUnreadable(raw) }
         if requiresMigration || merged != list { persist(merged) }
         return merged
+    }
+
+    static func salvage(_ raw: Data) -> [LocalReminder] {
+        guard let rows = (try? JSONSerialization.jsonObject(with: raw)) as? [Any] else { return [] }
+        let decoder = JSONDecoder()
+        return rows.compactMap { row in
+            guard row is [String: Any], let data = try? JSONSerialization.data(withJSONObject: row),
+                  let reminder = try? decoder.decode(LocalReminder.self, from: data) else { return nil }
+            return reminder
+        }
     }
 
     private func saveUnreadable(_ raw: Data) {
@@ -58,6 +75,10 @@ struct ReminderStore {
 
     func persist(_ list: [LocalReminder]) {
         guard let data = try? JSONEncoder().encode(list) else { return }
+        if let existing = defaults.data(forKey: Self.listKey),
+           (try? JSONDecoder().decode([LocalReminder].self, from: existing)) == nil {
+            saveUnreadable(existing)
+        }
         defaults.set(data, forKey: Self.listKey)
         if let first = LocalReminder.next(list) { saveMirror(first) } else { clearMirror() }
     }

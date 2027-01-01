@@ -9,7 +9,7 @@ final class ManualEnergyInput: NSView, NSTextFieldDelegate {
         let input = ManualEnergyInput()
         alert.accessoryView = input
         input.submit = alert.addButton(withTitle: "開始倒數")
-        input.validate()
+        input.submit?.isEnabled = false
         alert.addButton(withTitle: "取消")
         alert.window.initialFirstResponder = input.field
         guard alert.runModalOnSettings(parent) == .alertFirstButtonReturn else { return nil }

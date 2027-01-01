@@ -258,6 +258,30 @@ func verifyUnreadableReminders() {
         check(ReminderStore.merge(list: [mirror, independent], legacy: replacement) == [independent, replacement], "legacy replacement is isolated")
         let paused = LocalReminder(kind: .rest, fireAt: now - 600, remaining: 180)
         check(paused.statusLine(at: now).contains("已暫停"), "paused reminder is not shown as overdue")
+        let recurring = LocalReminder(kind: .water, fireAt: now + 2700, interval: 2700)
+        let pausedRecurring = LocalReminder(kind: .rest, fireAt: now - 600, interval: 3600, remaining: 180)
+        let encoded = try! JSONEncoder().encode([recurring, pausedRecurring])
+        var rows = try! JSONSerialization.jsonObject(with: encoded) as! [Any]
+        rows.insert(["kind": "future-kind", "fireAt": now.timeIntervalSinceReferenceDate + 1, "futureProperty": "preserve"], at: 1)
+        rows.append(3)  // one malformed row must not poison the two supported records
+        let mixed = try! JSONSerialization.data(withJSONObject: rows)
+        defaults.set(mixed, forKey: LocalReminder.listKey)
+        recurring.save(defaults)
+        let controller = Companion3D()
+        controller.startupPhase = .loading
+        controller.emotesEnabled = false
+        controller.reminders = LocalReminder.restore(defaults)
+        check(controller.reminders == [recurring, pausedRecurring] && defaults.data(forKey: LocalReminder.listKey) == mixed,
+              "mixed unreadable list salvages all supported records without overwriting original")
+        controller.scheduleReminder(replacement) // normal controller writer, not a test-only store path
+        let relaunched = LocalReminder.restore(defaults)
+        check(relaunched.contains(recurring) && relaunched.contains(pausedRecurring) && relaunched.contains(replacement),
+              "normal reminder mutation and relaunch retain supported recurrence and pause")
+        let unreadable = LocalReminder.listKey + ".unreadable"
+        let recoverable = [defaults.data(forKey: unreadable)].compactMap { $0 } +
+            (defaults.array(forKey: unreadable + ".history") as? [Data] ?? [])
+        check(recoverable.contains(mixed), "exact original mixed bytes survive later normal writes")
+
     }
     print("PASS unreadable reminder preservation and paused summary")
 }
