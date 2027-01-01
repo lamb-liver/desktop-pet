@@ -2,61 +2,13 @@ import AppKit
 import Foundation
 import CoreGraphics
 
-// Sample the pointer independently of gameplay/presentation. In particular,
-// refuge, menus and held-state early exits still update its history.
-struct CursorMotionSample {
-    let distance: Double
-    let speed: Double
-}
-
-struct CursorSampler {
-    private var last: CGPoint?
-    private var time: Double?
-
-    mutating func sample(_ cursor: CGPoint, at now: Double) -> CursorMotionSample {
-        defer { last = cursor; time = now }
-        guard let last, let time, now >= time else { return .init(distance: 0, speed: 0) }
-        let distance = hypot(cursor.x - last.x, cursor.y - last.y)
-        let elapsed = now - time
-        // After a suspended timer, motion is observable but its speed is not.
-        let speed = elapsed > 0.5 ? 0 : distance / max(0.008, elapsed)
-        return .init(distance: distance, speed: speed)
-    }
-
-    mutating func reset(to cursor: CGPoint, at now: Double) {
-        last = cursor
-        time = now
-    }
-}
-
-struct InputSnapshot {
-    let now: Double
-    let date: Date
-    let cursor: CGPoint
-    let buttons: Int
-    let motion: CursorMotionSample
-
-    var buttonsDown: Bool { buttons != 0 }
-
-    static func capture(using sampler: inout CursorSampler) -> InputSnapshot {
-        let now = PetRuntime.uptime()
-        let date = PetRuntime.now()
-        let cursor = PetRuntime.cursor()
-        let buttons = PetRuntime.buttons()
-        return .init(now: now, date: date, cursor: cursor, buttons: buttons,
-                     motion: sampler.sample(cursor, at: now))
-    }
-}
-
 // Tick loop, playback, cursor handling, and state machine.
 extension Companion3D {
     func enterState(_ next: PetState, clip id: String, now: Double, firstFrame: Int = 0, autonomous: Bool = false, interruption: CompanionTransitions.Exit? = nil, plannedStop: Bool = false) {
         patAt = nil
-        if next != .startWalk && next != .walk && next != .stopWalk { approaching=nil }
-        if next != .falling && next != .landing { drop = nil }
-        if next != .walk && next != .startWalk && next != .stopWalk { walkGoal = nil }
-        if next != .hopping { hop = nil }
-        let asset = playbackID(id)
+        prepareActivityTransition(next)
+        let logical = ClipID(id)
+        let asset = logical.playback(hasRightGait: pack.hasRightGait, facingLeft: facingLeft).rawValue
         let c = pack.clip(asset)
         if c.spec.id != asset {
             if panel != nil && refuge == nil { dropToFloor(now: now) }
@@ -67,65 +19,31 @@ extension Companion3D {
         // visible target. Only looping clips can change their entry phase.
         interaction.interrupt()
         let source = view.blend < 0.5 ? view.previousSample : view.sample
-        let flip = !pack.hasRightGait && Self.walkFlip(facingLeft: facingLeft, clip: id)
-        var targetFrame = DisplaySample(clip:c, index:min(c.spec.frames-1,max(0,firstFrame)), flipped:flip)
-        if let source {
-            var change = targetFrame.difference(from: source, threshold: pack.manifest.alphaThreshold)
-            // A manual interruption need not coincide with double support.
-            // Find the closest part of the deceleration, including a partial turn.
-            if next == .stopWalk && !plannedStop && firstFrame == 0 && c.spec.frames >= 18 {
-                let early = state == .startWalk && source.index < 8
-                let indices = early ? 10...17 : 0...9
-                var score = Double.infinity
-                for i in indices {
-                    let frame=DisplaySample(clip:c,index:i,flipped:flip)
-                    let cost=frame.difference(from:source,threshold:pack.manifest.alphaThreshold)
-                    if cost < score { targetFrame=frame; score=cost }
-                }
-                change=score
-            }
-            if (next == .idle || next == .perched) && firstFrame == 0 && c.spec.loop && source.clip.spec.id != id {
-                var best = targetFrame, score = change
-                for i in stride(from:1,to:c.spec.frames,by:1) {
-                    let candidate=DisplaySample(clip:c,index:i,flipped:flip)
-                    let d=candidate.difference(from:source,threshold:pack.manifest.alphaThreshold)
-                    if d < score { score=d; best=candidate }
-                }
-                if score + 0.008 < change { targetFrame=best; change=score }
-            }
-            let gait = next == .walk || next == .stopWalk || next == .startWalk
-            let patCut = pack.builtInPoses && (id == "seatpat" || source.clip.spec.id == "seatpat")
-            let blend = !patCut && interruption != .direct && Polish.allowCrossfade(prevFlip: source.flipped, nextFlip: targetFrame.flipped,
-                                              prevClip: source.clip.spec.id, nextClip: c.spec.id,
-                                              instantImpact: next == .landing, reduceMotion: reduceMotionEnabled)
-            let large = Polish.largePoseChange(prevClip: source.clip.spec.id, nextClip: c.spec.id) || Polish.dissimilarPose(change)
-            crossfadeDuration = (!blend || next == .landing || reduceMotionEnabled) ? 0.001 : (large ? 0.06 : (gait ? 0.12 : 0.18))
-            if interruption == .briefBlend { crossfadeDuration = min(0.06, crossfadeDuration) }
-            if blend {
-                view.previousSample = source
-                view.prevImage = source.clip.images[source.index]
-                view.prevFlipX = source.flipped
-                crossfadeElapsed = 0
-                view.crossfadeAlpha = 0
-            } else {
-                view.endBlend()
-                crossfadeElapsed = crossfadeDuration
-            }
+        let request = TransitionRequest(previous: state, next: next, logicalClip: logical,
+            firstFrame: firstFrame, plannedStop: plannedStop,
+            flipped: !pack.hasRightGait && Self.walkFlip(facingLeft: facingLeft, clip: id),
+            alphaThreshold: pack.manifest.alphaThreshold, builtIn: pack.builtInPoses,
+            reduceMotion: reduceMotionEnabled, interruption: interruption,
+            previousCrossfadeDuration: crossfadeDuration,
+            canSettle: pack.hasClip("settle"), canFlight: pack.hasClip("flight"),
+            drop: drop, bodyScale: Double(bodyScale))
+        let plan = CompanionTransitions.planTransition(from: source, to: c, request: request)
+        var targetFrame = plan.entry
+        crossfadeDuration = plan.duration
+        if plan.blend, let source {
+            view.previousSample = source
+            view.prevImage = source.clip.images[source.index]
+            view.prevFlipX = source.flipped
+            crossfadeElapsed = 0
+            view.crossfadeAlpha = 0
         } else {
             view.endBlend()
             crossfadeElapsed = crossfadeDuration
         }
-        releaseBridge = nil
+        releaseBridge = plan.releaseBridge?.rawValue
         releaseBridgeClip = nil
-        view.releasePose=nil
-        view.releaseStrength=0
-        if CompanionSchedule.isHeldClip(source?.clip.spec.id ?? "") {
-            if next == .sitDown && pack.hasClip("settle") { releaseBridge = "settle" }
-            if next == .falling, let plan=drop, plan.cause == .release {
-                let curve = Polish.landingCurve(height: Double(plan.height), impactSpeed: plan.topSpeed, scale: Double(bodyScale))
-                if curve.flightBlend >= 0.55 && pack.hasClip("flight") { releaseBridge = "flight" }
-            }
-        }
+        view.releasePose = nil
+        view.releaseStrength = 0
         if releaseBridge=="settle", !reduceMotionEnabled, let source, !source.flipped,
            let pose=pack.releasePose(source.clip.spec.id,source.index) {
             view.releasePose=pose
@@ -138,10 +56,7 @@ extension Companion3D {
             view.endBlend()
         }
         if next == .action && id == "stretch" { stretchGuardUntil = now + 0.3 }
-        playbackGeneration &+= 1
-        state = next
-        autonomousAction = next == .action && autonomous
-        activeClipID = id
+        commitActivity(next, clip: logical, autonomous: autonomous)
         clipTime = (next == .stopWalk || next == .action) ? Double(targetFrame.index)/c.spec.fps : 0
         gaitClipTime = (id == "start" || id == "stop") ? gaitReferenceFrame(id,time:clipTime,spec:c.spec) : clipTime*30
         phaseOffset = targetFrame.index
@@ -175,7 +90,7 @@ extension Companion3D {
         }
     }
 
-    private var walkDuration: Double { max(0.20, Double(walkCycles) * walkHalfSeconds) }
+    private var walkDuration: Double { walkPlan.duration }
 
     var stopDistance: CGFloat { pack.usesPoseGaitClock ? gaitSpan("stop",left:facingLeft) : strideSpeed * 10/30 }
 
@@ -209,7 +124,9 @@ extension Companion3D {
         let right = max(area.minX,area.maxX-panel.frame.width)
         let goal = min(right,max(area.minX,x))
         let delta = goal-position.x
-        guard abs(delta) >= minimumWalk else { return false }
+        let minimum = minimumWalk
+        let cap = approaching == nil ? CGFloat.infinity : 1.65 * panel.frame.width
+        guard abs(delta) >= minimum, cap >= minimum else { return false }
         let wantLeft = delta < 0
         if walking && wantLeft != facingLeft {
             pendingWalkLeft = wantLeft
@@ -224,24 +141,24 @@ extension Companion3D {
             turnDelay.start()
             return true
         }
+        let asset = ClipID("walk").playback(hasRightGait: pack.hasRightGait, facingLeft: wantLeft).rawValue
+        let spec = pack.clipSpec(asset)
+        let halfSeconds = pack.usesPoseGaitClock ?
+            (spec.map { Double(max(1,$0.frames/2))/max(1,$0.fps) } ?? 0.6) : 0.6
+        let edge = wantLeft ? position.x-area.minX : right-position.x
+        // Complete gait cycles round to a nearby pose. Bound their total
+        // distance for invitations so the last rounded stride cannot exceed
+        // Curiosity's 1.65-width limit; normal visits/walks keep their range.
+        let edges = min(edge, cap)
+        let startSpan = pack.usesPoseGaitClock ? gaitSpan("start",left:wantLeft) : strideSpeed*26/30
+        let fixed = pack.usesPoseGaitClock ? startSpan + gaitSpan("stop",left:wantLeft) : strideSpeed*36/30
+        guard let plan = WalkPlan.planned(from: position.x, to: goal, edges: edges,
+            speed: strideSpeed, halfSeconds: halfSeconds, startSpan: startSpan,
+            fixedSpan: fixed, facingLeft: wantLeft, previousGaitTime: gaitClipTime) else { return false }
         facingLeft = wantLeft
         deferredWalk = nil
         turnDelay.cancel()
-        walkSpeed = 0
-        let spec = pack.clipSpec(playbackID("walk"))
-        walkHalfSeconds = pack.usesPoseGaitClock ?
-            (spec.map { Double(max(1,$0.frames/2))/max(1,$0.fps) } ?? 0.6) : 0.6
-        let stride = strideSpeed*CGFloat(walkHalfSeconds)
-        let edges = facingLeft ? position.x-area.minX : right-position.x
-        let startSpan = pack.usesPoseGaitClock ? gaitSpan("start",left:wantLeft) : strideSpeed*26/30
-        let fixed = pack.usesPoseGaitClock ? startSpan + gaitSpan("stop",left:wantLeft) : strideSpeed*36/30
-        let count = Int(max(0,((abs(delta)-fixed)/stride).rounded()))
-        walkCycles = min(count,Int(max(0,((edges-fixed)/stride).rounded(.down))))
-        let sign:CGFloat=facingLeft ? -1 : 1
-        walkGoal = position.x + sign*(fixed+stride*CGFloat(walkCycles))
-        walkElapsed=0
-        walkSpan=stride*CGFloat(walkCycles)
-        walkOrigin=position.x+sign*startSpan
+        walkPlan = plan
         // The 15 fps walk loop was authored at this speed.
         enterState(.startWalk,clip:"start",now:now)
         return true
@@ -274,7 +191,7 @@ extension Companion3D {
     }
 
     func startVisit(_ planned:(CGWindowID,CGPoint), in area:CGRect, now:Double) {
-        visit = planned
+        visit = Visit(id: planned.0, point: planned.1)
         guard let goal = visitTarget(in:area) else { visit = nil; return }
         if !planWalk(to:goal.x,in:area,now:now) { launch(in:area,now:now) }
     }
@@ -289,11 +206,9 @@ extension Companion3D {
         let rise = pack.clip("rise")
         guard rise.spec.id == "rise" else { rest(now); return }
         facingLeft = false
-        checkedLaunch = false
-        checkedCrest = false
         let path = SillHop(from:position,to:goal,scale:bodyScale,
                            ceiling:area.maxY-panel.frame.height)
-        hop = path
+        hopProgress = HopProgress(path: path)
         enterState(.hopping,clip:"rise",now:now,firstFrame:path.index(0,frames:rise.spec.frames))
     }
 
@@ -306,17 +221,19 @@ extension Companion3D {
     }
 
     private func advanceHop(in area:CGRect, now:Double) {
-        guard let path = hop, let planned = visit else { dropToFloor(now:now); return }
-        let leaving = !checkedLaunch && clipTime >= path.prepare
-        let crest = !checkedCrest && clipTime >= path.prepare + path.flight*0.65
+        guard var progress = hopProgress, let planned = visit else { dropToFloor(now:now); return }
+        let path = progress.path
+        let leaving = !progress.checkedLaunch && clipTime >= path.prepare
+        let crest = !progress.checkedCrest && clipTime >= path.prepare + path.flight*0.65
         if leaving || crest {
             guard let end = visitTarget(in:area), hypot(end.x-path.to.x,end.y-path.to.y)<3 else {
                 if leaving { rest(now) }
                 else { dropToFloor(now:now,cause:.lostSupport) }
                 return
             }
-            if leaving { checkedLaunch = true }
-            if crest { checkedCrest = true }
+            if leaving { progress.checkedLaunch = true }
+            if crest { progress.checkedCrest = true }
+            hopProgress = progress
         }
         position = path.point(clipTime)
         panel.setFrameOrigin(position)
@@ -394,9 +311,8 @@ extension Companion3D {
 
     private func handleWelcome(_ input: InputSnapshot) -> Bool {
         let welcome = inactivity.observe(now: input.now, userMoved: input.motion.distance > 2.5 || input.buttonsDown)
-        guard welcome, canAutonomous else { return false }
-        guard state == .idle, seat == nil, refuge == nil else { return false }
-        if reminderHoldsSpeech(at: input.date) { return false }
+        guard CompanionBrain.shouldWelcomeAfterPause(due: welcome, autonomous: canAutonomous, phase: state,
+            seated: seat != nil, resting: refuge != nil, reminder: reminderHoldsSpeech(at: input.date)) else { return false }
         playWelcome(now: input.now)
         return true
     }
@@ -423,7 +339,12 @@ extension Companion3D {
     }
 
     @discardableResult
-    func updateHit(at cursor: CGPoint, buttons: Int? = nil) -> Bool {
+    func updateHit(at cursor: CGPoint) -> Bool {
+        updateHit(at: cursor, buttons: nil)
+    }
+
+    @discardableResult
+    func updateHit(at cursor: CGPoint, buttons: Int?) -> Bool {
         // A button already held outside the pet must not acquire a new drag target.
         let externalDrag = held == nil && (buttons ?? PetRuntime.buttons()) != 0
         let hit = !externalDrag && acceptsPointer(at: cursor)
@@ -504,7 +425,7 @@ extension Companion3D {
 
     private func advancePlayback(dt: Double) -> (LoadedClip, Bool) {
         let clip: LoadedClip
-        let asset=playbackID(activeClipID)
+        let asset = logicalClipID.playback(hasRightGait: pack.hasRightGait, facingLeft: facingLeft).rawValue
         if let shown = view.sample, shown.clip.spec.id == asset { clip = shown.clip }
         else { clip = pack.clip(asset) }
         if inDescent || hop != nil { clipTime += min(dt,0.05) }
@@ -518,27 +439,15 @@ extension Companion3D {
         }
         else { clipTime += dt }
         let finished: Bool
-        if let hop, state == .hopping {
-            frameIndex = hop.index(clipTime,frames:clip.spec.frames)
-            finished = false
-        } else if let drop, inDescent && activeClipID == "rise" {
-            frameIndex = drop.index(at:clipTime,frames:clip.spec.frames)
-            finished = false
-        } else {
-            (frameIndex, finished) = CompanionSchedule.sample(
-                clip.spec, time: clipTime, phase: phaseOffset,
-                stretchLimit: activeClipID == "stretch" ? pack.stretchLimit : nil,
-                alignFrames: (pack.builtInPoses || walking) && !effectiveLowPower
-            )
-        }
+        (frameIndex, finished) = CompanionAnimator.sample(state: state, logicalClip: logicalClipID,
+            spec: clip.spec, time: clipTime, phase: phaseOffset, hop: hop, drop: drop,
+            stretchLimit: activeClipID == "stretch" ? pack.stretchLimit : nil,
+            alignFrames: (pack.builtInPoses || walking) && !effectiveLowPower)
         if view.prevImage != nil {
-            crossfadeElapsed += dt
-            if crossfadeElapsed >= crossfadeDuration {
-                view.endBlend()
-            } else {
-                let u = crossfadeElapsed / crossfadeDuration
-                view.crossfadeAlpha = CGFloat(u*u*(3-2*u))
-            }
+            let progress = CompanionAnimator.blend(elapsed: crossfadeElapsed, duration: crossfadeDuration, dt: dt)
+            crossfadeElapsed = progress.elapsed
+            if progress.finished { view.endBlend() }
+            else { view.crossfadeAlpha = progress.alpha }
         }
         if held == nil { view.dragTiltDeg = CGFloat(sway.angle) }
         return (clip, finished)
@@ -555,7 +464,7 @@ extension Companion3D {
                 sample = DisplaySample(clip:c, index:Int(frame), flipped:false)
             } else { releaseBridge = nil; releaseBridgeClip = nil }
         }
-        if state != .idle || quiet || !canRespond { gazeReference=nil; social.gazeX=0; social.gazeY=0 }
+        if state != .idle || quiet || !canRespond { gazeReference=nil; social.gaze.x=0; social.gaze.y=0 }
         if singleTap == nil && state == .idle && !quiet && canRespond && pack.hasClip("gaze") && view.prevImage == nil && !effectiveLowPower && !reduceMotionEnabled {
             let box = panel.frame
             let dx = cursor.x-(box.minX+box.width*headXFrac), dy = cursor.y-(box.minY+box.height*headYFrac)
@@ -564,15 +473,15 @@ extension Companion3D {
             let moved = input.motion.distance > 2
             let side = gazeGate.observe(Double(dx / max(1, anatomyWidth)))
             let follow = glance.allowFollow(near: near, cursorMoved: moved, dt: dt) && side != 0
-            if near || abs(social.gazeX)+abs(social.gazeY)>0.08 {
+            if near || abs(social.gaze.x)+abs(social.gaze.y)>0.08 {
                 if near && pack.hasClip("breath") { pack.prefetch("breath") }
                 if near && (gazeReference.map { hypot(cursor.x-$0.x,cursor.y-$0.y)>2 } ?? true) {
-                    social.watching=0
+                    social.gaze.watching=0
                     gazeReference=cursor
                 }
-                social.watching += dt
-                if follow || abs(social.gazeX)+abs(social.gazeY)>0.08 {
-                    let index = social.lookIndex(dx:follow ? dx/(anatomyWidth*0.85) : 0,dy:follow ? dy/anatomyWidth : 0,dt:dt,phase:clipTime)
+                social.gaze.watching += dt
+                if follow || abs(social.gaze.x)+abs(social.gaze.y)>0.08 {
+                    let index = social.gaze.lookIndex(dx:follow ? dx/(anatomyWidth*0.85) : 0,dy:follow ? dy/anatomyWidth : 0,dt:dt,phase:clipTime)
                     // The same 45 head directions have two additional breathing poses.
                     let breath = 1-cos(clipTime*2*Double.pi/3.35)
                     let inhale = index<45 && breath>=0.5 && pack.hasClip("breath")
@@ -583,42 +492,32 @@ extension Companion3D {
                         sample = DisplaySample(clip:gaze,index:pose,flipped:false)
                     }
                 }
-            } else { gazeReference=nil; social.watching=0 }
+            } else { gazeReference=nil; social.gaze.watching=0 }
             // Keep clipTime so leaving gaze does not restart idle breathing.
         }
-        if releaseBridge=="settle",view.releasePose != nil,!reduceMotionEnabled,sample.clip.spec.id=="settle" {
-            view.releaseStrength=ReleasePoseOffset.strength(clipTime)
-        } else {
-            view.releaseStrength=0
-        }
-        view.setFrameSample(sample)
+        let releaseStrength = releaseBridge == "settle" && view.releasePose != nil &&
+            !reduceMotionEnabled && sample.clip.spec.id == "settle" ? ReleasePoseOffset.strength(clipTime) : 0
+        CompanionPresenter.frame(sample, releaseStrength: releaseStrength, on: view)
         cursorNearby = panel.frame.insetBy(dx:-24,dy:-24).contains(cursor)
-        if var e = view.emote {
-            e.age += dt
-            view.emote = e.age < e.duration ? e : nil
-        }
+        CompanionPresenter.advanceFeedback(on: view, dt: dt)
     }
 
     private func handleCursor(_ input: InputSnapshot, dt: Double) -> Bool {
         let cursor = input.cursor, now = input.now
         if let area=screen?.visibleFrame {
-            let externalDrag = held == nil && input.buttonsDown
-            let allowed = exploring && Polish.approachAllowed(enabled: approachCursor,
-                buttonsDown: input.buttonsDown, draggingExternal: externalDrag, cursorSpeed: input.motion.speed)
-            if let aim=approaching {
-                let moved=hypot(cursor.x-aim.x,cursor.y-aim.y)>panel.frame.width*0.72
-                if !allowed || moved || abs(cursor.x-panel.frame.midX)<panel.frame.width*0.87 {
-                    approaching=nil
-                    cancelPendingTurn()
-                    if state == .startWalk || state == .walk { beginStopWalk(now: now); return true }
-                }
+            let intent = CompanionBrain.approachIntent(input: input, frame: panel.frame, aim: approaching,
+                exploring: exploring, enabled: approachCursor, held: held != nil, phase: state,
+                seated: seat != nil, tapping: singleTap != nil, stage: social.absence.stage,
+                awaitingReturn: interaction.awaitingReturn(at: now))
+            if intent.abort != .none {
+                approaching = nil
+                cancelPendingTurn()
+                if intent.abort == .brake { beginStopWalk(now: now); return true }
             }
-            if curiosity.observe(cursor,frame:panel.frame,area:area,dt:dt,
-                  eligible:allowed && state == .idle && seat == nil && singleTap==nil && social.stage<2 && !interaction.awaitingReturn(at:now)) != nil {
+            if let stop = curiosity.observe(cursor, frame: panel.frame, area: area, dt: dt,
+                                            eligible: intent.inviteEligible) {
                 approaching=cursor
-                let stop = Polish.approachStopX(cursorX: Double(cursor.x), panelMidX: Double(panel.frame.midX),
-                                                panelW: Double(panel.frame.width), areaMin: Double(area.minX), areaMax: Double(area.maxX))
-                if planWalk(to: CGFloat(stop), in:area, now:now) {
+                if planWalk(to: stop, in:area, now:now) {
                     social.rest()
                     nextVisitAt=max(nextVisitAt,now+12)
                     return true
@@ -633,20 +532,25 @@ extension Companion3D {
         if handleWelcome(input) { return true }
         if handleStroke(at: cursor, now: now, buttons: input.buttons) { return true }
         if canAutonomous {
-            social.away += dt
-            let moving = social.lastCursor != nil && input.motion.distance > 2
-            social.lastCursor = cursor
-            if moving && cursorNearby {
-                let returning = social.stage >= 2
+            social.absence.away += dt
+            let intent = CompanionBrain.nearbyReturnIntent(
+                moved: social.absence.lastCursor != nil && input.motion.distance > 2,
+                nearby: cursorNearby, stage: social.absence.stage, phase: state, clip: logicalClipID,
+                queued: queuedAction != nil, tapping: singleTap != nil,
+                awaitingReturn: interaction.awaitingReturn(at: now), reminder: reminderHoldsSpeech(at: input.date))
+            social.absence.lastCursor = cursor
+            switch intent {
+            case .observe: break
+            case .rest: social.rest()
+            case .holdForReminder:
                 social.rest()
-                if returning && queuedAction == nil && singleTap == nil && !interaction.awaitingReturn(at:now)
-                    && (state == .idle || (state == .action && activeClipID == "drowsy")) {
-                    if reminderHoldsSpeech(at: input.date) { return true }
-                    playWelcome(now: now)
-                    return true
-                }
+                return true
+            case .welcome:
+                social.rest()
+                playWelcome(now: now)
+                return true
             }
-        } else { social.rest(); social.lastCursor=nil }
+        } else { social.rest(); social.absence.lastCursor=nil }
         return false
     }
 
@@ -701,7 +605,7 @@ extension Companion3D {
             guard trackSeat(now: now, input: input) else { return }
             // Presentation may anticipate a frame by a few milliseconds.
             // Keep ledge departure on the original physical timeline.
-            let releaseFrame = (clip.spec.frames - 1) * 31 / 35
+            let releaseFrame = RiseReference.departureFrame(frames: clip.spec.frames)
             if invalidSeatSince == nil && (finished || clipTime * clip.spec.fps >= Double(releaseFrame)) {
                 dropToFloor(now:now,cause:.departure)
             }
@@ -785,45 +689,55 @@ extension Companion3D {
         let now = input.now
         if deferredWalk != nil || turnDelay.remaining > 0 { return }
         if !canAutonomous || singleTap != nil || interaction.awaitingReturn(at:now) { return }
-        if social.away >= Rules.awayDrowsyAfter(hour: localClock(at: input.date).hour) && social.stage < 2 {
-            social.stage=2
-            enterState(.action,clip:"drowsy",now:now, autonomous:true)
-            respond("zZ",.systemIndigo)
+        switch CompanionBrain.awayIntent(away: social.absence.away, stage: social.absence.stage,
+                                         hour: localClock(at: input.date).hour) {
+        case .drowsy:
+            social.absence.stage = 2
+            enterState(.action, clip: "drowsy", now: now, autonomous: true)
+            respond("zZ", .systemIndigo)
             return
-        }
-        if social.away >= 45 && social.stage == 0 {
-            social.stage=1
-            enterState(.action,clip:"look",now:now, autonomous:true)
-            respond("?",.systemTeal)
+        case .noticeAway:
+            social.absence.stage = 1
+            enterState(.action, clip: "look", now: now, autonomous: true)
+            respond("?", .systemTeal)
             return
-        }
-        if social.stage >= 2 {
-            if social.away < 150 { return }
+        case .waitForNap: return
+        case .finishNap:
             // A nap always ends by itself, even with no further input.
             social.rest()
             stateTimeLeft=3
             nextLifeAt=now+18
             nextVisitAt=now+15
+        default: break
         }
-        if (view.sample?.clip.spec.id == "gaze" || view.sample?.clip.spec.id == "breath") && social.watching < 1.4 { return }
+        if (view.sample?.clip.spec.id == "gaze" || view.sample?.clip.spec.id == "breath") && social.gaze.watching < 1.4 { return }
         stateTimeLeft -= dt
         if curiosity.target != nil {return}
-        if exploring && !companionOnly && seekSill && visit == nil && now >= nextVisitAt {
-            nextVisitAt = now + PetRuntime.random(18...36)
-            if let sillHit = nearbySill(in: rect) {
-                startVisit(sillHit,in:rect,now:now)
+        let intents = CompanionBrain.idleIntents(
+            canVisit: exploring && !companionOnly && seekSill && visit == nil && now >= nextVisitAt,
+            canPlayLife: lifeEnabled && now >= nextLifeAt &&
+                (!canRespond || social.absence.away < 40 || (social.absence.away > 50 && social.absence.away < 114)),
+            canWander: mode == .free && stateTimeLeft <= 0)
+        for intent in intents {
+            switch intent {
+            case .visitWindow:
+                nextVisitAt = now + PetRuntime.random(18...36)
+                if let sillHit = nearbySill(in: rect) {
+                    startVisit(sillHit,in:rect,now:now)
+                    return
+                }
+                // No viable ledge: continue to the next opportunity.
+            case .lifeAction:
+                nextLifeAt = now + PetRuntime.random(18...38)
+                let pick = nextLifeAction(at: input.date)
+                facingLeft = false
+                enterState(.action, clip: pick, now: now, autonomous:true)
                 return
+            case .wander:
+                chooseTarget(in: rect, now: now)
+                return
+            default: continue
             }
-        }
-        if lifeEnabled && now >= nextLifeAt && (!canRespond || social.away < 40 || (social.away > 50 && social.away < 114)) {
-            nextLifeAt = now + PetRuntime.random(18...38)
-            let pick = nextLifeAction(at: input.date)
-            facingLeft = false
-            enterState(.action, clip: pick, now: now, autonomous:true)
-            return
-        }
-        if mode == .free && stateTimeLeft <= 0 {
-            chooseTarget(in: rect, now: now)
         }
     }
 

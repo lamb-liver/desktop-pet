@@ -42,6 +42,51 @@ struct DisplaySample {
     }
 }
 
+// The weak view owner exposes only rendering facts and input commands. Window
+// placement, the desktop state machine and grab physics stay on the controller.
+protocol PetViewOwner: AnyObject {
+    var viewPack: PetPack? { get }
+    var shadowBodySize: CGSize? { get }
+    func shadowAnchor(flipped: Bool) -> CGPoint
+    var shadowClearance: CGFloat? { get }
+    var shadowSeated: Bool { get }
+    var walkSpeed: Double { get }
+    var dragged: Bool { get }
+    var viewGrip: CGPoint? { get }
+    var reduceMotionEnabled: Bool { get }
+    var widthPt: Int { get }
+    var canOpenPetMenu: Bool { get }
+    func toggleHideShow()
+    func toggleLockClickThrough()
+    func requestWidth(_ width: Int)
+    func doGreeting()
+    func quitApp()
+    func openPetMenu(event: NSEvent?, anchor: NSView?)
+    @discardableResult func updateHit(at cursor: CGPoint, buttons: Int?) -> Bool
+    func acceptsPointer(at cursor: CGPoint) -> Bool
+    func grab(_ point: CGPoint, clicks: Int?)
+    func drag(_ point: CGPoint)
+    func release(clicks: Int, at point: CGPoint)
+}
+
+extension Companion3D: PetViewOwner {
+    var viewPack: PetPack? { pack }
+    var shadowBodySize: CGSize? { pack == nil ? nil : CGSize(width: anatomyWidth, height: anatomyHeight) }
+    func shadowAnchor(flipped: Bool) -> CGPoint {
+        guard let pack else { return CGPoint(x: 0.5, y: 0.032) }
+        let y = CGFloat(seat != nil ? pack.manifest.seatYFrac : pack.manifest.footYFrac)
+        guard pack.bodyScale.heightCm > 0 else { return CGPoint(x: 0.5, y: y) }
+        let x = seat != nil ? CGFloat(pack.manifest.sitXFrac) : (flipped ? 1-headXFrac : headXFrac)
+        return CGPoint(x: x, y: y)
+    }
+    var shadowClearance: CGFloat? {
+        guard pack != nil, let area = screen?.visibleFrame else { return nil }
+        return max(0, position.y - floorOrigin(in: area))
+    }
+    var shadowSeated: Bool { seat != nil }
+    var viewGrip: CGPoint? { pack?.externalGrab == true ? sway.grip : nil }
+}
+
 final class Pet3DView: NSView {
     var currentImage: NSImage? { didSet { invalidateFrame() } }
     var releasePose: ReleasePoseOffset? { didSet { invalidateFrame() } }
@@ -54,28 +99,21 @@ final class Pet3DView: NSView {
 
     // Feedback is drawn in the same panel and never expands the hit mask.
     var emote: EmoteParticle? { didSet { invalidateFrame() } }
-    var shadowYFrac: CGFloat {
-        guard let p = companion, let pack = p.pack else { return 0.032 }
-        return CGFloat(p.seat != nil ? pack.manifest.seatYFrac : pack.manifest.footYFrac)
-    }
+    var shadowYFrac: CGFloat { companion?.shadowAnchor(flipped: flipX).y ?? 0.032 }
     var squashX: CGFloat = 1
     var squashY: CGFloat = 1
     var shadowWidthScale: CGFloat = 1
     var shadowHeightScale: CGFloat = 1
-    var shadowXFrac: CGFloat {
-        guard let p = companion, p.pack.bodyScale.heightCm > 0 else { return 0.5 }
-        return p.seat != nil ? CGFloat(p.pack.manifest.sitXFrac) : (flipX ? 1-p.headXFrac : p.headXFrac)
-    }
-    var shadowBodyWidth: CGFloat { companion?.anatomyWidth ?? bounds.width }
-    var shadowBodyHeight: CGFloat { companion?.anatomyHeight ?? bounds.height }
+    var shadowXFrac: CGFloat { companion?.shadowAnchor(flipped: flipX).x ?? 0.5 }
+    var shadowBodyWidth: CGFloat { companion?.shadowBodySize?.width ?? bounds.width }
+    var shadowBodyHeight: CGFloat { companion?.shadowBodySize?.height ?? bounds.height }
     var shadowAlpha: CGFloat {
-        guard let p = companion else { return 0 }
-        guard let area = p.screen?.visibleFrame else { return 0.82 }
-        let clearance = max(0, p.position.y - p.floorOrigin(in: area))
+        guard let owner = companion else { return 0 }
+        guard let clearance = owner.shadowClearance else { return 0.82 }
         let pose = contactShadowPose(clearance: Double(clearance), panelH: Double(shadowBodyHeight),
-                                     motion: p.walkSpeed, squashY: Double(squashY),
-                                     seated: p.seat != nil)
-        if p.dragged { return CGFloat(pose.alpha) * max(0, 1 - clearance / 36.0) / max(0.05, 1 - min(1, clearance / max(40, shadowBodyHeight * 0.65))) }
+                                     motion: owner.walkSpeed, squashY: Double(squashY),
+                                     seated: owner.shadowSeated)
+        if owner.dragged { return CGFloat(pose.alpha) * max(0, 1 - clearance / 36.0) / max(0.05, 1 - min(1, clearance / max(40, shadowBodyHeight * 0.65))) }
         return CGFloat(pose.alpha)
     }
 
@@ -166,13 +204,10 @@ final class Pet3DView: NSView {
         }
     }
 
-    private var grip: CGPoint? {
-        guard let pet = companion, pet.pack?.externalGrab == true else { return nil }
-        return pet.sway.grip
-    }
+    private var grip: CGPoint? { companion?.viewGrip }
     var dragTiltDeg: CGFloat = 0.0 { didSet { if abs(oldValue - dragTiltDeg) > 0.05 { invalidateFrame() } } }
     var flipX = false { didSet { if oldValue != flipX { invalidateFrame() } } }
-    weak var companion: Companion3D?
+    weak var companion: (any PetViewOwner)?
 
     var sample: DisplaySample?
     var previousSample: DisplaySample?
@@ -221,7 +256,7 @@ final class Pet3DView: NSView {
 
     var uprightSample: (DisplaySample, PetPack)? {
         guard releaseStrength<=0, prevImage == nil, emote == nil, sillGuide == nil, !insideShelf,
-              !hasPoseTransform, let sample, let pack = companion?.pack, pack.hasPoses,
+              !hasPoseTransform, let sample, let pack = companion?.viewPack, pack.hasPoses,
               sample.clip.images[sample.index] === currentImage else { return nil }
         return (sample, pack)
     }
@@ -241,7 +276,7 @@ final class Pet3DView: NSView {
     }
 
     private func configureCanvas() {
-        let eligible = window != nil && companion?.pack?.hasPoses == true
+        let eligible = window != nil && companion?.viewPack?.hasPoses == true
         if eligible, let canvas {
             if canvas.frame != bounds {
                 canvas.frame = bounds
@@ -303,7 +338,7 @@ final class Pet3DView: NSView {
     }
 
     private func sourceImage(_ input: NSImage) -> CGImage? {
-        if canvas != nil, let pack = companion?.pack,
+        if canvas != nil, let pack = companion?.viewPack,
            let frame = input === currentImage ? sample : previousSample,
            frame.clip.images[frame.index] === input,
            let source = FrameStore.sourceImage(frame, pack: pack) { return source }
@@ -312,7 +347,7 @@ final class Pet3DView: NSView {
 
     private func imageForDisplay(_ input: NSImage) -> FrameStore.FilteredImage {
         // Preserve the original 1× idle downsampling before cropping.
-        if companion?.pack?.hasPoses == true,
+        if companion?.viewPack?.hasPoses == true,
            let spec = sample?.clip.spec, spec.id == "idle",
            spec.frames <= 96, bounds.width * 2 <= CGFloat(spec.width),
            window?.backingScaleFactor == 1, prevImage == nil {

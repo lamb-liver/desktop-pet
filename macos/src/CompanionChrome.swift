@@ -51,7 +51,7 @@ extension Companion3D {
         if let event = grabSpeech.takeHeldEvent(now, oncePerPhase: dialogue.oncePerPhase) { speak(event) }
     }
 
-    func setupDiscoverabilityChrome() {
+    func setupDiscoverabilityChrome(configureWindows: Bool = true) {
         let bar = PetHoverBarView(frame: NSRect(origin: .zero, size: PetHoverBarView.barSize))
         bar.owner = self
         hoverPanel = PetChromePanel(overlay: bar)
@@ -60,11 +60,13 @@ extension Companion3D {
         let hint = PetHintView(frame: NSRect(x: 0, y: 0, width: 240, height: 30))
         hintPanel = PetChromePanel(overlay: hint)
         hintView = hint
-        applyPinnedLevels()
-        applyCollectionBehavior()
-
+        if configureWindows {
+            applyPinnedLevels()
+            applyCollectionBehavior()
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-            self?.maybeShowIntroHint()
+            guard let self, self.startupPhase != .terminating else { return }
+            self.maybeShowIntroHint()
         }
     }
 
@@ -165,7 +167,7 @@ extension Companion3D {
     func updateHoverChrome(cursor: CGPoint, now: Double, input: InputSnapshot? = nil) {
         guard let hp = hoverPanel, let hoverBar, let panel else { return }
         updateHint(now: now)
-        let overlay = Safety.resolveOverlay(manualPass: lockClickThrough, timedPass: temporaryUntil != nil, rulePass: ruleQuiet,
+        let overlay = Safety.resolveOverlay(manualPass: manualPassThrough, timedPass: temporaryUntil != nil, rulePass: ruleQuiet,
                                             hidden: !status.interactive || !panel.isVisible, hoverEnabled: hoverChromeEnabled,
                                             interactive: status.interactive, held: held != nil, menuOpen: menuOpen)
         if let closePanel, closePanel.ignoresMouseEvents != overlay.closeIgnoresMouse {

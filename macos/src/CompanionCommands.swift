@@ -77,8 +77,12 @@ extension Companion3D {
         view.emote = nil
         cancelTap()
         interaction.interrupt()
-        lockClickThrough.toggle()
-        DesktopFlag.lockClickThrough.save(lockClickThrough, to: PetRuntime.defaults)
+        if launchPassThrough {
+            launchPassThrough = false
+        } else {
+            lockClickThrough.toggle()
+            DesktopFlag.lockClickThrough.save(lockClickThrough, to: PetRuntime.defaults)
+        }
         refreshPointerControls()
         announcePassThroughChange()
     }
@@ -153,10 +157,17 @@ extension Companion3D {
         activityTimer?.invalidate()
         activityTimer = nil
         guard !screensAsleep else { return }
-        guard let next = CompanionSchedule.activityDelay(
+        guard var next = CompanionSchedule.activityDelay(
             now: PetRuntime.now(), snooze: snoozeUntil, reminder: activeReminder?.fireAt,
             temporaryPass: temporaryUntil
         ) else { return }
+        if !companionOnly, snoozeUntil == nil, foregroundRule != .hide,
+           let recheckAt = desktopMonitor.lastDecision.recheckAt {
+            let remaining = recheckAt - PetRuntime.uptime()
+            // Only accelerate an already eligible activity timer; ignore
+            // expired deadlines so a stale verdict cannot spin the run loop.
+            if remaining > 0 { next = min(next, max(0.05, remaining)) }
+        }
         let poll = Timer(timeInterval:next, target:self, selector:#selector(refreshActivity),userInfo:nil,repeats:false)
         poll.fireDate = Date(timeIntervalSinceNow:next)
         poll.tolerance = min(0.08, next * 0.05)
@@ -195,7 +206,7 @@ extension Companion3D {
 
     @objc func powerStateChanged() {
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
+            guard let self, self.startupPhase != .terminating else { return }
             if #available(macOS 12.0, *) {
                 self.lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
             }
@@ -315,7 +326,7 @@ extension Companion3D {
     func resetDesktopSettings() {
         withBatchedMenuUpdates {
             setMode(.free)
-            if lockClickThrough || temporaryUntil != nil {
+            if manualPassThrough || temporaryUntil != nil {
                 view.emote = nil
                 cancelTap()
                 interaction.interrupt()
@@ -325,6 +336,7 @@ extension Companion3D {
             if !responsive { social.rest() }
             pinned = true
             lockClickThrough = false
+            launchPassThrough = false
             followAllSpaces = true
             lifeEnabled = true
             strokesEnabled = true
@@ -390,6 +402,7 @@ extension Companion3D {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        stopStartupAndServices()
         unregisterGlobalHotkeys()
         timer?.invalidate(); timer = nil
         activityTimer?.invalidate(); activityTimer = nil
@@ -397,7 +410,7 @@ extension Companion3D {
         stopEnergyTimer()
         hideHoverChrome()
         for window in allPanels { window.orderOut(nil) }
-        if let statusItem { NSStatusBar.system.removeStatusItem(statusItem) }
+        if let statusItem { NSStatusBar.system.removeStatusItem(statusItem); self.statusItem = nil }
         DistributedNotificationCenter.default().removeObserver(self)
         if sizeSaveTimer != nil { saveSizes() }
     }

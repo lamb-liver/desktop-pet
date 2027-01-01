@@ -60,19 +60,22 @@
 | --- | --- |
 | `macos/src/Rules.swift` | 與 `rules.hpp` 對齊的純規則 |
 | `macos/src/pet-main.swift` | `Companion3D` 儲存狀態、AppKit delegate 與恢復入口 |
-| `macos/src/CompanionStartup.swift`、`CompanionPreferences.swift` | 啟動順序與既有偏好載入 |
-| `macos/src/CompanionPack.swift` | 角色選擇、驗證與安裝套用 |
-| `macos/src/CompanionSimulation.swift` | tick、播放、狀態機 |
+| `macos/src/CompanionStartup.swift`、`CompanionPreferences.swift` | 啟動旗標、載入／就緒／終止生命週期、主執行緒通知與既有偏好 |
+| `macos/src/CompanionPack.swift` | 角色選擇、背景驗證結果、主執行緒安裝套用與過期任務隔離 |
+| `macos/src/CompanionSimulation.swift` | tick 編排、輸入與播放、執行行為意圖 |
+| `macos/src/CompanionSimulationCore.swift` | 輸入快照、邏輯／素材 ClipID、狀態與移動資料、純轉場計畫、動畫取樣與呈現 |
+| `macos/src/DesktopMotion.swift` | 位移、風向反應、落地／跳躍與社交值型別 |
 | `macos/src/CompanionGrab.swift` | 抓放、摸頭、步態 |
 | `macos/src/CompanionChrome.swift` | 懸停列、氣泡、狀態列圖示 |
 | `macos/src/CompanionReminders.swift` | 本機提醒 |
 | `macos/src/CompanionEnergyLink.swift` | HoYoLAB 排程 |
 | `macos/src/CompanionCommands.swift` | 選單命令、計時器、寬度 |
-| `macos/src/CompanionActivity.swift` | 前景規則與避讓 |
+| `macos/src/CompanionActivity.swift` | 前景規則與避讓套用 |
+| `macos/src/DesktopMonitor.swift`、`DisplayRouting.swift` | 掃描代際、App 分類快取、螢幕幾何與保護決策 |
 | `macos/src/PetPack.swift`、`FrameStore.swift` | 影格包 |
 | `macos/src/PetIcons.swift` | 向量圖示 |
 | `macos/src/PetChrome.swift` | 懸停列與提示膠囊 |
-| `macos/src/Pet3DView.swift` | 角色繪製 |
+| `macos/src/Pet3DView.swift` | 角色繪製、與呈現端的受限弱引用介面 |
 | `macos/src/Pet3DViewInput.swift` | 滑鼠、鍵盤、輔助使用 |
 
 ### 平台殼

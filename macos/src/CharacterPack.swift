@@ -55,9 +55,9 @@ enum CharacterPackCatalog {
                            problem: invalid ? folder + " · ID 無效或保留，請檢查 character.json" : "")
     }
 
-    static func scan() -> [PackListing] {
-        ensurePacksRoot()
-        let urls = (try? FileManager.default.contentsOfDirectory(at: packsRoot, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])) ?? []
+    static func scan(root: URL = packsRoot) -> [PackListing] {
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let urls = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])) ?? []
         var found: [PackListing] = []
         var first: [String:Int] = [:]
         for url in urls {

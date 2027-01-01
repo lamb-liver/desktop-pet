@@ -5,12 +5,11 @@ import CoreGraphics
 // Foreground rules, multi-monitor placement, and game refuge.
 extension Companion3D {
     func updateAppObservers() {
+        foregroundEventMonitor.removeAll()
+        guard !companionOnly, startupPhase != .terminating else { return }
         let center = NSWorkspace.shared.notificationCenter
         for name in Self.appNotifications {
-            center.removeObserver(self, name: name, object: nil)
-            if !companionOnly {
-                center.addObserver(self, selector: #selector(applicationsChanged(_:)), name: name, object: nil)
-            }
+            foregroundEventMonitor.observe(center, name: name) { [weak self] note in self?.applicationsChanged(note) }
         }
     }
 
@@ -98,7 +97,11 @@ extension Companion3D {
     }
 
     @objc func applicationsChanged(_ note: Notification) {
+        guard startupPhase != .terminating else { return }
         if companionOnly && Self.appNotifications.contains(note.name) { return }
+        // Actual foreground/Space/sleep events supersede an asynchronous
+        // snapshot. Ordinary activity polling leaves its epoch intact.
+        desktopMonitor.environmentChanged()
         nextWindowCheck = 0
         if note.name == NSWorkspace.screensDidSleepNotification {
             handleScreenSleep()
@@ -148,6 +151,8 @@ extension Companion3D {
     }
 
     @objc func displayChanged() {
+        guard startupPhase != .terminating else { return }
+        desktopMonitor.environmentChanged()
         guard checkSessionScreen() else { return }
         prepareDesktopChange()
         settingsWindow?.reloadDesktop()
@@ -159,7 +164,7 @@ extension Companion3D {
 
     func evaluateActivity(endingSnooze cancel: Bool, windowList: CFArray? = nil, usedPrefetch: Bool = false) {
         // Notifications may arrive before the startup pack and panels are ready.
-        guard panel != nil, closePanel != nil else { return }
+        guard startupPhase != .terminating, panel != nil, closePanel != nil else { return }
         let now = PetRuntime.uptime()
         // An asynchronous scan re-enters here. Update timers and menus once,
         // after the result, instead of rebuilding them on both passes.
@@ -226,12 +231,12 @@ extension Companion3D {
             applyProtection(true, now: now)
             return
         }
-        let route = desktopMonitor.destination(for: list, frontApp: frontApp, ruleQuiet: ruleQuiet,
-            extraGames: extraGames, displays: layout.displays, fits: layout.fits, preferred: layout.preferred,
+        let decision = desktopMonitor.destination(for: list, frontApp: frontApp, ruleQuiet: ruleQuiet,
+            extraGames: extraGames, displays: layout.displays, preferred: layout.preferred,
             now: now, avoidFullscreen: avoidFullscreen)
         let reveal = revealAfterScan
         revealAfterScan = false
-        switch route {
+        switch decision.route {
         case .normal: applyProtection(false, now: now, immediate: reveal)
         case .hidden: applyProtection(true, now: now)
         case .rest(let i): restOnDisplay(screens[i], now: now)
@@ -239,17 +244,20 @@ extension Companion3D {
         keepPetFrontIfNeeded()
     }
 
-    private func makeDisplayLayout(screens: [NSScreen]) -> (displays: [CGRect], fits: [Bool], preferred: Int?)? {
+    private func makeDisplayLayout(screens: [NSScreen]) -> (displays: [RoutingDisplay], preferred: Int?)? {
         guard let top = screens.first?.frame.maxY, let closePanel else { return nil }
-        let displays = screens.map {
-            CGRect(x: $0.frame.minX, y: top - $0.frame.maxY, width: $0.frame.width, height: $0.frame.height)
-        }
-        let fits = screens.map { display in
+        let displays = screens.map { display in
             let size = display == screen ? panelSize : PetSizes.size(rememberedWidth(display))
-            return allowed(display) && display.visibleFrame.width >= max(size.width, closePanel.frame.width) + 24 &&
+            let fits = allowed(display) && display.visibleFrame.width >= max(size.width, closePanel.frame.width) + 24 &&
                 display.visibleFrame.height >= size.height + closePanel.frame.height + 24
+            let desktopTop = max(0, display.frame.maxY - display.visibleFrame.maxY)
+            let notchTop: CGFloat
+            if #available(macOS 12.0, *) { notchTop = display.safeAreaInsets.top }
+            else { notchTop = 0 }
+            return RoutingDisplay(frame: AppKitRect(display.frame).quartz(top: top), fits: fits,
+                                  notchTopInset: notchTop, desktopTopInset: desktopTop)
         }
-        return (displays, fits, screens.firstIndex { $0 == screen })
+        return (displays, screens.firstIndex { $0 == screen })
     }
 
     func applyProtection(_ hide: Bool, now: Double, immediate: Bool = false) {

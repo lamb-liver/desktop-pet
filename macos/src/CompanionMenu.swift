@@ -32,6 +32,7 @@ extension Companion3D: NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        if startupPhase == .loading || startupPhase == .terminating { populateLoadingMenu(menu); return }
         if menu is CharacterPackSubmenu {
             populatePackItems(menu, listings: CharacterPackCatalog.scan())
             return
@@ -307,7 +308,7 @@ extension Companion3D: NSMenuDelegate {
     private func addPassItem(to m: NSMenu) {
         let title = temporaryUntil == nil ? "滑鼠穿透" : "結束計時穿透"
         add(m, Safety.menuTitle(title, chord: passHotkey), "cursorarrow",
-            #selector(toggleLockClickThrough), checked: lockClickThrough).keyEquivalent = "p"
+            #selector(toggleLockClickThrough), checked: manualPassThrough).keyEquivalent = "p"
         let annotation = Product.passAnnotation(passSources)
         if !annotation.isEmpty { note(m, annotation) }
     }

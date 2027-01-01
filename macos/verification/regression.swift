@@ -4,6 +4,10 @@ func startupChecks() {
     let early = Companion3D()
     check(!early.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false),
           "Finder reopen is handled even before panel creation")
+    early.view.companion = early
+    check(early.view.shadowXFrac == 0.5 && early.view.shadowYFrac == 0.032 &&
+          early.view.shadowBodyWidth == early.view.bounds.width && early.view.shadowBodyHeight == early.view.bounds.height,
+          "uninitialized view owner uses safe shadow defaults")
     early.shielded = false
     early.displayChanged()
     early.refreshActivity()
@@ -616,7 +620,6 @@ func packFallbackTest() throws {
         check(boot.loadStartupPack()?.rootURL.standardizedFileURL == good.standardizedFileURL && prefs.string(forKey:"pet.activePackId")=="dereqina","old stock legacy ID upgrades to current stock")
         prefs.set(stale,forKey:"packPath"); prefs.set("missing-role",forKey:"pet.activePackId")
         boot.pack = boot.loadStartupPack()
-        boot.applySavedCharacterPack()
         check(boot.currentPackId=="dereqina" && prefs.string(forKey:"pet.activePackId")=="missing-role" && prefs.string(forKey:"packPath")==stale,"fallback keeps real actual role and does not erase saved selection")
         print("PASS last usable pack, stock source precedence and restoration before panel creation")
 

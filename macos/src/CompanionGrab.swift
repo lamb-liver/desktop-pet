@@ -169,8 +169,9 @@ extension Companion3D {
         view.squashY = 1
         view.endBlend()
         if state == .rising || inDescent || state == .perched || state == .sitDown {
-            state = .idle
-            activeClipID = "idle"
+            // Drag reset changes the state/clip atomically, but must not
+            // replace the dominant visible pose with an idle image.
+            commitActivity(.idle, clip: .init("idle"))
             clipTime = 0
             phaseOffset = 0
         }
@@ -233,7 +234,7 @@ extension Companion3D {
 
     private func resolveHeldLevel(velocity v: CGVector, windSpec: PackClipSpec?, modern: Bool, now: Double) -> Int? {
         let rawLevel = effectiveLowPower || windSpec == nil ? nil :
-            motionResponse.sample(v,time:now,scale:bodyScale).map { windSpec?.windGroupCount == 1 ? 0 : $0 }
+            motionResponse.sampleDirection(v,time:now,scale:bodyScale).flatMap(WindFrameGroup.index).map { windSpec?.windGroupCount == 1 ? 0 : $0 }
         // Do not change the legacy unscaled replay. Every modern role shares the
         // same stable variant selection, while sway still uses raw input.
         let level: Int?
@@ -294,7 +295,7 @@ extension Companion3D {
                 if pack.externalGrab || modern {
                     if let start = heldBlendStart, view.prevImage != nil {
                         let u = max(0,min(1,(now-start)/heldBlendDuration))
-                        if u < 1 { view.crossfadeAlpha = CGFloat(u*u*(3-2*u)) }
+                        if u < 1 { view.crossfadeAlpha = CGFloat(MotionEasing.smoothstep(u)) }
                         else { heldBlendStart = nil; view.endBlend() }
                     } else { view.endBlend() }
                 } else if view.prevImage != nil && t < 0.12 { view.crossfadeAlpha = CGFloat(t/0.12) }
@@ -339,7 +340,7 @@ extension Companion3D {
             if let event = grabSpeech.releaseEvent(perched: false, now: now) { speak(event) }
             grabSpeech.end()
             let impulse = dragMotion.release(at:now)
-            dropToFloor(now:now,cause:.release,downward:impulse.dy,horizontal:impulse.dx)
+            dropToFloor(now:now,cause:.release,downward:impulse.downward,horizontal:impulse.horizontal)
             saveRecent(at:drop.map { $0.horizontal(at:$0.contactTime) })
             return
         }
@@ -387,13 +388,13 @@ extension Companion3D {
             syncMenu()
             return
         }
-        var start = 31.0
+        var start = RiseReference.standing
         if let sample {
             let progress = Double(sample.index)/Double(max(1,sample.clip.spec.frames-1))
             let id = sample.clip.spec.id
             // Sit has its own reversed progress; the seated loop clips start at zero.
-            if id == "sit" { start = (1-progress)*35 }
-            else if id == "rise" { start = progress*35 }
+            if id == "sit" { start = (1-progress)*RiseReference.last }
+            else if id == "rise" { start = progress*RiseReference.last }
             else if CompanionSchedule.isSeatedClip(id) { start = 0 }
         }
         let plan = DropPlan(cause:cause,height:height,scale:Double(bodyScale),
@@ -419,7 +420,7 @@ extension Companion3D {
             position.y = floorOrigin(in:area) + plan.remaining(at:clipTime)
             syncPanelOrigin()
             if clipTime >= plan.contactTime {
-                state = .landing
+                rephaseActivity(.landing)
                 let curve = Polish.landingCurve(height: Double(plan.height), impactSpeed: plan.topSpeed, scale: Double(bodyScale))
                 squash.impact(fallSpeed: plan.topSpeed * max(0.15, curve.impact), scale: Double(bodyScale))
                 view.endBlend()

@@ -403,7 +403,7 @@ final class PetPack {
         return (legacy ? nil : id, name.isEmpty ? (meta["label"] as? String ?? "") : name, meta["version"] as? String ?? "")
     }
 
-    init(rootURL: URL) throws {
+    init(rootURL: URL, resources: URL? = PetRuntime.resources) throws {
         self.rootURL = rootURL
         guard !rootURL.path.isEmpty, !rootURL.path.contains("\0") else { throw PackIssue("路徑不合法") }
         var isDir: ObjCBool = false
@@ -536,7 +536,6 @@ final class PetPack {
         let missing = required.subtracting(ids).sorted()
         guard missing.isEmpty else { throw PackIssue("缺少片段 · " + missing.joined(separator: "、")) }
         var checked = try reader.validateAll(m.clips, manifest: m)
-        let resources = PetRuntime.resources
         let stock = resources?.appendingPathComponent("pack").resolvingSymlinksInPath().standardizedFileURL.path ==
             rootURL.resolvingSymlinksInPath().standardizedFileURL.path
         let extraRoot = (stock ? resources! : rootURL).appendingPathComponent("Extras")

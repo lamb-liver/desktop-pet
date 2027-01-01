@@ -195,7 +195,8 @@ check(p.social.contacts==1,"rate limit")
 p.resetBond()
 for value in [0,3,8] {
     resetPose()
-    p.social.contacts=value
+    prefs.set(value, forKey: SocialState.key)
+    p.social = SocialState(defaults: prefs)
     p.social.away=44.91
     tick(5)
     check(p.activeClipID=="look" && p.social.stage==1,"wait")
@@ -368,36 +369,65 @@ for sign:Double in [-1,1] {
     check(seen.count>=3 && (seen.contains(8) || seen.contains(9)),"independent springs")
 }
 print("PASS lateral inertia, heave, return to neutral")
+// The invitation filter now measures the true interval between pointer
+// samples, not the clip's injected previousTime. Advance both clocks together.
+func withAdvancingTickClock(_ body: ((Int) -> Void) -> Void) {
+    let uptime = PetRuntime.uptime
+    var time = uptime()
+    PetRuntime.uptime = { time }
+    p.previousTime = time
+    p.cursorSampler.reset(to: mockCursor, at: time)
+    defer {
+        PetRuntime.uptime = uptime
+        p.previousTime = uptime()
+        p.cursorSampler.reset(to: mockCursor, at: p.previousTime)
+    }
+    body { count in
+        for _ in 0..<count {
+            time += 1.0 / 30
+            p.tick()
+        }
+    }
+}
+
 resetPose()
-p.setMode(.free)
-p.nextLifeAt = .infinity; p.nextVisitAt = .infinity
-p.stateTimeLeft=60
-p.curiosity=Curiosity()
-mockCursor=point(2.65,0.55)
-tick(32)
-check(p.state == .idle,"stationary at launch")
-mockCursor.x+=14
-tick(12)
-check(p.state == .idle,"no immediate pursuit")
-tick(20)
-if p.state != .startWalk {print("approach diagnostic",p.state,p.curiosity,p.panel.frame,area,mockCursor,PetRuntime.cursor(),p.social,p.mode,p.exploreEnabled,p.effectiveLowPower)}
-check(p.state == .startWalk,"approach")
-tick(150)
-check(p.state == .idle && mockCursor.x-p.panel.frame.midX>0.78*p.panel.frame.width && p.stateTimeLeft>0,"arrival gap and attention")
-mockCursor.x+=190; tick(28)
-check(p.state == .idle,"cooldown")
-resetPose()
-p.curiosity=Curiosity()
-p.stateTimeLeft=60
-p.nextLifeAt = .infinity; p.nextVisitAt = .infinity
-tick(2)
-mockCursor=point(2.65,0.55);tick(30)
-check(p.state == .idle,"fast pointer jump is not an invitation")
-mockCursor.x+=10; tick(30)
-check(p.state == .startWalk,"approach to interrupt")
-mockCursor=point(-2,0.55);tick()
-check(p.state == .stopWalk,"withdraw pointer")
-print("PASS intentional approach, pause, cooldown, abandon")
+withAdvancingTickClock { advance in
+    p.setMode(.free)
+    p.nextLifeAt = .infinity; p.nextVisitAt = .infinity
+    p.stateTimeLeft=60
+    p.curiosity=Curiosity()
+    mockCursor=point(2.65,0.55)
+    advance(32)
+    check(p.state == .idle,"stationary at launch")
+    mockCursor.x+=13 // 390 pt/s at 30 Hz, below the 420 pt/s boundary
+    advance(12)
+    check(p.state == .idle,"no immediate pursuit")
+    advance(20)
+    if p.state != .startWalk {print("approach diagnostic",p.state,p.curiosity,p.panel.frame,area,mockCursor,PetRuntime.cursor(),p.social,p.mode,p.exploreEnabled,p.effectiveLowPower)}
+    check(p.state == .startWalk,"approach")
+    advance(150)
+    check(p.state == .idle && mockCursor.x-p.panel.frame.midX>0.78*p.panel.frame.width && p.stateTimeLeft>0,"arrival gap and attention")
+    mockCursor.x+=190; advance(28)
+    check(p.state == .idle,"cooldown")
+    p.move(to:display,fraction:0.5)
+    p.requestWidth(144)
+    p.nextLifeAt = .infinity; p.nextVisitAt = .infinity
+    mockCursor = CGPoint(x:-9000,y:-9000)
+    mockWindows = []
+    p.social.rest()
+    advance(9)
+    p.curiosity=Curiosity()
+    p.stateTimeLeft=60
+    p.nextLifeAt = .infinity; p.nextVisitAt = .infinity
+    advance(2)
+    mockCursor=point(2.65,0.55);advance(30)
+    check(p.state == .idle,"fast pointer jump is not an invitation")
+    mockCursor.x+=10; advance(30)
+    check(p.state == .startWalk,"approach to interrupt")
+    mockCursor=point(-2,0.55);advance(1)
+    check(p.state == .stopWalk,"withdraw pointer")
+    print("PASS intentional approach, pause, cooldown, abandon")
+}
 
 resetPose()
 p.setMode(.free)
@@ -632,12 +662,14 @@ func verifyModeBoundaries() {
     resetPose()
     p.facingLeft = false
     let origin = p.position
-    p.curiosity = Curiosity()
-    mockCursor = point(2.65,0.55)
-    tick(32)
-    mockCursor.x += 14
-    tick(40)
-    check(p.state == .idle && p.position == origin, "stay mode never approaches the cursor")
+    withAdvancingTickClock { advance in
+        p.curiosity = Curiosity()
+        mockCursor = point(2.65,0.55)
+        advance(32)
+        mockCursor.x += 13
+        advance(40)
+        check(p.state == .idle && p.position == origin, "stay mode never approaches the cursor")
+    }
     p.nextLifeAt = 0
     mockCursor = CGPoint(x:-9000,y:-9000)
     tick(2)

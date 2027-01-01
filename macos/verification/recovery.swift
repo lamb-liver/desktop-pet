@@ -666,6 +666,103 @@ func verifyPrivacyDuringScan() {
     print("PASS companion-only mode discards in-flight results, including rapid on/off")
 }
 
+// Counting reads and callbacks across the worker/main boundary without touching
+// a real WindowServer or relying on scheduling sleeps for the result ordering.
+private final class ScannerProbe {
+    private let lock = NSLock()
+    private var counts = [String: Int]()
+    func mark(_ name: String) {
+        lock.lock(); counts[name, default: 0] += 1; lock.unlock()
+    }
+    func count(_ name: String) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return counts[name, default: 0]
+    }
+    func blockedRead(_ name: String, started: DispatchSemaphore, gate: DispatchSemaphore,
+                     result: String) -> CFArray? {
+        mark(name)
+        started.signal()
+        guard gate.wait(timeout: .now() + 4) == .success else { mark("gate timeout"); return nil }
+        return [result] as NSArray
+    }
+}
+
+func verifyScannerEpochCoalescing() {
+    do {
+        let scanner = WindowScanner(), probe = ScannerProbe()
+        let started = DispatchSemaphore(value: 0), gate = DispatchSemaphore(value: 0)
+        defer { gate.signal(); scanner.reset() }
+        scanner.scan(front: 7,
+            read: { probe.blockedRead("old read", started: started, gate: gate, result: "same epoch") },
+            frontNow: { probe.mark("old front"); return 7 },
+            retry: { probe.mark("retry") }, complete: { _ in probe.mark("old completion") })
+        check(started.wait(timeout: .now() + 1) == .success && scanner.isScanning, "scanner has physical read in flight")
+        scanner.scan(front: 7, read: { probe.mark("new read"); return ["unexpected"] as NSArray },
+            frontNow: { probe.mark("new front"); return 7 }, retry: { probe.mark("retry") },
+            complete: { list in
+                check(Thread.isMainThread && (list as? [String]) == ["same epoch"], "coalesced latest completion receives read on main")
+                probe.mark("new completion")
+            })
+        gate.signal()
+        check(waitUntil(2) { probe.count("new completion") == 1 }, "same epoch latest completion")
+        check(probe.count("old read") == 1 && probe.count("new read") == 0 &&
+              probe.count("old front") == 0 && probe.count("new front") == 1 &&
+              probe.count("old completion") == 0 && probe.count("retry") == 0 && !scanner.isScanning,
+              "ordinary same-epoch requests reuse in-flight result exactly once")
+    }
+    do {
+        let scanner = WindowScanner(), probe = ScannerProbe()
+        let started = DispatchSemaphore(value: 0), gate = DispatchSemaphore(value: 0)
+        defer { gate.signal(); scanner.reset() }
+        scanner.scan(front: 7,
+            read: { probe.blockedRead("old read", started: started, gate: gate, result: "stale") },
+            frontNow: { probe.mark("old front"); return 7 },
+            retry: { probe.mark("retry") }, complete: { _ in probe.mark("old completion") })
+        check(started.wait(timeout: .now() + 1) == .success, "old environment read started")
+        scanner.environmentChanged()
+        scanner.scan(front: 7, read: { probe.mark("new read"); return ["fresh"] as NSArray },
+            frontNow: { probe.mark("new front"); return 7 }, retry: { probe.mark("retry") },
+            complete: { list in
+                check((list as? [String]) == ["fresh"], "new epoch cannot consume stale list")
+                probe.mark("new completion")
+            })
+        gate.signal()
+        check(waitUntil(2) { probe.count("new completion") == 1 }, "new epoch restarts reader")
+        check(probe.count("old read") == 1 && probe.count("new read") == 1 &&
+              probe.count("old front") == 0 && probe.count("new front") == 1 &&
+              probe.count("old completion") == 0 && probe.count("retry") == 0 && !scanner.isScanning,
+              "new epoch runs newest read without old foreground or retry")
+    }
+    do {
+        let scanner = WindowScanner(), probe = ScannerProbe()
+        let started = DispatchSemaphore(value: 0), gate = DispatchSemaphore(value: 0)
+        let nextStarted = DispatchSemaphore(value: 0)
+        defer { gate.signal(); scanner.reset() }
+        scanner.scan(front: 7,
+            read: { probe.blockedRead("old read", started: started, gate: gate, result: "discarded") },
+            frontNow: { probe.mark("old front"); return 7 },
+            retry: { probe.mark("retry") }, complete: { _ in probe.mark("old completion") })
+        check(started.wait(timeout: .now() + 1) == .success, "privacy cancellation pending physical read")
+        scanner.reset()
+        check(!scanner.isScanning, "reset immediately removes logical scan")
+        scanner.scan(front: 8, read: { probe.mark("new read"); nextStarted.signal(); return ["after reset"] as NSArray },
+            frontNow: { probe.mark("new front"); return 8 }, retry: { probe.mark("retry") },
+            complete: { list in
+                check((list as? [String]) == ["after reset"], "new scan after reset owns result")
+                probe.mark("new completion")
+            })
+        check(nextStarted.wait(timeout: .now() + 0.05) == .timedOut,
+              "reset does not start concurrent WindowServer read")
+        gate.signal()
+        check(waitUntil(2) { probe.count("new completion") == 1 }, "new request waits for physical old slot")
+        check(probe.count("old front") == 0 && probe.count("old completion") == 0 &&
+              probe.count("new read") == 1 && probe.count("new front") == 1 && probe.count("retry") == 0,
+              "privacy reset cannot read foreground or deliver obsolete callback")
+    }
+    print("PASS scanner same-epoch coalescing, desktop supersession and private reset with one physical read")
+}
+
 func verifyRecoverySuite() {
     let now = PetRuntime.now, front = PetRuntime.frontApp, scan = PetRuntime.activityWindows
     defer { PetRuntime.now = now; PetRuntime.frontApp = front; PetRuntime.activityWindows = scan }
@@ -692,5 +789,6 @@ func verifyRecoverySuite() {
     verifySleepingRules()
     verifyDisplayRecovery()
     verifyPrivacyDuringScan()
+    verifyScannerEpochCoalescing()
 }
 verifyRecoverySuite()

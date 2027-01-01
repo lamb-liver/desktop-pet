@@ -40,7 +40,7 @@ extension Companion3D {
                       settings.alphaValue > 0.05, settings.isOnActiveSpace else { return nil }
                 return (settingsID, settings.frame)
             }
-            return WindowScan.ledge(window, top: top, excluding: excluded)
+            return WindowScan.ledge(window, top: top, excluding: excluded, assumeOnScreen: target == nil)
         }
     }
 

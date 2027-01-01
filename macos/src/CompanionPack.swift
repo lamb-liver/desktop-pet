@@ -1,5 +1,168 @@
 import AppKit
 
+private func normalizedPackPath(_ url: URL) -> String {
+    url.resolvingSymlinksInPath().standardizedFileURL.path
+}
+
+// These values cross the launch queue, not the mutable Companion3D controller.
+struct StartupPackResult {
+    var pack: PetPack?
+    var runtimePackID: String? = nil
+    var message = ""
+    var error: String? = nil
+    var rememberBuiltIn = false
+    var savePath: String? = nil
+    var promotePrevious = false
+    var activePackID: String? = nil
+
+    func applyMetadata(to companion: Companion3D, defaults: UserDefaults) {
+        precondition(Thread.isMainThread, "Startup metadata must be committed on main")
+        guard pack != nil else { return }
+        if rememberBuiltIn {
+            defaults.removeObject(forKey: "packPath")
+            defaults.removeObject(forKey: "previousPackPath")
+            defaults.set(true, forKey: "preferBuiltInPack")
+            defaults.set("dereqina", forKey: "pet.activePackId")
+        } else {
+            if let savePath { defaults.set(savePath, forKey: "packPath") }
+            if promotePrevious { defaults.removeObject(forKey: "previousPackPath") }
+            if let activePackID { defaults.set(activePackID, forKey: "pet.activePackId") }
+        }
+        companion.runtimePackID = runtimePackID
+        companion.packMessage = message
+    }
+}
+
+struct StartupPackRequest {
+    typealias Loader = (URL, URL?) throws -> PetPack
+    let options: LaunchOptions
+    let resources: URL?
+    let packsRoot: URL
+    let legacy: [URL]
+    let savedPath: String?
+    let previousPath: String?
+    let savedID: String
+    let preferBuiltIn: Bool
+
+    init(options: LaunchOptions, defaults: UserDefaults, resources: URL?, packsRoot: URL, legacy: [URL]) {
+        self.options = options; self.resources = resources; self.packsRoot = packsRoot; self.legacy = legacy
+        savedPath = defaults.string(forKey: "packPath")
+        previousPath = defaults.string(forKey: "previousPackPath")
+        let id = defaults.string(forKey: "pet.activePackId") ?? "dereqina"
+        savedID = id.isEmpty ? "dereqina" : id
+        preferBuiltIn = defaults.bool(forKey: "preferBuiltInPack")
+    }
+
+    private var builtin: URL? { resources?.appendingPathComponent("pack") }
+
+    private func isBuiltin(_ url: URL) -> Bool {
+        builtin.map { normalizedPackPath($0) == normalizedPackPath(url) } == true
+    }
+
+    private func isLegacyStock(_ url: URL) -> Bool {
+        let path = normalizedPackPath(url)
+        if isBuiltin(url) || legacy.contains(where: { normalizedPackPath($0) == path }) ||
+            path.hasSuffix("/桌寵.app/Contents/Resources/pack") || path.hasSuffix("/Dereqina3D.app/Contents/Resources/pack") { return true }
+        let resolved = URL(fileURLWithPath: path)
+        let contents = resolved.deletingLastPathComponent().deletingLastPathComponent()
+        guard resolved.lastPathComponent == "pack", resolved.deletingLastPathComponent().lastPathComponent == "Resources",
+              contents.lastPathComponent == "Contents", contents.deletingLastPathComponent().pathExtension == "app",
+              let data = try? Data(contentsOf: contents.appendingPathComponent("Info.plist")),
+              let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return false }
+        return info["CFBundleIdentifier"] as? String == "local.dereqina.pet3d.companion"
+    }
+
+    private func problem(_ error: Error) -> String {
+        (error as? PackIssue)?.message ?? "無法解析影格包，請確認檔案完整"
+    }
+
+    private func verifiedID(_ candidate: PetPack) throws -> String {
+        if isBuiltin(candidate.rootURL) { return "dereqina" }
+        guard let entry = CharacterPackCatalog.listing(candidate.rootURL) else { throw PackIssue("角色包已移除或清單損壞") }
+        guard entry.problem.isEmpty else { throw PackIssue(entry.problem) }
+        guard candidate.characterId == "dereqina" || candidate.characterId == entry.id else { throw PackIssue("ID 已變更，請重新選擇") }
+        // Recheck lightweight metadata after full decoding; never decode the
+        // same candidate again or read live controller/preferences on this queue.
+        let matches = CharacterPackCatalog.scan(root: packsRoot).filter { $0.id.lowercased() == entry.id.lowercased() }
+        if let conflict = matches.first(where: { !$0.problem.isEmpty }) { throw PackIssue(conflict.problem) }
+        if let other = matches.first, normalizedPackPath(other.url) != normalizedPackPath(candidate.rootURL) {
+            throw PackIssue(other.url.lastPathComponent + " / " + candidate.rootURL.lastPathComponent + " · ID 重複 " + entry.id)
+        }
+        return entry.id
+    }
+
+    private func fallback(_ load: Loader, message: String) -> StartupPackResult {
+        let pack = builtin.flatMap { try? load($0, resources) }
+        return StartupPackResult(pack: pack, runtimePackID: pack == nil ? nil : "dereqina", message: message)
+    }
+
+    private func resolveRegistered(_ id: String, saved: URL?, load: Loader) -> StartupPackResult {
+        let matches = CharacterPackCatalog.scan(root: packsRoot).filter { $0.id.lowercased() == id.lowercased() }
+        if matches.count == 1, let entry = matches.first, entry.problem.isEmpty, entry.id == id,
+           let valid = try? load(entry.url, resources), valid.characterId == id, (try? verifiedID(valid)) == id {
+            return StartupPackResult(pack: valid, savePath: entry.url.path, activePackID: id)
+        }
+        // Never silently revive an old external path when a newer same-ID package is broken.
+        if matches.isEmpty, let saved, let valid = try? load(saved, resources), (try? verifiedID(valid)) == id {
+            return StartupPackResult(pack: valid, activePackID: id)
+        }
+        return fallback(load, message: "上次角色無法載入 · 本次暫用內建，保留原選擇")
+    }
+
+    // Current/previous path probing is shared by startup and recovery tests.
+    static func firstUsable(savedPath: String?, previousPath: String?, fallback: [URL],
+                            load: (URL) throws -> PetPack) -> (pack: PetPack, promotePath: String?)? {
+        var seen = Set<String>()
+        let saved = [savedPath, previousPath].compactMap { $0 }.map { URL(fileURLWithPath: $0) }
+        let savedPaths = Set(saved.map(normalizedPackPath))
+        for url in saved + fallback {
+            let path = normalizedPackPath(url)
+            guard seen.insert(path).inserted else { continue }
+            do {
+                let pack = try load(url)
+                let promote = savedPaths.contains(path) && savedPath != url.path
+                return (pack, promote ? url.path : nil)
+            } catch {
+                NSLog("影格包無法使用，嘗試下一個來源")
+            }
+        }
+        return nil
+    }
+
+    func resolve(load: Loader = { try PetPack(rootURL: $0, resources: $1) }) -> StartupPackResult {
+        if options.packSpecified {
+            guard let url = options.packURL else { return StartupPackResult(pack: nil, error: "--pack requires a directory") }
+            do {
+                let pack = try load(url, resources)
+                if options.selfTest { return StartupPackResult(pack: pack) }
+                return StartupPackResult(pack: pack, runtimePackID: try verifiedID(pack))
+            } catch { return StartupPackResult(pack: nil, error: problem(error)) }
+        }
+        if options.selfTest {
+            for url in builtin.map({ [$0] }) ?? legacy {
+                if let pack = try? load(url, resources) { return StartupPackResult(pack: pack) }
+            }
+            return StartupPackResult(pack: nil)
+        }
+        let saved = savedPath.map { URL(fileURLWithPath: $0) }
+        let legacyStock = ["dereqina", "pack", "pack-pmx-0.5.11"].contains(savedID) && saved.map(isLegacyStock) == true
+        if legacyStock || (savedID == "dereqina" && (saved == nil || preferBuiltIn)) {
+            guard let builtin, let pack = try? load(builtin, resources) else { return StartupPackResult(pack: nil) }
+            return StartupPackResult(pack: pack, rememberBuiltIn: true)
+        }
+        if savedID != "dereqina" { return resolveRegistered(savedID, saved: saved, load: load) }
+        guard let selected = Self.firstUsable(savedPath: savedPath, previousPath: previousPath,
+            fallback: builtin.map { [$0] } ?? [], load: { try load($0, resources) }) else { return StartupPackResult(pack: nil) }
+        do {
+            let id = try verifiedID(selected.pack)
+            return StartupPackResult(pack: selected.pack, savePath: selected.promotePath,
+                promotePrevious: selected.promotePath != nil, activePackID: isBuiltin(selected.pack.rootURL) ? nil : id)
+        } catch {
+            return fallback(load, message: problem(error) + " · 本次暫用內建，保留原選擇")
+        }
+    }
+}
+
 extension Companion3D {
     func installPack(_ loaded: PetPack, persist: Bool = true) {
         cancelTap()
@@ -55,19 +218,15 @@ extension Companion3D {
 
     private var builtInPackURL: URL? { PetRuntime.resources?.appendingPathComponent("pack") }
 
-    private func normalizedPath(_ url: URL) -> String {
-        url.resolvingSymlinksInPath().standardizedFileURL.path
-    }
-
     private func bundledURL(_ url: URL) -> Bool {
         guard let builtin = builtInPackURL else { return false }
-        return normalizedPath(builtin) == normalizedPath(url)
+        return normalizedPackPath(builtin) == normalizedPackPath(url)
     }
 
     func rememberPack(_ url: URL) {
         if bundledURL(url) { rememberBuiltIn(); return }
         let defaults = PetRuntime.defaults
-        if let current = pack?.rootURL, normalizedPath(current) != normalizedPath(url) {
+        if let current = pack?.rootURL, normalizedPackPath(current) != normalizedPackPath(url) {
             defaults.set(current.path, forKey: "previousPackPath")
         }
         defaults.set(url.path, forKey: "packPath")
@@ -88,110 +247,55 @@ extension Companion3D {
     }
 
     func initialPack(defaults: UserDefaults = PetRuntime.defaults, fallback: [URL]) -> PetPack? {
-        var seen = Set<String>()
-        let current = defaults.string(forKey: "packPath")
-        let previous = defaults.string(forKey: "previousPackPath")
-        let saved = [current, previous].compactMap { $0 }.map { URL(fileURLWithPath: $0) }
-        let savedPaths = Set(saved.map(normalizedPath))
-        for url in saved + fallback {
-            let path = normalizedPath(url)
-            guard seen.insert(path).inserted else { continue }
-            do {
-                let valid = try PetPack(rootURL: url)
-                if savedPaths.contains(path) && current != url.path {
-                    defaults.set(url.path, forKey: "packPath")
-                    defaults.removeObject(forKey: "previousPackPath")
-                    NSLog("已改用上次可讀的影格包")
-                }
-                return valid
-            } catch {
-                NSLog("影格包無法使用，嘗試下一個來源")
-            }
+        let selected = StartupPackRequest.firstUsable(savedPath: defaults.string(forKey: "packPath"),
+            previousPath: defaults.string(forKey: "previousPackPath"), fallback: fallback,
+            load: { try PetPack(rootURL: $0) })
+        if let path = selected?.promotePath {
+            defaults.set(path, forKey: "packPath")
+            defaults.removeObject(forKey: "previousPackPath")
+            NSLog("已改用上次可讀的影格包")
         }
-        return nil
+        return selected?.pack
     }
 
     private func packProblem(_ error: Error) -> String {
         (error as? PackIssue)?.message ?? "無法解析影格包，請確認檔案完整"
     }
 
-    private func isLegacyStockPack(_ url: URL, legacy: [URL]) -> Bool {
-        let path = normalizedPath(url)
-        if bundledURL(url) || legacy.contains(where: { normalizedPath($0) == path }) ||
-            path.hasSuffix("/桌寵.app/Contents/Resources/pack") || path.hasSuffix("/Dereqina3D.app/Contents/Resources/pack") { return true }
-        let resolved = URL(fileURLWithPath: path)
-        let contents = resolved.deletingLastPathComponent().deletingLastPathComponent()
-        guard resolved.lastPathComponent == "pack", resolved.deletingLastPathComponent().lastPathComponent == "Resources",
-              contents.lastPathComponent == "Contents", contents.deletingLastPathComponent().pathExtension == "app",
-              let data = try? Data(contentsOf: contents.appendingPathComponent("Info.plist")),
-              let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { return false }
-        return info["CFBundleIdentifier"] as? String == "local.dereqina.pet3d.companion"
-    }
-
-    private func resolveRegisteredPack(id: String, saved: URL?, builtin: URL?, defaults: UserDefaults) -> PetPack? {
-        // The registered, unique installed ID wins over paths preserved from an earlier install/backup.
-        let matches = CharacterPackCatalog.scan().filter { $0.id.lowercased() == id.lowercased() }
-        if matches.count == 1, let entry = matches.first, entry.problem.isEmpty, entry.id == id,
-           let valid = try? PetPack(rootURL: entry.url), valid.characterId == id {
-            defaults.set(entry.url.path, forKey: "packPath")
-            return valid
-        }
-        // Never silently revive an old external path when a newer registered same-ID package is broken.
-        if matches.isEmpty, let saved, let valid = try? PetPack(rootURL: saved),
-           CharacterPackCatalog.listing(saved)?.id == id { return valid }
-        packMessage = "上次角色無法載入 · 本次暫用內建，保留原選擇"
-        return builtin.flatMap { try? PetPack(rootURL: $0) }
-    }
-
-    func loadStartupPack() -> PetPack? {
-        let args = CommandLine.arguments
-        if let i = args.firstIndex(of: "--pack") {
-            guard args.indices.contains(i + 1) else {
-                fputs("ERROR: --pack requires a directory\n", stderr)
-                return nil
-            }
-            do { return try PetPack(rootURL: URL(fileURLWithPath: args[i + 1])) }
-            catch {
-                fputs("ERROR: \(packProblem(error))\n", stderr)
-                return nil // an explicit invalid source must not silently pick another actor
-            }
-        }
-        let defaults = PetRuntime.defaults
+    func makeStartupPackRequest(defaults: UserDefaults = PetRuntime.defaults) -> StartupPackRequest {
         let user = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
         let legacy = [user?.appendingPathComponent("Dereqina3D/pack-pmx-0.5.11"),
                       user?.appendingPathComponent("Dereqina3D/pack")].compactMap { $0 }
-        let builtin = builtInPackURL
-        if testing {
-            return (builtin.map { [$0] } ?? legacy).lazy.compactMap { try? PetPack(rootURL: $0) }.first
-        }
-        let savedID = defaults.string(forKey: "pet.activePackId") ?? "dereqina"
-        let id = savedID.isEmpty ? "dereqina" : savedID
-        let saved = defaults.string(forKey: "packPath").map { URL(fileURLWithPath: $0) }
-        let legacyStockID = ["dereqina", "pack", "pack-pmx-0.5.11"].contains(id) &&
-            saved.map { isLegacyStockPack($0, legacy: legacy) } == true
-        if legacyStockID || (id == "dereqina" && (saved == nil || defaults.bool(forKey: "preferBuiltInPack"))) {
-            // Default stock always comes from the running application, not a pre-1.0 render folder.
-            guard let builtin, let valid = try? PetPack(rootURL: builtin) else { return nil }
-            rememberBuiltInPreference(defaults)
-            return valid
-        }
-        if id != "dereqina" {
-            return resolveRegisteredPack(id: id, saved: saved, builtin: builtin, defaults: defaults)
-        }
-        // Legacy explicitly selected custom packs with no modern ID keep their saved path if valid.
-        return initialPack(defaults: defaults, fallback: builtin.map { [$0] } ?? [])
+        return StartupPackRequest(options: launchOptions, defaults: defaults, resources: PetRuntime.resources,
+                                  packsRoot: CharacterPackCatalog.packsRoot, legacy: legacy)
+    }
+
+    // Synchronous helper for isolated verification; production launches use
+    // this same value request on a background queue and commit on main.
+    func loadStartupPack() -> PetPack? {
+        let defaults = PetRuntime.defaults
+        let result = makeStartupPackRequest(defaults: defaults).resolve()
+        if let error = result.error { fputs("ERROR: \(error)\n", stderr) }
+        result.applyMetadata(to: self, defaults: defaults)
+        return result.pack
     }
 
     func requestStartupPack() -> PetPack? {
         if secondaryKey != nil { return nil }
         var guide = true
-        while let url = promptForPackURL(showGuidance: guide) {
+        while startupPhase != .terminating, let url = promptForPackURL(showGuidance: guide) {
+            guard startupPhase != .terminating else { return nil }
             guide = false
             do {
                 let valid = try PetPack(rootURL: url)
+                let id = try verifiedID(valid, expected: nil)
+                guard startupPhase != .terminating else { return nil }
                 rememberPack(url)
+                runtimePackID = nil
+                PetRuntime.defaults.set(id, forKey: "pet.activePackId")
                 return valid
             } catch {
+                guard startupPhase != .terminating else { return nil }
                 switch packErrorChoice(error, startup: true) {
                 case .alertFirstButtonReturn:
                     // finishLaunching still owns panel creation. Do not install into a nil panel.
@@ -211,7 +315,7 @@ extension Companion3D {
     }
 
     func startupBuiltInPack() -> PetPack? {
-        guard let url = builtInPackURL,
+        guard startupPhase != .terminating, let url = builtInPackURL,
               let loaded = try? PetPack(rootURL: url) else { return nil }
         rememberBuiltIn()
         return loaded
@@ -300,7 +404,7 @@ extension Companion3D {
         }
         let matches = CharacterPackCatalog.scan().filter { $0.id.lowercased() == current.id.lowercased() }
         if let conflict = matches.first(where: { !$0.problem.isEmpty }) { throw PackIssue(conflict.problem) }
-        if let other = matches.first, normalizedPath(other.url) != normalizedPath(url) {
+        if let other = matches.first, normalizedPackPath(other.url) != normalizedPackPath(url) {
             throw PackIssue(other.url.lastPathComponent + " / " + url.lastPathComponent + " · ID 重複 " + current.id)
         }
         if expected != nil && matches.isEmpty { throw PackIssue("角色包已移除") }
@@ -365,34 +469,6 @@ extension Companion3D {
             return
         }
         checkPack(url, restoring: true)
-    }
-
-    // Startup already validated the saved path on the launch queue. Do not decode it twice.
-    func applySavedCharacterPack() {
-        CharacterPackCatalog.ensurePacksRoot()
-        guard let pack else { return }
-        let id = currentPackId
-        if bundledURL(pack.rootURL) {
-            if id != "dereqina" {
-                runtimePackID = "dereqina"
-                if packMessage.isEmpty { packMessage = "本次使用內建角色 · 保留上次角色選擇" }
-            }
-            return
-        }
-        do {
-            let actual = try verifiedID(pack, expected: nil)
-            if CommandLine.arguments.contains("--pack") {
-                runtimePackID = actual
-                return
-            }
-            guard id == "dereqina" || id == actual else { throw PackIssue("上次選用的角色 ID 已變更") }
-            PetRuntime.defaults.set(actual, forKey: "pet.activePackId")
-        } catch {
-            packMessage = packProblem(error) + " · 本次暫用內建，保留原選擇"
-            if let url = builtInPackURL, let fallback = try? PetPack(rootURL:url) {
-                self.pack = fallback; PetSizes.adopt(fallback); runtimePackID = "dereqina"
-            }
-        }
     }
 
     @objc func selectCharacterPack(_ sender: NSMenuItem) {
@@ -466,7 +542,7 @@ extension Companion3D {
                         let matches = CharacterPackCatalog.scan().filter { $0.id.lowercased() == item.id.lowercased() }
                         let currentTarget = URL(fileURLWithPath: target.path)
                         guard matches.count == 1, let current = matches.first, current.problem.isEmpty,
-                              current.id == item.id, self.normalizedPath(current.url) == self.normalizedPath(currentTarget),
+                              current.id == item.id, normalizedPackPath(current.url) == normalizedPackPath(currentTarget),
                               try currentTarget.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false
                         else { throw PackIssue("角色包已變更") }
                         // Before swapping, backup contains the validated new staging tree.
