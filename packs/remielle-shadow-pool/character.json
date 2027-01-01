@@ -1,11 +1,4 @@
 {
-  "bodyScale": {
-    "heightCm": 167,
-    "crownX": 238,
-    "crownY": 96,
-    "soleX": 220,
-    "soleY": 402
-  },
   "id": "remielle-shadow-pool",
   "name": "蕾米埃爾・影池獨舞",
   "zones": [
@@ -13,92 +6,92 @@
       "name": "face",
       "action": "headPat",
       "dialogue": "face",
-      "standMinY": 0.6666666666666667,
-      "standMaxY": 0.7350427350427351,
-      "seatMinY": 0.5235042735042735,
-      "seatMaxY": 0.594017094017094,
-      "minX": 0.4552238805970149,
-      "maxX": 0.5466417910447762,
-      "seatMinX": 0.3880597014925373,
-      "seatMaxX": 0.47388059701492535
+      "standMinY": 0.6882716049382716,
+      "standMaxY": 0.7623456790123457,
+      "seatMinY": 0.5401234567901234,
+      "seatMaxY": 0.6203703703703703,
+      "minX": 0.4557291666666667,
+      "maxX": 0.546875,
+      "seatMinX": 0.3828125,
+      "seatMaxX": 0.4739583333333333
     },
     {
       "name": "head",
       "action": "headPat",
       "dialogue": "head",
-      "standMinY": 0.6517094017094017,
-      "standMaxY": 0.7948717948717949,
-      "seatMinY": 0.5085470085470085,
-      "seatMaxY": 0.6517094017094017,
-      "minX": 0.4197761194029851,
-      "maxX": 0.5802238805970149,
-      "seatMinX": 0.3376865671641791,
-      "seatMaxX": 0.4869402985074627
+      "standMinY": 0.6790123456790124,
+      "standMaxY": 0.8487654320987654,
+      "seatMinY": 0.5308641975308642,
+      "seatMaxY": 0.7037037037037037,
+      "minX": 0.4192708333333333,
+      "maxX": 0.5833333333333334,
+      "seatMinX": 0.3229166666666667,
+      "seatMaxX": 0.5104166666666666
     },
     {
       "name": "leftShoe",
       "action": "click",
       "dialogue": "leftShoe",
       "standMinY": 0.0,
-      "standMaxY": 0.1431623931623932,
+      "standMaxY": 0.14814814814814814,
       "seatMinY": 0.0,
-      "seatMaxY": 0.19658119658119655,
-      "minX": 0.3805970149253731,
+      "seatMaxY": 0.17901234567901236,
+      "minX": 0.3802083333333333,
       "maxX": 0.5,
-      "seatMinX": 0.3582089552238806,
-      "seatMaxX": 0.4925373134328358
+      "seatMinX": 0.3645833333333333,
+      "seatMaxX": 0.4921875
     },
     {
       "name": "rightShoe",
       "action": "click",
       "dialogue": "rightShoe",
       "standMinY": 0.0,
-      "standMaxY": 0.1431623931623932,
+      "standMaxY": 0.14814814814814814,
       "seatMinY": 0.0,
-      "seatMaxY": 0.19658119658119655,
+      "seatMaxY": 0.17901234567901236,
       "minX": 0.5,
-      "maxX": 0.6138059701492538,
-      "seatMinX": 0.4925373134328358,
-      "seatMaxX": 0.6305970149253731
+      "maxX": 0.6197916666666666,
+      "seatMinX": 0.4921875,
+      "seatMaxX": 0.6145833333333334
     },
     {
       "name": "shoulder",
       "action": "click",
       "dialogue": "shoulder",
-      "standMinY": 0.594017094017094,
-      "standMaxY": 0.6666666666666667,
-      "seatMinY": 0.46794871794871795,
-      "seatMaxY": 0.5213675213675213,
-      "minX": 0.4216417910447761,
-      "maxX": 0.5783582089552238,
-      "seatMinX": 0.35634328358208955,
-      "seatMaxX": 0.4869402985074627
+      "standMinY": 0.6111111111111112,
+      "standMaxY": 0.6790123456790124,
+      "seatMinY": 0.4691358024691358,
+      "seatMaxY": 0.5308641975308642,
+      "minX": 0.421875,
+      "maxX": 0.578125,
+      "seatMinX": 0.3489583333333333,
+      "seatMaxX": 0.5
     },
     {
       "name": "wing",
       "action": "click",
       "dialogue": "wing",
-      "minX": 0.02,
-      "maxX": 0.42,
-      "standMinY": 0.44,
-      "standMaxY": 0.64,
-      "seatMinX": 0.02,
-      "seatMaxX": 0.35,
-      "seatMinY": 0.31,
-      "seatMaxY": 0.52
+      "minX": 0.020205301906363667,
+      "maxX": 0.4212480137834976,
+      "standMinY": 0.45846478789858447,
+      "standMaxY": 0.666163223181358,
+      "seatMinX": 0.020205301906363667,
+      "seatMaxX": 0.3510655392049992,
+      "seatMinY": 0.32346080496478197,
+      "seatMaxY": 0.5415441620116939
     },
     {
       "name": "wing",
       "action": "click",
       "dialogue": "wing",
-      "minX": 0.58,
-      "maxX": 0.96,
-      "standMinY": 0.44,
-      "standMaxY": 0.64,
-      "seatMinX": 0.48,
-      "seatMaxX": 0.78,
-      "seatMinY": 0.33,
-      "seatMaxY": 0.53
+      "minX": 0.5816650985343511,
+      "maxX": 0.9626556748176283,
+      "standMinY": 0.45846478789858447,
+      "standMaxY": 0.666163223181358,
+      "seatMinX": 0.4814044205650676,
+      "seatMaxX": 0.7821864544729181,
+      "seatMinY": 0.3442306484930594,
+      "seatMaxY": 0.5519290837758326
     },
     {
       "name": "coat",
@@ -115,5 +108,12 @@
     }
   ],
   "version": "1.0.0",
-  "walkSourceSpeedPxPerSecond": 167.26125
+  "bodyScale": {
+    "heightCm": 167,
+    "crownX": 383,
+    "crownY": 129,
+    "soleX": 356,
+    "soleY": 624
+  },
+  "walkSourceSpeedPxPerSecond": 269.8669
 }
