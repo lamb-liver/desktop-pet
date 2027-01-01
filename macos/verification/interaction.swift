@@ -321,6 +321,8 @@ func checkDialogueCooldownAndHitZones() throws {
         try Data(bad.utf8).write(to: url)
         check(!dialogue.load(url) && dialogue.usingCustom, "invalid reload preserves custom file")
     }
+    check(dialogue.candidate("head", hour: 12, now: 0) == "午安", "last valid custom text retained")
+    dialogue.restore()
     var recent: [String] = []
     for i in 0..<12 {
         let now = Double(i * 6)
@@ -416,7 +418,9 @@ func checkLiveSpeechBubbles() {
         p.dialogue.restore()
         p.tapRepeat.reset()
         _ = p.tapRepeat.note("beret", now: clock.now)
-        _ = p.tapRepeat.note("beret", now: clock.now + 0.3)
+        clock.advance(0.3)
+        _ = p.tapRepeat.note("beret", now: clock.now)
+        clock.advance(0.3)
         p.pendingTap = .beret
         p.confirmTap()
         check(p.tapRepeat.count == 3, "third beret tap")
