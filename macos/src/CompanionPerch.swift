@@ -226,10 +226,11 @@ extension Companion3D {
         mouseWasDown = false
     }
 
-    func trackSeat(now: Double) -> Bool {
+    func trackSeat(now: Double, input: InputSnapshot? = nil) -> Bool {
         guard let seat else { dropToFloor(now: now,cause:.lostSupport); return false }
-        let pressed = PetRuntime.buttons() & 1 != 0
-        let down = pressed && CompanionSchedule.trackingDrag(pressed: pressed, tracking: mouseWasDown, cursor: PetRuntime.cursor(), window: trackedWindow)
+        let pressed = (input?.buttons ?? PetRuntime.buttons()) & 1 != 0
+        let down = pressed && CompanionSchedule.trackingDrag(pressed: pressed, tracking: mouseWasDown,
+            cursor: input?.cursor ?? PetRuntime.cursor(), window: trackedWindow)
         let changed = down != mouseWasDown
         mouseWasDown = down
         // Keep the slower occlusion scan. Between scans ask WindowServer about

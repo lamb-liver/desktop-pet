@@ -49,6 +49,11 @@ enum CompanionSchedule {
     private static let frameTolerance = 0.003
 
     static let gaitBaseVelocity = 0.19
+
+    static func startSpeedFraction(frame: Double) -> Double {
+        let t = max(0, frame - 14)
+        return t <= 0 ? 0.08 : min(1, t / 16)
+    }
     static func isSeatedClip(_ id: String) -> Bool {
         switch id {
         case "perch", "swing", "seatpat", "seattilt", "sit": return true

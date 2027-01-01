@@ -162,7 +162,7 @@ extension Companion3D {
         } else if hintHideAt > 0, hintPanel?.isVisible == true { positionHint() }
     }
 
-    func updateHoverChrome(cursor: CGPoint, now: Double) {
+    func updateHoverChrome(cursor: CGPoint, now: Double, input: InputSnapshot? = nil) {
         guard let hp = hoverPanel, let hoverBar, let panel else { return }
         updateHint(now: now)
         let overlay = Safety.resolveOverlay(manualPass: lockClickThrough, timedPass: temporaryUntil != nil, rulePass: ruleQuiet,
@@ -171,7 +171,7 @@ extension Companion3D {
         if let closePanel, closePanel.ignoresMouseEvents != overlay.closeIgnoresMouse {
             closePanel.ignoresMouseEvents = overlay.closeIgnoresMouse
         }
-        let outsideDrag = PetRuntime.buttons() != 0 && held == nil && !hoverBar.isPressingButton
+        let outsideDrag = (input?.buttons ?? PetRuntime.buttons()) != 0 && held == nil && !hoverBar.isPressingButton
         let available = overlay.showHoverBar && !dragged && !outsideDrag
         let near = !outsideDrag && cursor.y <= panel.frame.midY && acceptsPointer(at: cursor)
         let onBar = hp.isVisible && !hp.ignoresMouseEvents && hp.alphaValue > 0.05 && hp.frame.insetBy(dx: -6, dy: -6).contains(cursor)
@@ -186,7 +186,7 @@ extension Companion3D {
         sample.onBar = onBar
         sample.towardBar = toward
         let show = hoverBar.updateHover(sample)
-        maybeShowHoverBatteryPill(onBar: onBar, now: now)
+        maybeShowHoverBatteryPill(onBar: onBar, now: now, date: input?.date)
         if show {
             if !hp.isVisible || hp.ignoresMouseEvents { setHoverBar(visible: true) }
             else if !trackingBar { positionHoverBar() }
@@ -196,7 +196,7 @@ extension Companion3D {
         maybeShowIntroHint()
     }
 
-    private func maybeShowHoverBatteryPill(onBar: Bool, now: Double) {
+    private func maybeShowHoverBatteryPill(onBar: Bool, now: Double, date: Date?) {
         guard onBar else {
             lastBatteryPillAt = 0
             return
@@ -206,7 +206,7 @@ extension Companion3D {
               hintPanel?.isVisible != true || hintView?.batteryFraction == nil,
               let snapshot = energy.snapshot else { return }
         lastBatteryPillAt = now
-        let date = PetRuntime.now()
+        let date = date ?? PetRuntime.now()
         let live = snapshot.live(at: date)
         showHint(energy.statusLine(at: date, compact: true), glyph: .battery, seconds: 4,
                  options: .init(batteryFraction: CGFloat(live.current) / CGFloat(max(1, live.max)), isHoverEnergy: true))

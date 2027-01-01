@@ -32,7 +32,7 @@ extension Companion3D {
         perch = PerchObservation(); view.sillGuide = nil
         life = BehaviorScheduler(); curiosity = Curiosity(); glance = GlanceWatch()
         gazeGate = GazeHysteresis(); gazeReference = nil
-        lastUserCursor = nil; lastCursorSpeed = 0
+        cursorSampler = CursorSampler(); lastCursorSpeed = 0
         social.gazeX = 0; social.gazeY = 0; social.watching = 0
         view.emote = nil
         view.clearDetail()

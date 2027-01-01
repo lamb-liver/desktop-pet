@@ -149,6 +149,11 @@ final class Companion3D: NSObject, NSApplicationDelegate {
             else {
                 if sizeSaveTimer != nil { saveSizes() }
                 previousTime = PetRuntime.uptime()
+                if oldValue {
+                    // AppKit's menu tracking may suspend the normal tick.
+                    cursorSampler.reset(to: PetRuntime.cursor(), at: previousTime)
+                    lastCursorSpeed = 0
+                }
             }
         }
     }
@@ -182,6 +187,8 @@ final class Companion3D: NSObject, NSApplicationDelegate {
     var state: PetState = .idle
 
     var activeClipID = "idle"
+
+    var playbackGeneration: UInt64 = 0
 
     var autonomousAction = false
 
@@ -278,7 +285,7 @@ final class Companion3D: NSObject, NSApplicationDelegate {
 
     var glance = GlanceWatch()
 
-    var lastUserCursor: CGPoint?
+    var cursorSampler = CursorSampler()
 
     var releaseBridge: String?
     var releaseBridgeClip: LoadedClip?

@@ -2,6 +2,52 @@ import AppKit
 import Foundation
 import CoreGraphics
 
+// Sample the pointer independently of gameplay/presentation. In particular,
+// refuge, menus and held-state early exits still update its history.
+struct CursorMotionSample {
+    let distance: Double
+    let speed: Double
+}
+
+struct CursorSampler {
+    private var last: CGPoint?
+    private var time: Double?
+
+    mutating func sample(_ cursor: CGPoint, at now: Double) -> CursorMotionSample {
+        defer { last = cursor; time = now }
+        guard let last, let time, now >= time else { return .init(distance: 0, speed: 0) }
+        let distance = hypot(cursor.x - last.x, cursor.y - last.y)
+        let elapsed = now - time
+        // After a suspended timer, motion is observable but its speed is not.
+        let speed = elapsed > 0.5 ? 0 : distance / max(0.008, elapsed)
+        return .init(distance: distance, speed: speed)
+    }
+
+    mutating func reset(to cursor: CGPoint, at now: Double) {
+        last = cursor
+        time = now
+    }
+}
+
+struct InputSnapshot {
+    let now: Double
+    let date: Date
+    let cursor: CGPoint
+    let buttons: Int
+    let motion: CursorMotionSample
+
+    var buttonsDown: Bool { buttons != 0 }
+
+    static func capture(using sampler: inout CursorSampler) -> InputSnapshot {
+        let now = PetRuntime.uptime()
+        let date = PetRuntime.now()
+        let cursor = PetRuntime.cursor()
+        let buttons = PetRuntime.buttons()
+        return .init(now: now, date: date, cursor: cursor, buttons: buttons,
+                     motion: sampler.sample(cursor, at: now))
+    }
+}
+
 // Tick loop, playback, cursor handling, and state machine.
 extension Companion3D {
     func enterState(_ next: PetState, clip id: String, now: Double, firstFrame: Int = 0, autonomous: Bool = false, interruption: CompanionTransitions.Exit? = nil, plannedStop: Bool = false) {
@@ -92,6 +138,7 @@ extension Companion3D {
             view.endBlend()
         }
         if next == .action && id == "stretch" { stretchGuardUntil = now + 0.3 }
+        playbackGeneration &+= 1
         state = next
         autonomousAction = next == .action && autonomous
         activeClipID = id
@@ -141,19 +188,19 @@ extension Companion3D {
     func beginStopWalk(now: Double) {
         guard state == .startWalk || state == .walk else { return }
         if state == .startWalk {
-            let spec = pack.clip(playbackID("start")).spec
-            let f = gaitReferenceFrame("start",time:clipTime,spec:spec)
-            let t = max(0, f - 14)
-            let fraction = t <= 0 ? 0.08 : (t <= 16 ? min(1, t / 16) : 1)
-            walkSpeed = Double(strideSpeed) * fraction
+            if let spec = pack.clipSpec(playbackID("start")) ?? pack.clipSpec("idle") {
+                let f = gaitReferenceFrame("start",time:clipTime,spec:spec)
+                walkSpeed = Double(strideSpeed) * CompanionSchedule.startSpeedFraction(frame: f)
+            }
         }
         // Select the deceleration phase before creating the display sample.
         // Rendering, hit testing and gait travel must start on the same frame.
         let fraction = min(1, max(0, walkSpeed / Double(strideSpeed)))
         var first = 0
         if fraction < 0.92 {
-            let last = pack.clip(playbackID("stop")).spec.frames - 1
-            first = Int(((1 - fraction) * Double(last)).rounded())
+            if let spec = pack.clipSpec(playbackID("stop")) ?? pack.clipSpec("idle") {
+                first = Int(((1 - fraction) * Double(spec.frames - 1)).rounded())
+            }
         }
         enterState(.stopWalk, clip: "stop", now: now, firstFrame: first)
     }
@@ -200,7 +247,7 @@ extension Companion3D {
         return true
     }
 
-    func chooseTarget(in rect: CGRect) {
+    func chooseTarget(in rect: CGRect, now: Double = PetRuntime.uptime()) {
         let reach = min(rect.width*0.6,strideSpeed*CGFloat(PetRuntime.random(3.0...7.0)))
         let left = position.x-rect.minX
         let right = rect.maxX-panel.frame.width-position.x
@@ -208,7 +255,7 @@ extension Companion3D {
         guard !directions.isEmpty else { stateTimeLeft = 5; return }
         let direction = directions[PetRuntime.randomIndex(directions.count)]
         let length = CGFloat(PetRuntime.random(minimumWalk...max(minimumWalk,min(reach,direction.1))))
-        if !planWalk(to:position.x+direction.0*length,in:rect,now:PetRuntime.uptime()) {
+        if !planWalk(to:position.x+direction.0*length,in:rect,now:now) {
             stateTimeLeft = 3
         }
     }
@@ -281,16 +328,16 @@ extension Companion3D {
         }
     }
 
-    func canPatHead() -> Bool {
+    func canPatHead(buttons: Int? = nil) -> Bool {
         guard queuedAction == nil, singleTap == nil, patAt == nil, !menuOpen,
-              !dragged, held != nil || PetRuntime.buttons() == 0 else { return false }
+              !dragged, held != nil || (buttons ?? PetRuntime.buttons()) == 0 else { return false }
         if (state == .idle || autonomousAction) && seat == nil { return true }
         return seat != nil && activeClipID != "seatpat" && (state == .perched || state == .sitDown)
     }
 
-    func handleStroke(at cursor: CGPoint, now:Double) -> Bool {
+    func handleStroke(at cursor: CGPoint, now: Double, buttons: Int? = nil) -> Bool {
         let pressed = held != nil
-        guard hoverBar?.tracking != true, pendingTap == nil, strokesEnabled, !quiet, !reduceMotionEnabled, canRespond, canPatHead(),
+        guard hoverBar?.tracking != true, pendingTap == nil, strokesEnabled, !quiet, !reduceMotionEnabled, canRespond, canPatHead(buttons: buttons),
               pressed || !effectiveLowPower, view.prevImage == nil, panel.frame.contains(cursor) else {
             interaction.interrupt()
             return false
@@ -337,20 +384,30 @@ extension Companion3D {
         return true
     }
 
+    // Explicit-time entry point used by input tests and non-tick callers.
     func handleWelcome(at cursor: CGPoint, now: Double) -> Bool {
-        let moved = lastUserCursor.map { hypot(cursor.x - $0.x, cursor.y - $0.y) > 2.5 } ?? false
-        lastUserCursor = cursor
-        let welcome = inactivity.observe(now: now, userMoved: moved || PetRuntime.buttons() != 0)
+        let input = InputSnapshot(now: now, date: PetRuntime.now(), cursor: cursor,
+                                  buttons: PetRuntime.buttons(), motion: cursorSampler.sample(cursor, at: now))
+        lastCursorSpeed = input.motion.speed
+        return handleWelcome(input)
+    }
+
+    private func handleWelcome(_ input: InputSnapshot) -> Bool {
+        let welcome = inactivity.observe(now: input.now, userMoved: input.motion.distance > 2.5 || input.buttonsDown)
         guard welcome, canAutonomous else { return false }
         guard state == .idle, seat == nil, refuge == nil else { return false }
-        if reminderHoldsSpeech() { return false }
+        if reminderHoldsSpeech(at: input.date) { return false }
+        playWelcome(now: input.now)
+        return true
+    }
+
+    private func playWelcome(now: Double) {
         let reply = Rules.returnClip(contacts: social.contacts, poses: pack.hasPoses, nuzzle: pack.hasClip("nuzzle"))
         life.remember(reply)
         life.noteInteraction()
-        enterState(.action, clip: reply, now: now, autonomous:true)
+        enterState(.action, clip: reply, now: now, autonomous: true)
         let spoken = speak("return")
         if !spoken && social.contacts < 3 { respond("♪", .systemPink) }
-        return true
     }
 
     func isProtectedTitlebar(_ point: CGPoint) -> Bool {
@@ -366,9 +423,9 @@ extension Companion3D {
     }
 
     @discardableResult
-    func updateHit(at cursor: CGPoint) -> Bool {
+    func updateHit(at cursor: CGPoint, buttons: Int? = nil) -> Bool {
         // A button already held outside the pet must not acquire a new drag target.
-        let externalDrag = held == nil && PetRuntime.buttons() != 0
+        let externalDrag = held == nil && (buttons ?? PetRuntime.buttons()) != 0
         let hit = !externalDrag && acceptsPointer(at: cursor)
         let ignore = !status.interactive || passThrough || (held == nil && !menuOpen && !hit)
         if panel.ignoresMouseEvents != ignore { panel.ignoresMouseEvents = ignore }
@@ -376,8 +433,10 @@ extension Companion3D {
     }
 
     @objc func tick() {
+        let input = InputSnapshot.capture(using: &cursorSampler)
+        lastCursorSpeed = input.motion.speed
         guard shielded == false, !desktopChangePending else { return }
-        let now = PetRuntime.uptime()
+        let now = input.now
         // The 8 Hz power-saving timer normally advances by 125 ms. Use the
         // real clock for playback, protect motion from long stalls and wake.
         let elapsed = max(0, now - previousTime)
@@ -413,7 +472,7 @@ extension Companion3D {
         if elapsed > 0.5 { resetSeatObservation(); curiosity.reset(1) }
         if held != nil && !interaction.wonStroke {
             if dragged { updateHeldPose(now:now) }
-            else { _ = handleStroke(at:lastPointer, now:now) }
+            else { _ = handleStroke(at: lastPointer, now: now, buttons: input.buttons) }
             setHoverBar(visible: false)
             return
         }
@@ -425,19 +484,21 @@ extension Companion3D {
         }
         if deferredSize != nil && !sizeBusy { flushSize() }
         let (clip, finished) = advancePlayback(dt: dt)
-        let cursor = PetRuntime.cursor()
-        displayFrame(clip: clip, cursor: cursor, dt: dt)
+        let generation = playbackGeneration
+        displayFrame(clip: clip, input: input, dt: dt)
         // Resolve the click target after seat tracking, gravity or a state change.
         defer {
-            updateHit(at: cursor)
-            updateHoverChrome(cursor: cursor, now: now)
+            updateHit(at: input.cursor, buttons: input.buttons)
+            updateHoverChrome(cursor: input.cursor, now: now, input: input)
             if timer != nil { scheduleTickTimer() }
         }
 
         if refuge != nil { return }
-        if held == nil && handleCursor(cursor, now: now, dt: dt) { return }
-        guard let rect = screen?.visibleFrame else { return }
-        advanceState(in: rect, now: now, dt: dt, clip: clip, finished: finished)
+        if held == nil && handleCursor(input, dt: dt) { return }
+        // A reminder/gesture may have entered a new clip. Never apply the
+        // preceding clip's completion to a newly selected action.
+        guard generation == playbackGeneration, let rect = screen?.visibleFrame else { return }
+        advanceState(in: rect, input: input, dt: dt, clip: clip, finished: finished)
         if seat != nil && invalidSeatSince == nil && held == nil { advanceSeatApproach(dt:dt) }
     }
 
@@ -483,7 +544,8 @@ extension Companion3D {
         return (clip, finished)
     }
 
-    private func displayFrame(clip: LoadedClip, cursor: CGPoint, dt: Double) {
+    private func displayFrame(clip: LoadedClip, input: InputSnapshot, dt: Double) {
+        let cursor = input.cursor
         var sample = DisplaySample(clip:clip,index:frameIndex,flipped:!pack.hasRightGait && Self.walkFlip(facingLeft:facingLeft,clip:activeClipID))
         if let bridge=releaseBridge {
             let c = releaseBridgeClip ?? pack.clip(bridge)
@@ -494,15 +556,12 @@ extension Companion3D {
             } else { releaseBridge = nil; releaseBridgeClip = nil }
         }
         if state != .idle || quiet || !canRespond { gazeReference=nil; social.gazeX=0; social.gazeY=0 }
-        if let lastUserCursor {
-            lastCursorSpeed = hypot(cursor.x - lastUserCursor.x, cursor.y - lastUserCursor.y) / max(0.008, dt)
-        }
         if singleTap == nil && state == .idle && !quiet && canRespond && pack.hasClip("gaze") && view.prevImage == nil && !effectiveLowPower && !reduceMotionEnabled {
             let box = panel.frame
             let dx = cursor.x-(box.minX+box.width*headXFrac), dy = cursor.y-(box.minY+box.height*headYFrac)
             let range = anatomyWidth * (social.contacts >= 3 ? 2.2 : 1.65)
             let near = hypot(dx,dy) <= range
-            let moved = lastUserCursor.map { hypot(cursor.x-$0.x, cursor.y-$0.y) > 2 } ?? false
+            let moved = input.motion.distance > 2
             let side = gazeGate.observe(Double(dx / max(1, anatomyWidth)))
             let follow = glance.allowFollow(near: near, cursorMoved: moved, dt: dt) && side != 0
             if near || abs(social.gazeX)+abs(social.gazeY)>0.08 {
@@ -540,9 +599,12 @@ extension Companion3D {
         }
     }
 
-    private func handleCursor(_ cursor: CGPoint, now: Double, dt: Double) -> Bool {
+    private func handleCursor(_ input: InputSnapshot, dt: Double) -> Bool {
+        let cursor = input.cursor, now = input.now
         if let area=screen?.visibleFrame {
-            let allowed=exploring && Polish.approachAllowed(enabled: approachCursor, buttonsDown: PetRuntime.buttons() != 0, draggingExternal: PetRuntime.buttons() != 0, cursorSpeed: lastCursorSpeed)
+            let externalDrag = held == nil && input.buttonsDown
+            let allowed = exploring && Polish.approachAllowed(enabled: approachCursor,
+                buttonsDown: input.buttonsDown, draggingExternal: externalDrag, cursorSpeed: input.motion.speed)
             if let aim=approaching {
                 let moved=hypot(cursor.x-aim.x,cursor.y-aim.y)>panel.frame.width*0.72
                 if !allowed || moved || abs(cursor.x-panel.frame.midX)<panel.frame.width*0.87 {
@@ -564,24 +626,23 @@ extension Companion3D {
                 approaching=nil
             }
         }
-        checkReminders(now: now, at: PetRuntime.now())
-        if maybeMorningGreet(now: now) { return true }
-        if handleWelcome(at: cursor, now: now) { return true }
-        if handleStroke(at:cursor,now:now) { return true }
+        let generation = playbackGeneration
+        checkReminders(now: now, at: input.date)
+        if generation != playbackGeneration { return true }
+        if maybeMorningGreet(now: now, at: input.date) { return true }
+        if handleWelcome(input) { return true }
+        if handleStroke(at: cursor, now: now, buttons: input.buttons) { return true }
         if canAutonomous {
             social.away += dt
-            let moving = social.lastCursor.map { hypot(cursor.x-$0.x,cursor.y-$0.y) > 2 } ?? false
+            let moving = social.lastCursor != nil && input.motion.distance > 2
             social.lastCursor = cursor
             if moving && cursorNearby {
                 let returning = social.stage >= 2
                 social.rest()
                 if returning && queuedAction == nil && singleTap == nil && !interaction.awaitingReturn(at:now)
                     && (state == .idle || (state == .action && activeClipID == "drowsy")) {
-                    if reminderHoldsSpeech() { return true }
-                    let reply = Rules.returnClip(contacts: social.contacts, poses: pack.hasPoses, nuzzle: pack.hasClip("nuzzle"))
-                    enterState(.action,clip:reply,now:now, autonomous:true)
-                    let spoken = speak("return")
-                    if !spoken && social.contacts < 3 { respond("♪",.systemPink) }
+                    if reminderHoldsSpeech(at: input.date) { return true }
+                    playWelcome(now: now)
                     return true
                 }
             }
@@ -589,7 +650,8 @@ extension Companion3D {
         return false
     }
 
-    private func advanceState(in rect: CGRect, now: Double, dt: Double, clip: LoadedClip, finished: Bool) {
+    private func advanceState(in rect: CGRect, input: InputSnapshot, dt: Double, clip: LoadedClip, finished: Bool) {
+        let now = input.now
         switch state {
         case .hopping:
             advanceHop(in:rect,now:now)
@@ -598,14 +660,14 @@ extension Companion3D {
             advanceDrop(in:rect,now:now)
 
         case .sitDown:
-            if !trackSeat(now: now) { return }
+            if !trackSeat(now: now, input: input) { return }
             if finished {
                 enterState(.perched, clip: "perch", now: now)
                 speak("perch")
             }
 
         case .perched:
-            if !trackSeat(now: now) { return }
+            if !trackSeat(now: now, input: input) { return }
             guard invalidSeatSince == nil else {return}
             if activeClipID=="swing" || activeClipID=="seatpat" || activeClipID=="seattilt" {
                 if finished || clipTime >= clip.spec.duration || !canRespond {
@@ -616,7 +678,7 @@ extension Companion3D {
                     }
                     let phase = CompanionTransitions.perchPhase(
                         completedPat: complete && activeClipID == "seatpat",
-                        builtIn: pack.builtInPoses, frames: pack.clip("perch").spec.frames)
+                        builtIn: pack.builtInPoses, frames: pack.clipSpec("perch")?.frames ?? 0)
                     enterState(.perched, clip:"perch", now:now, firstFrame:phase)
                 }
                 return
@@ -636,7 +698,7 @@ extension Companion3D {
             }
 
         case .rising:
-            guard trackSeat(now: now) else { return }
+            guard trackSeat(now: now, input: input) else { return }
             // Presentation may anticipate a frame by a few milliseconds.
             // Keep ledge departure on the original physical timeline.
             let releaseFrame = (clip.spec.frames - 1) * 31 / 35
@@ -661,8 +723,7 @@ extension Companion3D {
             advanceGait("start", in: rect)
             let startSpec = clip.spec
             let startF = gaitReferenceFrame("start",time:clipTime,spec:startSpec)
-            let startT = max(0, startF - 14)
-            walkSpeed = Double(strideSpeed) * (startT <= 0 ? 0.08 : (startT <= 16 ? min(1, startT / 16) : 1))
+            walkSpeed = Double(strideSpeed) * CompanionSchedule.startSpeedFraction(frame: startF)
             if finished {
                 walkSpeed = Double(strideSpeed)
                 if walkCycles == 0 { enterState(.stopWalk, clip:"stop", now:now, plannedStop:true) }
@@ -716,14 +777,15 @@ extension Companion3D {
             }
 
         case .idle:
-            advanceIdle(in: rect, now: now, dt: dt)
+            advanceIdle(in: rect, input: input, dt: dt)
         }
     }
 
-    private func advanceIdle(in rect: CGRect, now: Double, dt: Double) {
+    private func advanceIdle(in rect: CGRect, input: InputSnapshot, dt: Double) {
+        let now = input.now
         if deferredWalk != nil || turnDelay.remaining > 0 { return }
         if !canAutonomous || singleTap != nil || interaction.awaitingReturn(at:now) { return }
-        if social.away >= Rules.awayDrowsyAfter(hour: localClock().hour) && social.stage < 2 {
+        if social.away >= Rules.awayDrowsyAfter(hour: localClock(at: input.date).hour) && social.stage < 2 {
             social.stage=2
             enterState(.action,clip:"drowsy",now:now, autonomous:true)
             respond("zZ",.systemIndigo)
@@ -755,13 +817,13 @@ extension Companion3D {
         }
         if lifeEnabled && now >= nextLifeAt && (!canRespond || social.away < 40 || (social.away > 50 && social.away < 114)) {
             nextLifeAt = now + PetRuntime.random(18...38)
-            let pick = nextLifeAction()
+            let pick = nextLifeAction(at: input.date)
             facingLeft = false
             enterState(.action, clip: pick, now: now, autonomous:true)
             return
         }
         if mode == .free && stateTimeLeft <= 0 {
-            chooseTarget(in: rect)
+            chooseTarget(in: rect, now: now)
         }
     }
 
