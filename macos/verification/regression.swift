@@ -232,8 +232,8 @@ func verifyEnergyFailureContracts() throws {
 }
 try verifyEnergyFailureContracts()
 
-func verifyUnreadableReminders() throws {
-    try withIsolatedDefaults { defaults, _ in
+func verifyUnreadableReminders() {
+    withIsolatedDefaults { defaults, _ in
         let original = Data("[{\"kind\":\"future-kind\"}]".utf8)
         let now = Date(timeIntervalSince1970: 1700000000)
         defaults.set(original, forKey: LocalReminder.listKey)
@@ -251,7 +251,7 @@ func verifyUnreadableReminders() throws {
     }
     print("PASS unreadable reminder preservation and paused summary")
 }
-try verifyUnreadableReminders()
+verifyUnreadableReminders()
 
 // Advance one simulated day at the scan cadence without changing the system clock.
 func dayOfDisplayChanges() {

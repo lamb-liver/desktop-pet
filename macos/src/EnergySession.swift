@@ -10,7 +10,7 @@ struct EnergySnapshot: Codable {
     let fetchedAt: Date
 
     static func valid(current: Int, max: Int) -> Bool {
-        (1...100000).contains(max) && (0...max).contains(current)
+        ZZZNote.valid(current: current, max: max)
     }
 
     struct Live {

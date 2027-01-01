@@ -144,6 +144,9 @@ struct ZZZServer {
 }
 
 struct ZZZNote {
+    static func valid(current: Int, max: Int) -> Bool {
+        (1...100000).contains(max) && (0...max).contains(current)
+    }
     var current: Int
     var max: Int
     var restore: Int?
@@ -231,7 +234,7 @@ enum HoYoLABZZZ {
               let energy = payload["energy"] as? [String: Any],
               let progress = energy["progress"] as? [String: Any],
               let current = intValue(progress["current"]),
-              let maxValue = intValue(progress["max"]), EnergySnapshot.valid(current: current, max: maxValue) else { throw ZZZNoteError.badResponse }
+              let maxValue = intValue(progress["max"]), ZZZNote.valid(current: current, max: maxValue) else { throw ZZZNoteError.badResponse }
         var note = ZZZNote(current: current, max: maxValue, restore: intValue(energy["restore"]))
         if let v = payload["vitality"] as? [String: Any], let c = intValue(v["current"]), let m = intValue(v["max"]) {
             note.vitality = (c, m)
