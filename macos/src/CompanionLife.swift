@@ -22,7 +22,7 @@ extension Companion3D {
         let clock = localClock(at: date)
         let day = String(format: "%04d-%02d-%02d", clock.year, clock.month, clock.day)
         let last = PetRuntime.defaults.string(forKey: "pet.lastMorningGreetDay") ?? ""
-        guard Rules.morningGreetDue(hour: clock.hour, minute: clock.minute, today: day, lastGreeted: last) else {
+        guard DayClock.morningGreetDue(hour: clock.hour, minute: clock.minute, today: day, lastGreeted: last) else {
             return false
         }
         // Keep the day unmarked until the line actually appears, so cooldown

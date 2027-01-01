@@ -337,7 +337,7 @@ extension Companion3D {
         }
         if dragged {
             dragged = false
-            if let event = grabSpeech.releaseEvent(perched: false, now: now) { speak(event) }
+            if let event = grabSpeech.releaseEvent(perched: false) { speak(event) }
             grabSpeech.end()
             let impulse = dragMotion.release(at:now)
             dropToFloor(now:now,cause:.release,downward:impulse.downward,horizontal:impulse.horizontal)

@@ -144,7 +144,7 @@ private func checkSyntheticPackAndBodyScale(tempRoot root: URL, builtin: PetPack
     check(loaded.characterId == "squarecat" && loaded.characterName == "方塊貓", "character metadata")
     check(loaded.characterZones.count == 2, "data driven zones")
     check(PetTouch.zone(x: 0.5, y: 0.90, seated: false, pack: loaded).1 == "hat", "custom hat dialogue key")
-    check(loaded.packDialogue.contains("帽子專用句"), "pack dialogue loaded")
+    check(loaded.packDialogue.contains { $0.text == "帽子專用句" }, "pack dialogue loaded")
     check(loaded.specCount == 12 && !loaded.hasClip("tilt") && !loaded.hasClip("twirl"),
           "custom pack stays independent of builtin extras")
     PetSizes.adopt(loaded)

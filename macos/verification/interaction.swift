@@ -263,7 +263,7 @@ func checkDialogueFontsAndPackSanitization() throws {
     let draft = PetPack.loadPackDialogue(repo.appendingPathComponent(
         "tools/character-export/drafts/remielle-shadow-pool/dialogue.json"))
     check(!fio.0.isEmpty && !fio.1.enabled && draft.1.oncePerPhase &&
-          draft.1.specialRows.count == 10, "dialogue profiles are isolated")
+          draft.0.filter(\.special).count == 10, "dialogue profiles are isolated")
     let fixture = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
     defer { try? FileManager.default.removeItem(at: fixture) }
     let invalid: [String: Any] = [
@@ -277,10 +277,10 @@ func checkDialogueFontsAndPackSanitization() throws {
     ]
     try JSONSerialization.data(withJSONObject: invalid).write(to: fixture)
     let loaded = PetPack.loadPackDialogue(fixture)
-    check(loaded.0 == "head|*|valid" && loaded.1.specialRows.isEmpty, "pack dialogue delimiter and newline round-trip")
+    check(loaded.0 == [DialogueLine(event: "head", period: nil, text: "valid")], "pack dialogue delimiter and newline round-trip")
     var probe = dialogue
     let screen = CGRect(x:-1280, y:-360, width:1280, height:720)
-    for (rows,policy) in [("",SpeechPolicy()), fio, draft, fio, ("",SpeechPolicy())] {
+    for (rows,policy) in [([DialogueLine](),SpeechPolicy()), fio, draft, fio, ([DialogueLine](),SpeechPolicy())] {
         probe.usePackDefault(rows, builtin:rows.isEmpty, events:[], policy:policy)
         check(probe.oncePerPhase == policy.enabled, "no policy leak on switch")
         check((probe.candidate("head",hour:12,now:10,voiceRoll:99) == nil) == policy.enabled,
@@ -296,7 +296,7 @@ func checkDialogueFontsAndPackSanitization() throws {
             check(height <= 30, "single line height")
             for size: CGFloat in [108,144,216] {
                 let pet = CGRect(x:screen.midX-size/2, y:screen.minY, width:size, height:size*1.2)
-                check(Dialogue.origin(pet:pet, size:CGSize(width:width,height:30),
+                check(BubbleLayout.origin(pet:pet, size:CGSize(width:width,height:30),
                                       area:screen, toolbar:nil) != nil, "room for dialogue")
             }
         }
@@ -319,7 +319,7 @@ func checkDialogueCooldownAndHitZones() throws {
     check(!dialogue.usingCustom && dialogue.load(url), "restore preserves file")
     for bad in ["", "#disabled", "head|*|好\nbad|*|錯", "head|no|a", "head|*|" + String(repeating:"字",count:33)] {
         try Data(bad.utf8).write(to: url)
-        check(!dialogue.load(url) && !dialogue.usingCustom, "invalid custom file")
+        check(!dialogue.load(url) && dialogue.usingCustom, "invalid reload preserves custom file")
     }
     var recent: [String] = []
     for i in 0..<12 {
@@ -349,8 +349,8 @@ func checkDialogueCooldownAndHitZones() throws {
     grab.noteLift(true)
     check(grab.holdEvent(1) == nil && grab.shortGrab(1), "lift spoken skips second line")
     check(grab.holdEvent(6) == "hold", "long grab is resigned")
-    check(grab.releaseEvent(perched: true, now: 6) == "perch", "perch beats drop")
-    check(grab.releaseEvent(perched: false, now: 1) == "drop", "short release drops")
+    check(grab.releaseEvent(perched: true) == "perch", "perch beats drop")
+    check(grab.releaseEvent(perched: false) == "drop", "short release drops")
     check(PetTouch.zone(x:0.5,y:0.85,seated:false,pack:p.pack).1 == "face", "eyes use face dialogue")
     check(PetTouch.zone(x:0.37,y:0.67,seated:true,pack:p.pack).1 == "face", "seated cheek")
     check(PetTouch.zone(x:0.42,y:0.85,seated:false,pack:p.pack,size:CGSize(width:108,height:117)).1 == "face", "small face padding")
@@ -372,20 +372,12 @@ func checkDialogueCooldownAndHitZones() throws {
         for x in [area.minX,area.maxX-width] {
             let pet = CGRect(x:x,y:area.maxY-234,width:width,height:234)
             let size = CGSize(width:210,height:30)
-            let origin = Dialogue.origin(pet:pet,size:size,area:area,toolbar:nil)!
+            let origin = BubbleLayout.origin(pet:pet,size:size,area:area,toolbar:nil)!
             let box = CGRect(origin:origin,size:size)
             check(area.contains(box) && !box.intersects(pet), "screen edge, clear of stretch")
-            check(Dialogue.origin(pet:pet,size:size,area:area,toolbar:box) == nil, "no space")
+            check(BubbleLayout.origin(pet:pet,size:size,area:area,toolbar:box) == nil, "no space")
         }
     }
-}
-
-func dialogueLines(for event: String) -> Set<String> {
-    Set(p.dialogue.template.split(whereSeparator: { $0.isNewline }).compactMap { row in
-        let fields = row.split(separator: "|")
-        guard fields.count == 3, fields[0] == event else { return nil }
-        return String(fields[2])
-    })
 }
 
 func withSpeechPanel(_ body: (VirtualClock) -> Void) {
@@ -429,7 +421,7 @@ func checkLiveSpeechBubbles() {
         p.confirmTap()
         check(p.tapRepeat.count == 3, "third beret tap")
         let tease = p.hintView?.text ?? ""
-        check(dialogueLines(for: "repeat").contains(tease), "third tap speaks repeat")
+        check(p.dialogue.lines(for: "repeat").contains(tease), "third tap speaks repeat")
         check(!p.hintPanel!.frame.intersects(p.panel.frame), "head stays visible")
         let first = p.hintView!.text
         p.speak("lift")
@@ -486,7 +478,7 @@ func checkTimeAndReturn() {
         check(p.maybeMorningGreet(now: clock.now), "first morning meeting greets")
         check(PetRuntime.defaults.string(forKey: "pet.lastMorningGreetDay") == "2026-12-25", "morning day persisted")
         let first = p.hintView?.text ?? ""
-        check(dialogueLines(for: "morning").contains(first), "morning line")
+        check(p.dialogue.lines(for: "morning").contains(first), "morning line")
         check(!p.maybeMorningGreet(now: clock.now + 1), "same session does not replay morning")
         PetRuntime.now = { stamp(2026, 12, 25, 9, 30) }
         check(!p.maybeMorningGreet(now: clock.now + 2), "same day relaunch stays quiet")
@@ -506,7 +498,7 @@ func checkTimeAndReturn() {
         check(p.handleWelcome(at: mockCursor, now: clock.now), "return after leaving")
         check(["look","greeting","nuzzle"].contains(p.activeClipID), "return clip")
         let back = p.hintView?.text ?? ""
-        check(dialogueLines(for: "return").contains(back), "return line")
+        check(p.dialogue.lines(for: "return").contains(back), "return line")
         check(p.dialogue.candidate("return", hour: 15, now: clock.now + 5.99) == nil, "return cooldown 6s")
         check(p.dialogue.candidate("return", hour: 15, now: clock.now + 6.00) != nil, "return cooldown ends at 6.00")
 
@@ -517,7 +509,7 @@ func checkTimeAndReturn() {
         p.checkReminders(now: clock.now, at: PetRuntime.now())
         check(!p.maybeMorningGreet(now: clock.now), "morning waits for reminder")
         check(PetRuntime.defaults.string(forKey: "pet.lastMorningGreetDay") == nil, "blocked morning does not persist")
-        let lines = dialogueLines(for: "rest")
+        let lines = p.dialogue.lines(for: "rest")
         check(lines.contains(p.hintView?.text ?? "") && p.reminderBanner?.text == LocalReminder.Kind.rest.banner,
               "one event-specific bubble, separate reminder status")
         let originalZone = NSTimeZone.default

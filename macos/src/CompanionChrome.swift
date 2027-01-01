@@ -18,7 +18,7 @@ struct HintOptions {
 extension Companion3D {
     private func speechOrigin(_ size: CGSize) -> CGPoint? {
         guard let panel, let area = screen?.visibleFrame else { return nil }
-        return Dialogue.origin(pet: panel.frame, size: size, area: area,
+        return BubbleLayout.origin(pet: panel.frame, size: size, area: area,
                                toolbar: hoverPanel?.isVisible == true ? hoverPanel?.frame : nil)
     }
 

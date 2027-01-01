@@ -50,10 +50,11 @@ struct BehaviorScheduler {
     }
     mutating func noteInteraction() { sinceInteract = 0 }
 
-    static func mood(sleepyHour: Bool, morningHour: Bool, contacts: Int, idleAway: Double, sinceInteract: Double) -> Mood {
-        if sleepyHour || idleAway >= 90 { return .sleepy }
+    static func mood(period: DayPart, contacts: Int, idleAway: Double, sinceInteract: Double) -> Mood {
+        // Mood only biases random choices. The explicit away response has a separate deadline.
+        if period == .night || idleAway >= 90 { return .sleepy }
         if sinceInteract < 70 && contacts >= 3 { return .playful }
-        if sinceInteract < 40 || morningHour { return .curious }
+        if sinceInteract < 40 || period == .morning { return .curious }
         return .relaxed
     }
 
@@ -74,12 +75,12 @@ struct BehaviorScheduler {
             }
         })
         return pick(rnd01: rnd01, contacts: contacts, idleAway: idleAway,
-                    sleepyHour: Rules.sleepyHour(hour), morningHour: Rules.morningHour(hour), enabled: enabled)
+                    period: DayClock.dayPart(hour), enabled: enabled)
     }
 
     mutating func pick(rnd01: Double, contacts: Int, idleAway: Double,
-                       sleepyHour: Bool, morningHour: Bool, enabled: Set<BehaviorClip>) -> String {
-        mood = Self.mood(sleepyHour: sleepyHour, morningHour: morningHour, contacts: contacts,
+                       period: DayPart, enabled: Set<BehaviorClip>) -> String {
+        mood = Self.mood(period: period, contacts: contacts,
                          idleAway: idleAway, sinceInteract: sinceInteract)
         let weighted = BehaviorClip.allCases.compactMap { clip -> (BehaviorClip, Double)? in
             guard enabled.contains(clip) else { return nil }
@@ -112,5 +113,19 @@ struct BehaviorScheduler {
         recent.insert(clip, at: 0)
         if recent.count > 3 { recent.removeLast() }
         cooldown[clip.cooldownKey] = clip.rule.cooldown
+    }
+}
+
+extension Rules {
+    // Night uses the existing drowsy and stretch clips; no new sleep pose.
+    static func awayDrowsyAfter(hour: Int) -> Double {
+        DayClock.sleepyHour(hour) ? 90 : 120
+    }
+
+    static func returnClip(contacts: Int, poses: Bool, nuzzle: Bool = true) -> String {
+        if !poses { return "look" }
+        if contacts >= 8 && nuzzle { return "nuzzle" }
+        if contacts >= 3 { return "greeting" }
+        return "look"
     }
 }

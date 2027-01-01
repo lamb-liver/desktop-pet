@@ -166,10 +166,13 @@ private struct ClipSnapshot {
 
 // Report relative pack paths without exposing absolute paths or system errors.
 enum PackFile: String {
+    case dialogue = "dialogue.json", character = "character.json"
     case manifest = "manifest.json", extras = "內建互動清單", frame = "PNG 影格", mask = "壓縮遮罩"
 
     var limit: Int {
         switch self {
+        case .dialogue: return 65536
+        case .character: return 20000
         case .manifest: return 2_000_000
         case .extras: return 200_000
         case .frame: return 8_000_000
@@ -313,7 +316,7 @@ final class PetPack {
     let characterVersion: String
     let hitZones: HitZones
     let characterZones: [CharacterZone]
-    let packDialogue: String
+    let packDialogue: [DialogueLine]
     let speech: SpeechPolicy
     let dialogueWarning: String
     private(set) var assetWarning = ""
@@ -763,25 +766,19 @@ final class PetPack {
         return decoded
     }
 
-    static func loadPackDialogue(_ url: URL) -> (String, SpeechPolicy) {
-        guard let info = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey]),
-              info.isRegularFile == true, info.isSymbolicLink != true, (info.fileSize ?? 0) <= 65536,
-              let data = try? Data(contentsOf: url), data.count <= 65536,
-              let object = try? JSONSerialization.jsonObject(with: data) else { return ("", SpeechPolicy()) }
-        var policy = SpeechPolicy((object as? [String:Any])?["_delivery"])
-        var rows: [String] = []
+    static func loadPackDialogue(_ url: URL) -> ([DialogueLine], SpeechPolicy) {
+        let reader = PackReader(root: url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL)
+        guard (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) != true,
+              let data = try? reader.read(url.lastPathComponent, as: .dialogue),
+              let object = try? JSONSerialization.jsonObject(with: data) else { return ([], SpeechPolicy()) }
+        let policy = SpeechPolicy((object as? [String:Any])?["_delivery"])
+        var rows = [DialogueLine]()
         func append(_ event: String, _ period: String, _ text: String, _ special: Any? = nil) {
-            func fieldSafe(_ value: String) -> Bool {
-                !value.isEmpty && !value.contains("|") && !value.contains(where: { $0.isNewline }) &&
-                !value.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 })
+            let flag = special as? NSNumber
+            let rare = policy.enabled && flag.map { CFGetTypeID($0) == CFBooleanGetTypeID() && $0.boolValue } == true
+            if let line = try? DialogueParser.line(event: event, period: period, text: text, special: rare) {
+                rows.append(line)
             }
-            guard fieldSafe(event), fieldSafe(text), text.utf8.count <= 96,
-                  ["*", "morning", "day", "evening", "night"].contains(period) else { return }
-            let line = "\(event)|\(period)|\(text)"
-            if policy.enabled, let flag = special as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID(), flag.boolValue {
-                policy.specialRows.insert(line)
-            }
-            rows.append(line)
         }
         func take(_ node: Any, event: String? = nil) {
             if let lines = node as? [Any] {
@@ -796,9 +793,11 @@ final class PetPack {
         if let array = object as? [Any] { take(array) }
         else if let dict = object as? [String: Any] {
             if let lines = dict["lines"] { take(lines) }
-            for (key, value) in dict where key != "lines" { take(value, event: key) }
+            for key in dict.keys.sorted() where key != "lines" && key != "_delivery" {
+                if let value = dict[key] { take(value, event: key) }
+            }
         }
-        return (rows.joined(separator: "\n"), rows.isEmpty ? SpeechPolicy() : policy)
+        return (rows, rows.isEmpty ? SpeechPolicy() : policy)
     }
 
     func prefetch(_ id: String) {
