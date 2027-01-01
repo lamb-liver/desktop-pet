@@ -71,22 +71,15 @@ private func checkShippedPacks(packRoot: URL, packsDir: URL, builtin: PetPack, f
         print("PASS effective", pack.characterId, pack.specCount, "clips", pack.effectiveBytes, "bytes", pack.effectivePixels, "pixels")
         check(pack.strictClip("missing") == nil && pack.clip("missing") === pack.clip("idle"), "strict and fallback lookup")
     }
-    let remiProfileURL = remi.rootURL.appendingPathComponent("Extras/release-pose.json")
-    let remiProfile = try JSONDecoder().decode(ReleasePoseProfile.self,from:Data(contentsOf:remiProfileURL))
-    check(remiProfile.valid,"Remielle release-pose profile shape and bounds")
-    var remiOffsets = 0
-    for (id,rows) in [("wriggle",remiProfile.wriggle),("wind",remiProfile.wind)] {
-        check(rows.contains(where:{$0 != nil}),"Remielle \(id) is actually calibrated")
-        for (phase,expected) in rows.enumerated() {
-            let actual=remi.releasePose(id,phase)?.bands
-            check(actual==expected,"Remielle exact actual release calibration \(id) \(phase)")
-            if actual != nil { remiOffsets += 1 }
-        }
-    }
-    if let phase=remiProfile.wind.firstIndex(where:{$0 != nil}),let pose=remi.releasePose("wind",phase) {
-        check(pose.warped(remi.clip("settle").images[0],strength:1) != nil,"updated Remielle warp renders")
-    } else { check(false,"updated Remielle release warp exists") }
-    print("PASS Remielle exact 264-phase profile, enabled offsets",remiOffsets)
+    check(remi.manifest.frameWidth == 768 && remi.manifest.frameHeight == 648, "Remielle 768x648 canvas")
+    check(remi.hasClip("nuzzle") && remi.hasClip("swing") && remi.hasClip("wriggle") && remi.hasClip("settle"),
+          "Remielle ships nuzzle, swing, wriggle and settle")
+    check(!remi.hasClip("wind") && !remi.hasClip("twirl"), "Remielle 768 pack omits wind and twirl")
+    check(!FileManager.default.fileExists(atPath: remi.rootURL.appendingPathComponent("Extras/release-pose.json").path),
+          "Remielle 768 pack has no release-pose calibration")
+    check(remi.releasePose("wriggle", 0) == nil && remi.releasePose("settle", 0) == nil,
+          "missing Remielle release-pose falls back without warp")
+    print("PASS Remielle 768 pack loads without wind or release-pose")
 }
 
 private func checkVariableCadenceAndStaleRoute(fio: PetPack, tempRoot root: URL) throws {

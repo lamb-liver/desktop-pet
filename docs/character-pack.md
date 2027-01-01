@@ -53,7 +53,7 @@ packs/my-character/
 - 遮罩是無 zlib 檔頭的 deflate，長度必須是 `frames × maskWidth × maskHeight`，且每格不可全透明。
 - `fps` 1–120。`footYFrac`、`sitXFrac` 在 0–1，`seatYFrac` 在 0–0.88。
 
-德蕾琪娜內建包仍是 288×312。縮放與角色本體校準使用下方的獨立 `character.json`，不需改動畫清單。
+德蕾琪娜內建包仍是 288×312。蕾米埃爾配布包是 768×648，需桌寵 v1.1.0。縮放與角色本體校準使用下方的獨立 `character.json`，不需改動畫清單。
 
 ### 拖曳與放手（開發中）
 
@@ -117,7 +117,7 @@ packs/my-character/
 v1.0.0 新角色在 `character.json` 加入下列欄位即可使用本體身高縮放，不需要修改程式或重畫翅膀：
 
 ```json
-"bodyScale": { "heightCm": 167, "crownX": 238, "crownY": 96, "soleX": 220, "soleY": 402 }
+"bodyScale": { "heightCm": 167, "crownX": 383, "crownY": 129, "soleX": 356, "soleY": 624 }
 ```
 
 - `heightCm` 為本體站高（20–350 cm）；`crownX/Y`、`soleX/Y` 為 `idle` 第 0 格原圖左上原點的像素座標，頭頂不含裝飾或翅膀，腳底與清單的 `footYFrac` 一致。需有對應非透明遮罩；頭到鞋底垂直距離至少為原圖高度 15%，鞋底與 `footYFrac` 的換算誤差不得超過 2 px；標準大小校準後的畫布寬高都應介於 16～512 邏輯 pt。
@@ -127,7 +127,7 @@ v1.0.0 新角色在 `character.json` 加入下列欄位即可使用本體身高�
 
 ### 走路校準（選填 `walkSourceSpeedPxPerSecond`）
 
-已量測接地步態的新角色可在 `character.json` 的頂層宣告原圖水平方向步速（px/s），例如 `"walkSourceSpeedPxPerSecond": 167.26125`。必須是有限正數，且不大於 `4 × frameWidth`。播放時按實際視窗寬與來源畫布寬換算位移，避免寬翼、留白或大小設定造成步態滑移。未設定沿用原走路規則，不能用角色 ID 代替量測。
+已量測接地步態的新角色可在 `character.json` 的頂層宣告原圖水平方向步速（px/s），例如 `"walkSourceSpeedPxPerSecond": 269.8669`。必須是有限正數，且不大於 `4 × frameWidth`。蕾米埃爾 768×648 包需桌寵 v1.1.0；v1.0.1 會拒絕超過 3 億像素的角色包。播放時按實際視窗寬與來源畫布寬換算位移，避免寬翼、留白或大小設定造成步態滑移。未設定沿用原走路規則，不能用角色 ID 代替量測。
 - 新角色若提供有效 `bodyScale` 或量測步速，走路位移跟隨實際來源影格時鐘；起步、收步的距離依各自時長計算，不能假設一律 15 FPS。既有精確素材接觸曲線仍優先使用，其他現代角色以通用同步路徑播放；未校準舊角色包沿用歷史規則。
 
 ## dialogue.json

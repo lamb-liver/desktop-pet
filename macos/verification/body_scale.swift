@@ -11,8 +11,8 @@ for actor in packs {
     }
     p.installPack(actor, persist:false)
     if actor.characterId == "remielle-shadow-pool" {
-        check(!actor.hasClip("nuzzle") && actor.hasClip("swing"), "no misleading nuzzle alias")
-        check(PetTouch.head.tapAction(seated:false,hasClip:{actor.hasClip($0)},allowHeadFallback:true)=="look", "head fallback")
+        check(actor.hasClip("nuzzle") && actor.hasClip("swing"), "Remielle ships authored nuzzle and swing")
+        check(PetTouch.head.tapAction(seated:false,hasClip:{actor.hasClip($0)},allowHeadFallback:true)=="nuzzle", "head uses authored nuzzle")
         for n in 0..<100 {
             var life = BehaviorScheduler()
             let action = life.pick(rnd01:Double(n)/100,hour:12,contacts:8,stretch:true,poses:true,idleAway:0,available:{actor.hasClip($0)})
@@ -33,7 +33,7 @@ for actor in packs {
         let height = frame.height*(b.soleY-b.crownY)/Double(m.frameHeight)
         if actor.walkSourceSpeedPxPerSecond > 0 {
             check(abs(p.strideSpeed-actor.walkSourceSpeedPxPerSecond*frame.width/Double(m.frameWidth))<0.0001,"source walking cadence")
-            if pt == 144 && actor.characterId == "remielle-shadow-pool" { check(abs(p.strideSpeed-94.52)<0.03,"measured Remi planted gait speed") }
+            if pt == 144 && actor.characterId == "remielle-shadow-pool" { check(abs(p.strideSpeed-94.17)<0.03,"measured Remi planted gait speed") }
         }
         check(abs(height-target)<=0.51, "actual panel stature")
         check(abs(frame.width/Double(m.frameWidth)-frame.height/Double(m.frameHeight))<0.006,"equal scale")
@@ -48,7 +48,7 @@ for actor in packs {
         }
         print(String(format:"BODY %@ %dpt panel=%.1fx%.1f stature=%.2f target=%.2f sole=%.2f",actor.characterId,pt,frame.width,frame.height,height,target,foot-area.minY))
     }
-    for id in ["idle","sit","perch","rise","wriggle","wind","settle"] {
+    for id in ["idle","sit","perch","rise","wriggle","settle"] + (actor.hasClip("wind") ? ["wind"] : []) {
         let clip=actor.clip(id)
         check(clip.spec.id==id,"real clip loaded: \(id)")
         check(clip.spec.width==actor.manifest.frameWidth && clip.spec.height==actor.manifest.frameHeight,"same canvas for all clips")

@@ -179,9 +179,12 @@ int main(int argc, char** argv) {
             natural.widthPt=144;
             natural.position={650,400,natural.panelW(),natural.panelH()};
             natural.enterState(PetState::Idle,"idle",h.now);
-            const auto wind=natural.pack.acquire("wind");
             const auto wriggle=natural.pack.acquire("wriggle");
-            if (wind->spec.id!="wind" || wriggle->spec.id!="wriggle") return fail("natural wind images");
+            if (wriggle->spec.id!="wriggle") return fail("natural wriggle images");
+            const bool hasWind=natural.pack.hasClip("wind");
+            const auto wind=hasWind ? natural.pack.acquire("wind") : wriggle;
+            if (hasWind && wind->spec.id!="wind") return fail("natural wind images");
+            if (hasWind) {
             Pt grip{natural.position.midX(),natural.position.midY()};
             natural.grab(grip);
             int switches=0, fades=0, briefFades=0;
@@ -243,6 +246,7 @@ int main(int argc, char** argv) {
                 return fail("wind switching/stopping coverage");
             natural.release(1,{stopX,grip.y});
             std::printf("PASS real held sweep: %d variant changes; %d guarded fades (%d brief)\n",switches,fades,briefFades);
+            }
 
             // A declared phase bank is exercised through the real shared controller
             // for every source phase at both flight heights, not an injected image.
@@ -416,8 +420,10 @@ int main(int argc, char** argv) {
         }
         seat.enterState(PetState::Idle, "idle", seatHost.now);
         int trials=0, warped=0;
+        bool calibrated=false;
         std::set<int> perches;
         for(auto name:{"wriggle","wind"}){
+            if(std::string(name)=="wind" && !seat.pack.hasClip("wind")) continue;
             auto& seq=seat.pack.clip(name);
             int n=seq.spec.frames;
             if(n!=(std::string(name)=="wind"?240:24)) return fail("frame count");
@@ -445,6 +451,7 @@ int main(int argc, char** argv) {
                 }
                 seat.setSample(seat.pack.acquire(name),phase,false);
                 seat.release(1,seatPointer);
+                if (seat.pack.releasePoseFor(name,phase).enabled) calibrated=true;
                 if (seat.renderState.releasePose.enabled) {
                     if (seat.releasePoseStrength()<0.999 || seat.renderState.prevShown) return fail("release warp activation");
                     ++warped;
@@ -473,6 +480,7 @@ int main(int argc, char** argv) {
         }
         if (seat.pack.externalGrab) {
             for (double fade : {.25,.75}) for (bool wind : {false,true}) {
+                if (wind && !seat.pack.hasClip("wind")) continue;
                 Pt from{seat.position.midX(),seat.position.midY()}; seat.grab(from);
                 const double x=seat.sitPoint().x<520?635:420;
                 Pt pointer{x-seat.panelW()*seat.pack.manifest.sitXFrac+seat.interaction.held->x,
@@ -494,7 +502,7 @@ int main(int argc, char** argv) {
         printf("%s PASS %d release phases, settle/0..8 sit/9..35 perch/",seat.pack.characterId.c_str(),trials);
         for(auto i:perches) printf("%d ",i);
         printf(" warped=%d\n",warped);
-        if (!warped) return fail("no eligible warp");
+        if (calibrated && !warped) return fail("no eligible warp");
         std::filesystem::remove_all(scratch);
         return 0;
 }

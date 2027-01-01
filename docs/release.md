@@ -14,9 +14,9 @@
 
 CI 的 `preflight` 先執行 `python3 .github/scripts/release_bundle.py check-version` 核對版本、標籤與角色登錄，並執行素材稽核、封裝測試與幾何測試。建置工作沿用它輸出的版本。平台封裝腳本向 `release_bundle.py artifact` 取得檔名。唯讀的 `release-candidate` 僅下載 `desktop-pet-*`，驗證封包並在複製時計算 SHA-256。標籤的 `release` 工作會重新驗證並用 `cmp` 核對清單，通過後才建立草稿。
 
-### v1.1.0 候選
+### v1.1.0
 
-原始碼版號 1.1.0。尚未公開發行。回退：結束桌寵，重裝 v1.0.1 對應平台發行檔與舊角色包。v1.0.1 不能載入超過 3 億像素的角色包。
+原始碼版號 1.1.0。蕾米埃爾配布包為 768×648，需本版程式。回退：結束桌寵，重裝 [v1.0.1](https://github.com/lamb-liver/desktop-pet/releases/tag/v1.0.1) 對應平台發行檔與 `remielle-shadow-pool-1.0.1.zip`。v1.0.1 不能載入 1.1.0 角色包。
 
 ### v1.0.1 正式成果清單
 

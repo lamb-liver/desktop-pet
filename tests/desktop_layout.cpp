@@ -17,9 +17,9 @@ int main() {
     for (int y=2; y<56; ++y)
         for (int x=2; x<126; ++x)
             if (y<20 || (x>=32 && x<96)) mask[y][x] = 255;
-    assert(petValidWalkSpeed(167.26125,476));
-    assert(!petValidWalkSpeed(NAN,476) && !petValidWalkSpeed(-1,476) && !petValidWalkSpeed(1905,476));
-    assert(std::abs(petWalkSpeed(167.26125,269,476)-94.52)<.02);
+    assert(petValidWalkSpeed(269.8669,768));
+    assert(!petValidWalkSpeed(NAN,768) && !petValidWalkSpeed(-1,768) && !petValidWalkSpeed(3073,768));
+    assert(std::abs(petWalkSpeed(269.8669,268,768)-94.17)<.02);
     const PetBodyScale winged{152,128,18,128,112};
     auto valid = [&](PetBodyScale b) {
         return petValidBody(b,256,128,.125,&mask[0][0],sizeof mask,128,64,24);
