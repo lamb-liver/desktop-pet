@@ -1,4 +1,6 @@
 #include "win_app.hpp"
+#include "win_ui.hpp"
+#include "win_decide.hpp"
 #include "gait_profiles.hpp"
 #include <cstdio>
 #include <cmath>
@@ -28,14 +30,14 @@ struct Probe : WinHost {
         else {
 #ifndef C_PREVIEW
             ++requests;
-            auto before=app->reusedFrames;
+            auto before=app->render.reusedFrames;
 #endif
             WinHost::requestRedraw();
 #ifndef C_PREVIEW
-            if(before!=app->reusedFrames) {
+            if(before!=app->render.reusedFrames) {
                 Canvas ref;
                 app->pet.render(ref);
-                const auto& s=app->panelSurf;
+                const auto& s=app->render.panelSurf;
                 require(ref.w==s.w && ref.h==s.h && ref.px==s.pixels,"stale panel pixels");
             }
 #endif
@@ -151,7 +153,7 @@ static double walk(Probe& h,Rect area,bool left,bool candidate,double safe,bool 
             brake=left?b.x-area.x:area.maxX()-b.maxX();
             stopFrame=p.frameIndex;
         }
-        const auto& c=h.app->canvas;
+        const auto& c=h.app->render.canvas;
         require(c.w==b.w && c.h==b.h,"canvas size");
         for(int y=0;y<c.h;y++) for(int x=0;x<c.w;x++)
             if(c.px[4*(y*c.w+x)+3]>0)
@@ -284,12 +286,12 @@ static void submitFrame(Probe& h,int x) {
     auto& p=h.app->pet;
     if(p.lastDrawnIndex!=p.shownIndex) h.dirty=true;
     if(h.dirty) {
-        p.render(h.app->canvas);
+        p.render(h.app->render.canvas);
         p.lastDrawnIndex=p.shownIndex;
     }
     int y=desktopYDown(GetSystemMetrics(SM_YVIRTUALSCREEN),GetSystemMetrics(SM_CYVIRTUALSCREEN),p.position.maxY());
-    if(h.dirty || h.app->panelSurf.x!=x || h.app->panelSurf.y!=y)
-        present(h.app,h.app->panel,h.app->canvas,x,y);
+    if(h.dirty || h.app->render.panelSurf.x!=x || h.app->render.panelSurf.y!=y)
+        present(h.app,h.app->panel,h.app->render.canvas,x,y);
     h.dirty=false;
 }
 
@@ -367,7 +369,6 @@ int main(int argc,char** argv) try {
     require(SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2),"DPI");
     WinApp app;
     Probe h;
-    gApp=&app;
     app.host.app=h.app=&app;
     auto& p=app.pet;
     p.host=&h;
@@ -398,8 +399,8 @@ int main(int argc,char** argv) try {
     p.approachCursor=false;
     p.avoidFullscreen=false;
     p.pinned=true;
-    app.panel=makeLayered(L"GeometryProbe",L"C",DefWindowProcW);
-    app.hover=makeLayered(L"GeometryHover",L"C",DefWindowProcW);
+    app.panel=makeLayered(app, L"GeometryProbe",L"C",DefWindowProcW);
+    app.hover=makeLayered(app, L"GeometryHover",L"C",DefWindowProcW);
     require(app.panel && app.hover,"panel");
     if(argc==3 && std::string(argv[2])=="--no-paint") {
         // Keep real window geometry for timing regressions without drawing
@@ -437,9 +438,9 @@ int main(int argc,char** argv) try {
         p.requestPack(p.builtinListing(),false);
         finish("dereqina");
         h.requestRedraw();
-        auto start=app.reusedFrames;
+        auto start=app.render.reusedFrames;
         for(int i=0;i<20;++i) h.requestRedraw();
-        require(app.reusedFrames==start+20,"stable panel cache");
+        require(app.render.reusedFrames==start+20,"stable panel cache");
     } else if(argc==2 && std::string(argv[1]).find("drag")==0) {
         p.useContactClock=true;
         dragTest(h,std::string(argv[1])=="drag-live");
@@ -464,9 +465,7 @@ int main(int argc,char** argv) try {
         }
         perch(h,area,live);
     }
-    printf("redraw requests=%llu reused=%llu\n",h.requests,app.reusedFrames);
-    DestroyWindow(app.hover);
-    DestroyWindow(app.panel);
+    printf("redraw requests=%llu reused=%llu\n",h.requests,app.render.reusedFrames);
     puts("PASS");
     return 0;
 } catch(const std::exception& e) {

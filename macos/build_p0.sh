@@ -22,6 +22,6 @@ swiftc -O -parse-as-library -target arm64-apple-macos13.0 src/Safety.swift src/H
 swiftc -O -parse-as-library -target arm64-apple-macos13.0 src/Safety.swift src/HoYoLAB.swift src/Polish.swift src/PetRuntime.swift src/EnergySession.swift tests/session_tests.swift -o "$tests"/dereqina-session-tests
 "$tests"/dereqina-session-tests
 swiftc -parse -target arm64-apple-macos13.0 src/*.swift
-version="$(python3 ../.github/scripts/release_bundle.py version)"
+archive=$(python3 ../.github/scripts/release_bundle.py artifact macos "${1:-}" ${GITHUB_OUTPUT:+--outputs "$GITHUB_OUTPUT"})
 mkdir -p build
-ditto -c -k --sequesterRsrc --keepParent "$app" "build/DesktopPet-macOS-arm64-$version.zip"
+ditto -c -k --sequesterRsrc --keepParent "$app" "build/$archive"

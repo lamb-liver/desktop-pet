@@ -23,8 +23,14 @@ PetRuntime.systemReduceMotion = { false }
 """
 if not real and '--recovery' not in sys.argv:
     setup += 'PetRuntime.windows = { _ in mockWindows }\n'
-suite = read('helpers') + (read('real') if real else read('regression') + read('routing') + read('cases') + read('extra') + read('timing') + read('interaction') + read('character_pack'))
-if '--recovery' in sys.argv:
+suite = read('helpers') + (read('AppKitSmokeHelpers') + read('real') if real else read('regression') + read('routing') + read('cases') + read('extra') + read('timing') + read('interaction') + read('TestPackBuilder') + read('character_pack'))
+case_args = []
+if '--case' in sys.argv:
+    case_args = sys.argv[sys.argv.index('--case') + 1:]
+    if len(case_args) != 1:
+        sys.exit('usage: --case landing|pass|stroke|sill|walk|timer')
+    suite = read('helpers') + read('cases')
+elif '--recovery' in sys.argv:
     suite = read('helpers') + read('recovery')
 elif '--startup' in sys.argv:
     suite = read('helpers') + read('startup')
@@ -33,7 +39,7 @@ elif '--desktop' in sys.argv:
 elif '--replay' in sys.argv:
     suite = read('helpers') + read('replay')
 elif '--dialog' in sys.argv:
-    suite = read('helpers') + read('dialog')
+    suite = read('helpers') + read('AppKitSmokeHelpers') + read('dialog')
 elif '--body-scale' in sys.argv:
     suite = read('helpers') + read('body_scale')
 main = head + '''
@@ -93,7 +99,7 @@ with tempfile.TemporaryDirectory() as d:
             metadata.pop('gaitContact', None)
             character.write_text(json.dumps(metadata, ensure_ascii=False))
         pack = legacy
-    result = subprocess.run([str(exe),str(pack),str(resources)], cwd=d, timeout=120,
+    result = subprocess.run([str(exe),str(pack),str(resources),*case_args], cwd=d, timeout=120,
                             stdout=subprocess.PIPE if replay else None, text=True)
     if result.returncode and result.stdout:
         print(result.stdout)

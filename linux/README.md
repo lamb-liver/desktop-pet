@@ -79,6 +79,8 @@ cd linux
 ./desktop-pet --self-test --pack ../macos/pack --extras ../macos/Extras
 ```
 
+建置後可在倉庫根目錄執行 `sh linux/package.sh "$(python3 .github/scripts/release_bundle.py check-version)"`，將執行檔、安裝腳本、圖示、說明、授權和共用資源封裝成 tar.gz。
+
 執行期需要 GTK 3、libX11、zlib、libcurl、libsecret。
 
 X11 冒煙測試（需先建置，並安裝 `xvfb`、`xfwm4`、`x11-utils`、`python3-pil`）：

@@ -76,13 +76,12 @@ func checkClickWindow() {
     let click = ClickCandidate(zone:.coat, pressed:1, matchingSecond:false)
     check(click.count(reported:0,released:1.01,interval:interval) == nil, "zero count")
     check(click.count(reported:1,released:1.01+interval,interval:interval) == nil, "long press")
-    func settle() { RunLoop.main.run(until:Date(timeIntervalSinceNow:interval + 0.04)) }
     resetPose()
     let body = point(0.5,0.55)
     let head = point(0.5,0.87)
     p.grab(body,clicks:1)
     p.release(clicks:0,at:body)
-    settle()
+    settleDoubleClick()
     check(p.state == .idle, "zero count cannot start action")
     p.grab(body,clicks:1)
     p.release(clicks:1,at:body)
@@ -100,7 +99,7 @@ func checkClickWindow() {
     p.grab(head,clicks:2)
     check(p.activeClipID == "idle" && p.queuedAction == nil, "body single acknowledges without a full greeting")
     p.release(clicks:2,at:head)
-    settle()
+    settleDoubleClick()
     check(p.activeClipID == "nuzzle" && p.queuedAction == nil, "cross-zone second single triggers only its authored clip")
     check(PetTouch.head.tapAction(seated: false, hasClip: { _ in false }) == nil, "missing zone clip does not substitute greeting")
     check(PetTouch.coat.tapAction(seated: false, hasClip: { _ in true }) == nil, "ordinary body tap is acknowledgement")
@@ -109,10 +108,10 @@ func checkClickWindow() {
     p.grab(head,clicks:1)
     p.release(clicks:1,at:head)
     p.grab(head,clicks:2)
-    settle()
+    settleDoubleClick()
     check(p.activeClipID == "nuzzle" && p.pendingTap == nil, "second press cancels speech and retains immediate reaction")
     p.release(clicks:0,at:head)
-    settle()
+    settleDoubleClick()
     check(p.activeClipID == "nuzzle" && p.queuedAction == nil, "invalid second release cannot trigger stretch")
     resetPose()
     let actualFace = point(0.50,0.84)
@@ -144,30 +143,28 @@ checkClickWindow()
 
 func checkAutonomousInterrupts() {
     resetPose()
-    let original = PetRuntime.uptime
-    var clock = original()
-    PetRuntime.uptime = { clock }
-    defer { PetRuntime.uptime = original }
-    for id in ["nuzzle", "tuck", "greeting", "look", "stretch", "drowsy"] {
-        let spec = p.pack.clip(id).spec
-        var worst = 0.0
-        for i in 0..<spec.frames {
-            p.enterState(.action,clip:id,now:clock,firstFrame:i,autonomous:true)
-            p.view.endBlend()
-            p.triggerAction(id)
-            check(p.frameIndex == i && p.queuedAction == nil, "same action never rewinds")
-            let start = clock
-            p.previousTime = clock
-            p.triggerAction("boot")
-            while p.activeClipID != "boot" && clock-start < 1 {
-                clock += 0.125
-                p.tick()
+    withVirtualClock { clock in
+        for id in ["nuzzle", "tuck", "greeting", "look", "stretch", "drowsy"] {
+            let spec = p.pack.clip(id).spec
+            var worst = 0.0
+            for i in 0..<spec.frames {
+                p.enterState(.action,clip:id,now:clock.now,firstFrame:i,autonomous:true)
+                p.view.endBlend()
+                p.triggerAction(id)
+                check(p.frameIndex == i && p.queuedAction == nil, "same action never rewinds")
+                let start = clock.now
+                p.previousTime = clock.now
+                p.triggerAction("boot")
+                while p.activeClipID != "boot" && clock.now-start < 1 {
+                    clock.advance(0.125)
+                    p.tick()
+                }
+                check(p.activeClipID == "boot" && p.queuedAction == nil, "player takes priority")
+                worst = max(worst,clock.now-start)
             }
-            check(p.activeClipID == "boot" && p.queuedAction == nil, "player takes priority")
-            worst = max(worst,clock-start)
+            check(worst <= 0.5, "reserve half a second for click confirmation")
+            print("PASS interruption",id,spec.frames,"frames, max post-confirmation simulated seconds at 8 Hz",worst)
         }
-        check(worst <= 0.5, "reserve half a second for click confirmation")
-        print("PASS interruption",id,spec.frames,"frames, max post-confirmation simulated seconds at 8 Hz",worst)
     }
     resetPose()
 }
@@ -197,38 +194,41 @@ func checkGestureArbitration() {
                                  pressed:false,lowPower:false,speed:30) { bodyWins += 1 }
     }
     check(bodyWins == 1, "body sweep after dwell")
-    let original = PetRuntime.uptime
-    defer { PetRuntime.uptime = original; p.lowPowerMode = false }
-    var now = original()+100
-    for width in [108,144,180,216] {
-        PetRuntime.uptime = original
-        resetPose(width)
-        p.resetBond()
-        p.lowPowerMode = true
-        now += 16
-        PetRuntime.uptime = { now }
-        let start = point(0.46,0.88)
-        p.grab(start, clicks:1)
-        for x in [0.50,0.54,0.50,0.46,0.54,0.46] {
-            now += 0.06
-            p.drag(point(x,0.88))
+    let originalPower = p.lowPowerMode
+    let originalInteraction = p.interaction
+    defer {
+        p.lowPowerMode = originalPower
+        p.interaction = originalInteraction
+    }
+    p.interaction = CompanionInteraction()
+    withVirtualClock { clock in
+        for width in PetSizes.presets {
+            resetPose(width)
+            p.resetBond()
+            p.lowPowerMode = true
+            clock.advance(16)
+            let start = point(0.46,0.88)
+            p.grab(start, clicks:1)
+            for x in [0.50,0.54,0.50,0.46,0.54,0.46] {
+                clock.advance(0.06)
+                p.drag(point(x,0.88))
+            }
+            check(!p.dragged && p.social.contacts==1 && p.activeClipID=="look", "active low-power head pat \(width) \(p.activeClipID) contacts \(p.social.contacts) dragged \(p.dragged)")
+            p.release(clicks:1,at:start)
+            settleDoubleClick()
+            check(p.queuedAction == nil && p.social.contacts==1, "no tap after pat")
+            p.lowPowerMode = false
+            resetPose(width)
+            let h = point(0.5,0.87)
+            let edge = CompanionInteraction.headLimit(width:CGFloat(width))
+            p.grab(h)
+            p.drag(CGPoint(x:h.x+edge-0.1,y:h.y))
+            check(!p.dragged, "head tolerance")
+            let end = CGPoint(x:h.x+edge+0.1,y:h.y)
+            p.drag(end)
+            check(p.dragged, "unidirectional head drag")
+            p.release(clicks:1,at:end)
         }
-        check(!p.dragged && p.social.contacts==1 && p.activeClipID=="look", "active low-power head pat \(width) \(p.activeClipID) contacts \(p.social.contacts) dragged \(p.dragged)")
-        p.release(clicks:1,at:start)
-        RunLoop.main.run(until:Date(timeIntervalSinceNow:NSEvent.doubleClickInterval+0.04))
-        check(p.queuedAction == nil && p.social.contacts==1, "no tap after pat")
-        p.lowPowerMode = false
-        PetRuntime.uptime = original
-        resetPose(width)
-        let h = point(0.5,0.87)
-        let edge = CompanionInteraction.headLimit(width:CGFloat(width))
-        p.grab(h)
-        p.drag(CGPoint(x:h.x+edge-0.1,y:h.y))
-        check(!p.dragged, "head tolerance")
-        let end = CGPoint(x:h.x+edge+0.1,y:h.y)
-        p.drag(end)
-        check(p.dragged, "unidirectional head drag")
-        p.release(clicks:1,at:end)
     }
     resetPose()
     releaseAt(300)
@@ -245,7 +245,7 @@ func checkGestureArbitration() {
 }
 checkGestureArbitration()
 
-func checkDialogue() throws {
+func checkDialogueFontsAndPackSanitization() throws {
     let speechFont = PetHintView.font(dialogue: true)
     check(speechFont.fontName == "NaikaiFont-Regular", "bundled dialogue font")
     check(PetHintView.font(dialogue: false) == NSFont.systemFont(ofSize: 12, weight: .medium), "system hint font")
@@ -256,7 +256,7 @@ func checkDialogue() throws {
     check(PetHintView.width(for: fontSample as String, dialogue: false) == ceil((fontSample as NSString).size(withAttributes: [.font: PetHintView.font(dialogue: false)]).width) + 40,
           "hint keeps glyph padding")
     let file = PetRuntime.resources!.appendingPathComponent("dialogue.inc")
-    var dialogue = Dialogue(source: try String(contentsOf: file, encoding: .utf8))
+    let dialogue = Dialogue(source: try String(contentsOf: file, encoding: .utf8))
     // Load only the dialogue resources. No draft pack, geometry or settings are installed.
     let repo = file.deletingLastPathComponent().deletingLastPathComponent()
     let fio = PetPack.loadPackDialogue(repo.appendingPathComponent("packs/phoenix-fantasy/dialogue.json"))
@@ -302,6 +302,11 @@ func checkDialogue() throws {
         }
         probe.shown("previous",now:10)
     }
+}
+
+func checkDialogueCooldownAndHitZones() throws {
+    let file = PetRuntime.resources!.appendingPathComponent("dialogue.inc")
+    var dialogue = Dialogue(source: try String(contentsOf: file, encoding: .utf8))
     let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try Data(dialogue.template.utf8).write(to: url, options: .withoutOverwriting)
     defer { try? FileManager.default.removeItem(at: url) }
@@ -351,7 +356,7 @@ func checkDialogue() throws {
     check(PetTouch.zone(x:0.42,y:0.85,seated:false,pack:p.pack,size:CGSize(width:108,height:117)).1 == "face", "small face padding")
     check(PetTouch.zone(x:0.5,y:0.91,seated:false,pack:p.pack,size:CGSize(width:108,height:117)).1 == "beret", "padding stops at hat")
     check(p.pack.hitZones.hasBeret, "built-in beret")
-    check(PetTouch.zone(x:0.5,y:0.90,seated:false,zones:p.pack.hitZones) == .beret, "stand beret hit")
+    check(PetTouch.zone(x:0.5,y:0.91,seated:false,zones:p.pack.hitZones) == .beret, "stand beret hit")
     check(PetTouch.zone(x:0.5,y:0.90,seated:false,zones:p.pack.hitZones) == .beret, "stand brim")
     check(PetTouch.zone(x:0.5,y:0.899,seated:false,zones:p.pack.hitZones) == .head, "stand brim to head")
     check(PetTouch.zone(x:0.5,y:0.74,seated:true,zones:p.pack.hitZones) == .beret, "seat beret hit")
@@ -373,146 +378,165 @@ func checkDialogue() throws {
             check(Dialogue.origin(pet:pet,size:size,area:area,toolbar:box) == nil, "no space")
         }
     }
-    let oldClock = PetRuntime.uptime
-    var clock = oldClock()
-    PetRuntime.uptime = { clock }
-    defer { PetRuntime.uptime = oldClock; p.hideHoverChrome(); p.panel.orderOut(nil) }
-    resetPose()
-    p.setupDiscoverabilityChrome()
-    p.panel.alphaValue = 0
-    p.panel.orderFrontRegardless()
-    p.tap(1, zone:.head)
-    check(p.hintPanel?.isVisible == false, "tap waits for double click")
-    p.confirmTap()
-    check(p.hintPanel?.isVisible == true && p.hintPanel?.ignoresMouseEvents == true, "speech is passive")
-    check(p.hintView?.usesDialogueFont == true, "tap uses Naikai")
-    check(p.hintView?.showsGlyph == false && p.hintView?.batteryFraction == nil, "dialogue bubble is text only")
-    check(p.view.emote == nil, "dialogue tap hides decorative glyph")
-    p.tap(2, zone:.head)
-    check(p.tapRepeat.count == 0, "double click clears repeat")
-    p.tapRepeat.reset()
-    check(!p.tapRepeat.note("beret", now: clock) && !p.tapRepeat.note("beret", now: clock + 0.4), "repeat starts after two")
-    clock += 6
-    p.dialogue.restore()
-    p.tapRepeat.reset()
-    _ = p.tapRepeat.note("beret", now: clock)
-    _ = p.tapRepeat.note("beret", now: clock + 0.3)
-    p.pendingTap = .beret
-    p.confirmTap()
-    check(p.tapRepeat.count == 3, "third beret tap")
-    let tease = p.hintView?.text ?? ""
-    check(["我還在這裡喔。","嗯，我有注意到。","慢慢來，不用一直點。","怎麼了，還有事嗎？"].contains(tease), "third tap speaks repeat")
-    check(!p.hintPanel!.frame.intersects(p.panel.frame), "head stays visible")
-    let first = p.hintView!.text
-    p.speak("lift")
-    check(p.hintView?.text == first, "no rapid second bubble")
-    p.speak("water", notice:"記得補充水分")
-    check(p.hintView?.text == "記得補充水分", "reminder survives cooldown")
-    check(p.hintView?.usesDialogueFont == false, "reminder resets font")
-    clock += 6
-    p.speak("full", notice:"電量已回滿", full:true)
-    check(p.hintView!.text == "電量已回滿" && p.hintView!.batteryFraction == nil && p.hintView?.showsGlyph == false, "single full notice stays text only")
-    check(p.hintView?.usesDialogueFont == false, "combined notice keeps system font")
-    p.hideHoverChrome()
-    check(!p.hintPanel!.isVisible, "no orphan bubble")
-    print("PASS speech, recent lines, clock, size, edges, touch and reminder priority")
 }
-try checkDialogue()
 
-func checkTimeAndReturn() throws {
-    func stamp(_ year:Int,_ month:Int,_ day:Int,_ hour:Int,_ minute:Int) -> Date {
-        var parts = DateComponents()
-        parts.year = year; parts.month = month; parts.day = day
-        parts.hour = hour; parts.minute = minute
-        return PetRuntime.calendar().date(from: parts)!
-    }
-    let evening = Date(timeIntervalSince1970: 1_700_000_000)
-    let oldNow = PetRuntime.now
-    let oldUptime = PetRuntime.uptime
-    // checkDialogue advances its own fake uptime past the real clock and leaves
-    // Dialogue.lastShown there. Start far enough ahead that the 6 s cooldown
-    // and leftover hint deadline cannot swallow the morning line.
-    var clock = oldUptime() + 120
-    PetRuntime.uptime = { clock }
+func dialogueLines(for event: String) -> Set<String> {
+    Set(p.dialogue.template.split(whereSeparator: { $0.isNewline }).compactMap { row in
+        let fields = row.split(separator: "|")
+        guard fields.count == 3, fields[0] == event else { return nil }
+        return String(fields[2])
+    })
+}
+
+func withSpeechPanel(_ body: (VirtualClock) -> Void) {
+    let oldAlpha = p.panel.alphaValue
+    let oldDialogue = p.dialogue
     defer {
-        PetRuntime.now = oldNow
-        PetRuntime.uptime = oldUptime
-        PetRuntime.defaults.removeObject(forKey: "pet.lastMorningGreetDay")
-        p.cancelReminder()
         p.hideHoverChrome()
+        p.panel.orderOut(nil)
+        p.panel.alphaValue = oldAlpha
+        p.dialogue = oldDialogue
     }
-    func ready() {
-        // resetPose ticks. Keep those ticks off the morning window so they
-        // cannot consume the once-a-day greeting before the assertion.
-        PetRuntime.now = { evening }
-        p.cancelReminder()
-        PetRuntime.defaults.removeObject(forKey: "pet.lastMorningGreetDay")
+    p.panel.alphaValue = 0
+    p.hideHoverChrome()
+    // Reinstall the current policy to clear only this test's cooldown and recent lines.
+    p.applyPackDialogue()
+    withVirtualClock(body)
+}
+
+func checkLiveSpeechBubbles() {
+    withSpeechPanel { clock in
         resetPose()
         p.setupDiscoverabilityChrome()
-        p.panel.alphaValue = 0
         p.panel.orderFrontRegardless()
-        p.hideHoverChrome()
-        clock += 6
+        p.tap(1, zone:.head)
+        check(p.hintPanel?.isVisible == false, "tap waits for double click")
+        p.confirmTap()
+        check(p.hintPanel?.isVisible == true && p.hintPanel?.ignoresMouseEvents == true, "speech is passive")
+        check(p.hintView?.usesDialogueFont == true, "tap uses Naikai")
+        check(p.hintView?.showsGlyph == false && p.hintView?.batteryFraction == nil, "dialogue bubble is text only")
+        check(p.view.emote == nil, "dialogue tap hides decorative glyph")
+        p.tap(2, zone:.head)
+        check(p.tapRepeat.count == 0, "double click clears repeat")
+        p.tapRepeat.reset()
+        check(!p.tapRepeat.note("beret", now: clock.now) && !p.tapRepeat.note("beret", now: clock.now + 0.4), "repeat starts after two")
+        clock.advance(6)
         p.dialogue.restore()
-        check(p.panel.isVisible && p.hintPanel != nil && p.hintView != nil, "speech chrome ready")
-        check(p.dialogue.candidate("morning", hour: 8, now: clock) != nil, "morning candidate ready")
+        p.tapRepeat.reset()
+        _ = p.tapRepeat.note("beret", now: clock.now)
+        _ = p.tapRepeat.note("beret", now: clock.now + 0.3)
+        p.pendingTap = .beret
+        p.confirmTap()
+        check(p.tapRepeat.count == 3, "third beret tap")
+        let tease = p.hintView?.text ?? ""
+        check(dialogueLines(for: "repeat").contains(tease), "third tap speaks repeat")
+        check(!p.hintPanel!.frame.intersects(p.panel.frame), "head stays visible")
+        let first = p.hintView!.text
+        p.speak("lift")
+        check(p.hintView?.text == first, "no rapid second bubble")
+        p.speak("water", notice:"記得補充水分")
+        check(p.hintView?.text == "記得補充水分", "reminder survives cooldown")
+        check(p.hintView?.usesDialogueFont == false, "reminder resets font")
+        clock.advance(6)
+        p.speak("full", notice:"電量已回滿", full:true)
+        check(p.hintView!.text == "電量已回滿" && p.hintView!.batteryFraction == nil && p.hintView?.showsGlyph == false, "single full notice stays text only")
+        check(p.hintView?.usesDialogueFont == false, "combined notice keeps system font")
+        p.hideHoverChrome()
+        check(!p.hintPanel!.isVisible, "no orphan bubble")
+        print("PASS speech, recent lines, clock, size, edges, touch and reminder priority")
     }
-
-    ready()
-    PetRuntime.now = { stamp(2026, 12, 25, 8, 0) }
-    check(p.status.interactive && p.refuge == nil && p.reminderBanner == nil, "morning greet starts interactive")
-    check(p.localClock().hour == 8 && p.localDayKey() == "2026-12-25", "fake morning clock")
-    check(p.maybeMorningGreet(now: clock), "first morning meeting greets")
-    check(PetRuntime.defaults.string(forKey: "pet.lastMorningGreetDay") == "2026-12-25", "morning day persisted")
-    let first = p.hintView?.text ?? ""
-    check(["早安，昨晚睡得好嗎？","早呀，今天有什麼安排嗎？","早安，又見面了呢。","早安，今天想先做哪件事？"].contains(first),
-          "morning line")
-    check(!p.maybeMorningGreet(now: clock + 1), "same session does not replay morning")
-    PetRuntime.now = { stamp(2026, 12, 25, 9, 30) }
-    check(!p.maybeMorningGreet(now: clock + 2), "same day relaunch stays quiet")
-    PetRuntime.now = { stamp(2026, 12, 26, 6, 0) }
-    clock += 6
-    check(p.maybeMorningGreet(now: clock), "next morning greets again")
-    check(PetRuntime.defaults.string(forKey: "pet.lastMorningGreetDay") == "2026-12-26", "next morning day persisted")
-
-    ready()
-    PetRuntime.now = { stamp(2026, 12, 25, 15, 0) }
-    mockCursor = CGPoint(x: -9000, y: -9000)
-    _ = p.handleWelcome(at: mockCursor, now: clock)
-    clock += 901
-    _ = p.handleWelcome(at: mockCursor, now: clock)
-    mockCursor = CGPoint(x: p.panel.frame.midX, y: p.panel.frame.midY)
-    clock += 0.05
-    check(p.handleWelcome(at: mockCursor, now: clock), "return after leaving")
-    check(["look","greeting","nuzzle"].contains(p.activeClipID), "return clip")
-    let back = p.hintView?.text ?? ""
-    check(["你回來了。我在這裡。","你回來了。","我在這裡。","嗯，看到你了。","嗯，我在這裡呢。"].contains(back),
-          "return line")
-    check(p.dialogue.candidate("return", hour: 15, now: clock + 5.99) == nil, "return cooldown 6s")
-    check(p.dialogue.candidate("return", hour: 15, now: clock + 6.00) != nil, "return cooldown ends at 6.00")
-
-    ready()
-    PetRuntime.now = { stamp(2026, 12, 25, 8, 10) }
-    p.reminders = [LocalReminder(kind: .rest, fireAt: PetRuntime.now().addingTimeInterval(-1))]
-    clock += 1
-    p.checkReminders(now: clock, at: PetRuntime.now())
-    check(!p.maybeMorningGreet(now: clock), "morning waits for reminder")
-    check(PetRuntime.defaults.string(forKey: "pet.lastMorningGreetDay") == nil, "blocked morning does not persist")
-    let lines = ["先停一下，活動肩膀。","眼睛也該休息了。","起來走幾步再繼續。","這段先放下。"]
-    check(lines.contains(p.hintView?.text ?? "") && p.reminderBanner?.text == LocalReminder.Kind.rest.banner,
-          "one event-specific bubble, separate reminder status")
-    let originalZone = NSTimeZone.default
-    let savedStage = p.social.stage
-    defer { NSTimeZone.default = originalZone; p.social.stage = savedStage }
-    p.enterState(.idle, clip:"idle", now:clock)
-    p.social.stage = 2
-    for offset in [8, -8, 0] {
-        NSTimeZone.default = TimeZone(secondsFromGMT:offset*3600)!
-        for hour in [0, 8, 12, 23] {
-            PetRuntime.now = { stamp(2026, 12, 25, hour, 0) }
-            check(p.activityName == "休息中", "rest label independent of time and zone")
-        }
-    }
-    print("PASS morning once, return greeting, reminder priority and time-neutral rest")
 }
-try checkTimeAndReturn()
+
+func checkTimeAndReturn() {
+    withSpeechPanel { clock in
+        func stamp(_ year:Int,_ month:Int,_ day:Int,_ hour:Int,_ minute:Int) -> Date {
+            var parts = DateComponents()
+            parts.year = year; parts.month = month; parts.day = day
+            parts.hour = hour; parts.minute = minute
+            return PetRuntime.calendar().date(from: parts)!
+        }
+        let evening = Date(timeIntervalSince1970: 1_700_000_000)
+        let oldNow = PetRuntime.now
+        defer {
+            PetRuntime.now = oldNow
+            PetRuntime.defaults.removeObject(forKey: "pet.lastMorningGreetDay")
+            p.cancelReminder()
+            p.hideHoverChrome()
+        }
+        func ready() {
+            // resetPose ticks. Keep those ticks off the morning window so they
+            // cannot consume the once-a-day greeting before the assertion.
+            PetRuntime.now = { evening }
+            p.cancelReminder()
+            PetRuntime.defaults.removeObject(forKey: "pet.lastMorningGreetDay")
+            resetPose()
+            p.setupDiscoverabilityChrome()
+            p.panel.orderFrontRegardless()
+            p.hideHoverChrome()
+            clock.advance(6)
+            p.dialogue.restore()
+            check(p.panel.isVisible && p.hintPanel != nil && p.hintView != nil, "speech chrome ready")
+            check(p.dialogue.candidate("morning", hour: 8, now: clock.now) != nil, "morning candidate ready")
+        }
+
+        ready()
+        PetRuntime.now = { stamp(2026, 12, 25, 8, 0) }
+        check(p.status.interactive && p.refuge == nil && p.reminderBanner == nil, "morning greet starts interactive")
+        check(p.localClock().hour == 8 && p.localDayKey() == "2026-12-25", "fake morning clock")
+        check(p.maybeMorningGreet(now: clock.now), "first morning meeting greets")
+        check(PetRuntime.defaults.string(forKey: "pet.lastMorningGreetDay") == "2026-12-25", "morning day persisted")
+        let first = p.hintView?.text ?? ""
+        check(dialogueLines(for: "morning").contains(first), "morning line")
+        check(!p.maybeMorningGreet(now: clock.now + 1), "same session does not replay morning")
+        PetRuntime.now = { stamp(2026, 12, 25, 9, 30) }
+        check(!p.maybeMorningGreet(now: clock.now + 2), "same day relaunch stays quiet")
+        PetRuntime.now = { stamp(2026, 12, 26, 6, 0) }
+        clock.advance(6)
+        check(p.maybeMorningGreet(now: clock.now), "next morning greets again")
+        check(PetRuntime.defaults.string(forKey: "pet.lastMorningGreetDay") == "2026-12-26", "next morning day persisted")
+
+        ready()
+        PetRuntime.now = { stamp(2026, 12, 25, 15, 0) }
+        mockCursor = CGPoint(x: -9000, y: -9000)
+        _ = p.handleWelcome(at: mockCursor, now: clock.now)
+        clock.advance(901)
+        _ = p.handleWelcome(at: mockCursor, now: clock.now)
+        mockCursor = CGPoint(x: p.panel.frame.midX, y: p.panel.frame.midY)
+        clock.advance(0.05)
+        check(p.handleWelcome(at: mockCursor, now: clock.now), "return after leaving")
+        check(["look","greeting","nuzzle"].contains(p.activeClipID), "return clip")
+        let back = p.hintView?.text ?? ""
+        check(dialogueLines(for: "return").contains(back), "return line")
+        check(p.dialogue.candidate("return", hour: 15, now: clock.now + 5.99) == nil, "return cooldown 6s")
+        check(p.dialogue.candidate("return", hour: 15, now: clock.now + 6.00) != nil, "return cooldown ends at 6.00")
+
+        ready()
+        PetRuntime.now = { stamp(2026, 12, 25, 8, 10) }
+        p.reminders = [LocalReminder(kind: .rest, fireAt: PetRuntime.now().addingTimeInterval(-1))]
+        clock.advance(1)
+        p.checkReminders(now: clock.now, at: PetRuntime.now())
+        check(!p.maybeMorningGreet(now: clock.now), "morning waits for reminder")
+        check(PetRuntime.defaults.string(forKey: "pet.lastMorningGreetDay") == nil, "blocked morning does not persist")
+        let lines = dialogueLines(for: "rest")
+        check(lines.contains(p.hintView?.text ?? "") && p.reminderBanner?.text == LocalReminder.Kind.rest.banner,
+              "one event-specific bubble, separate reminder status")
+        let originalZone = NSTimeZone.default
+        let savedStage = p.social.stage
+        defer { NSTimeZone.default = originalZone; p.social.stage = savedStage }
+        p.enterState(.idle, clip:"idle", now:clock.now)
+        p.social.stage = 2
+        for offset in [8, -8, 0] {
+            NSTimeZone.default = TimeZone(secondsFromGMT:offset*3600)!
+            for hour in [0, 8, 12, 23] {
+                PetRuntime.now = { stamp(2026, 12, 25, hour, 0) }
+                check(p.activityName == "休息中", "rest label independent of time and zone")
+            }
+        }
+        print("PASS morning once, return greeting, reminder priority and time-neutral rest")
+    }
+}
+
+try checkDialogueFontsAndPackSanitization()
+try checkDialogueCooldownAndHitZones()
+checkLiveSpeechBubbles()
+checkTimeAndReturn()

@@ -87,13 +87,14 @@
 | `linux/src/linux_note.cpp` | Secret Service 與受限時、可取消的 libcurl 請求 |
 | `linux/src/linux_hotkey.cpp` | 熱鍵與第二實例恢復 |
 | `linux/src/main.cpp` | 啟動與主迴圈 |
-| `windows/src/win_app.hpp` | `WinApp`／`WinHost` |
-| `windows/src/win_host.cpp` | Host、分層視窗、繪製 |
-| `windows/src/win_note.cpp` | WinHTTP 工作、主執行緒結果管理與關閉前取消 |
-| `windows/src/win_dialog.cpp` | 提示與 HoYoLAB 表單 |
-| `windows/src/win_menu.cpp` | 系統匣選單 |
-| `windows/src/win_input.cpp` | 視窗程序與熱鍵 |
-| `windows/src/main_win.cpp` | 啟動與訊息迴圈 |
+| `windows/src/main_win.cpp`、`win_launch.hpp` | 參數、路徑、單一實例與 COM 生命週期 |
+| `windows/src/win_app.hpp`、`win_app.cpp` | WinApp 和 WinHost、初始化、訊息迴圈與關閉 |
+| `windows/src/win_sensing.cpp`、`win_secrets.cpp` | 桌面偵測、設定路徑與認證管理員 |
+| `windows/src/win_render.cpp`、`win_surface.hpp`、`win_chrome.cpp` | GDI 資源、分層視窗、懸停列與系統匣同步 |
+| `windows/src/win_note.cpp`、`win_http.cpp` | HoYoLAB 請求、受限時與可取消的 WinHTTP 傳輸 |
+| `windows/src/win_dialogs_common.cpp`、`win_settings.cpp`、`win_hoyolab_ui.cpp` | 共用對話框、設定與連動表單 |
+| `windows/src/win_menu.cpp`、`win_menu_packs.hpp` | 選單建構、指令分派與可攜角色包去重 |
+| `windows/src/win_input.cpp`、`win_hotkeys.cpp` | 視窗程序、計時器、快捷鍵擷取與註冊 |
 
 ## 改動時要維持的契約
 

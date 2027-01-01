@@ -2,7 +2,6 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 # Build in an empty staging directory. Publish just one signed artifact.
-version="$(python3 ../.github/scripts/release_bundle.py version)"
 dest="../桌寵.app"
 stage="$(mktemp -d ../.build-XXXXXX)"
 trap 'if [[ -d "$stage/previous.app" && ! -e "$dest" ]]; then mv "$stage/previous.app" "$dest"; fi; if [[ ! -d "$stage/previous.app" ]]; then rm -rf "$stage"; fi' EXIT
@@ -34,6 +33,7 @@ swiftc -O -import-objc-header ../shared/pack_import.h "$stage/pack_import.o" -lc
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 if [[ -e "$dest" ]]; then
+  version="$(python3 ../.github/scripts/release_bundle.py version)"
   [[ ! -L "$dest" && "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$dest/Contents/Info.plist")" == "$version" && "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$dest/Contents/Info.plist")" == "local.dereqina.pet3d.companion" ]] || { echo "保留既有其他版本，建置停止" >&2; exit 1; }
   mv "$dest" "$stage/previous.app"
 fi

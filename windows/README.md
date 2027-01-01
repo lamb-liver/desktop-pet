@@ -31,6 +31,8 @@ sh build_win.sh
 
 `build_win.sh` 會先跑主機端 `tests/host_tests`，再產出 `dist/DesktopPet.exe`，並把 `macos/pack`、`macos/Extras` 與本說明複製到 `dist/`。接著檢查 PE 匯入是否只有系統 DLL。
 
+若要在 Linux 打包，請先安裝 Python 3 和 zip，在倉庫根目錄執行 `sh windows/package.sh "$(python3 .github/scripts/release_bundle.py check-version)"`。腳本從 `windows/dist/` 建立 ZIP。
+
 把整個 `dist/` 複製到 Windows 使用。
 
 ## 操作
@@ -42,7 +44,7 @@ sh build_win.sh
 - 點貝雷帽、臉、頭、衣袖、靴子或身體有不同反應；雙擊伸懶腰；拖到窗沿可坐下。同區 3 秒內連點三次起，才可能輕輕應一聲。
 - 「設定 → 陪伴設定…」可分別勾選靠近游標、自己找窗沿與全螢幕避讓。按「儲存」才套用。其餘選項在系統匣選單。
 - 提醒與手動電量也能從系統匣快速新增。提醒與角色包立即生效，按「取消」只會放棄未儲存的開關調整。
-- 全域快捷鍵預設未指定。用「設定穿透快捷鍵…」「設定收起快捷鍵…」「清除快捷鍵」管理。註冊失敗時會提示，且選單不顯示該快捷鍵。
+- 全域快捷鍵預設未指定。用「設定穿透快捷鍵…」「設定收起快捷鍵…」「清除快捷鍵」管理。在設定視窗按修飾鍵和 A–Z，按 Esc 可取消。註冊失敗時會提示，且選單不顯示該快捷鍵。
 - 設定檔：`%APPDATA%\DereqinaPet\settings.json`。
 
 HoYoLAB 連動入口在系統匣「提醒與電量」。需填 UID、伺服器（含歐服 `prod_gf_eu`）、`ltuid_v2` 與 `ltoken_v2`。核心陪伴、窗沿、提醒與手動電量估算不需帳號。

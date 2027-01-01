@@ -1,139 +1,88 @@
 #include "win_app.hpp"
-#include <filesystem>
+#include "win_launch.hpp"
+#include <objbase.h>
+#include <cstdio>
+#include <memory>
 
-int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+namespace {
+constexpr auto recoveryName = L"Local\\Dereqina3DRecover";
+
+class SingleInstanceGuard {
+    HANDLE mutex = nullptr;
+    HANDLE recover = nullptr;
+    bool existing = false;
+public:
+    explicit SingleInstanceGuard(bool probe) {
+        mutex = CreateMutexW(nullptr, TRUE, probe ? L"Local\\Dereqina3DQuitAfter" : L"Local\\Dereqina3D");
+        if (!mutex) return;
+        existing = GetLastError() == ERROR_ALREADY_EXISTS;
+        if (existing) {
+            if (!probe) {
+                if (HANDLE event = OpenEventW(EVENT_MODIFY_STATE, FALSE, recoveryName)) {
+                    SetEvent(event);
+                    CloseHandle(event);
+                }
+            }
+        } else {
+            recover = CreateEventW(nullptr, FALSE, FALSE, probe ? L"Local\\Dereqina3DQuitAfterRecover" : recoveryName);
+        }
+    }
+    SingleInstanceGuard(const SingleInstanceGuard&) = delete;
+    SingleInstanceGuard& operator=(const SingleInstanceGuard&) = delete;
+    ~SingleInstanceGuard() {
+        if (recover) { SetEvent(recover); CloseHandle(recover); }
+        if (mutex) {
+            if (!existing) ReleaseMutex(mutex);
+            CloseHandle(mutex);
+        }
+    }
+    bool alreadyRunning() const { return existing; }
+    HANDLE recoverEvent() const { return recover; }
+};
+
+struct ShellApartment {
+    HRESULT result = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    ~ShellApartment() { if (SUCCEEDED(result)) CoUninitialize(); }
+};
+
+LaunchOptions launchOptions() {
     int argc = 0;
-    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    bool selfTest = false, hintCheck = false;
-    std::wstring packW, extrasW;
-    double quitAfter = 0;
-    for (int i = 1; i < argc; i++) {
-        std::wstring a = argv[i];
-        if (a == L"--self-test" || a == L"--check-masks") selfTest = true;
-        else if (a == L"--version") { std::printf("DesktopPet %s (Windows)\n", DEREQINA_VERSION); return 0; }
-        else if (a == L"--pack" && i + 1 < argc) packW = argv[++i];
-        else if (a == L"--extras" && i + 1 < argc) extrasW = argv[++i];
-        else if (a == L"--quit-after" && i + 1 < argc) quitAfter = _wtof(argv[++i]);
-        else if (a == L"--hint-check") hintCheck = true;
-    }
-    LocalFree(argv);
-    const bool bundled = packW.empty() && extrasW.empty();
-    std::wstring dir = exeDir();
-    if (packW.empty()) {
-        if (dirExists(dir + L"\\pack")) packW = dir + L"\\pack";
-        else if (dirExists(dir + L"\\Resources\\pack")) packW = dir + L"\\Resources\\pack";
-        else packW = dir + L"\\..\\macos\\pack";
-    }
-    if (extrasW.empty()) {
-        if (dirExists(packW + L"\\Extras")) extrasW = packW + L"\\Extras";
-        else if (std::filesystem::path(packW).filename()==L"pack") {
-            auto sibling = (std::filesystem::path(packW).parent_path()/L"Extras").wstring();
-            if (bundled || dirExists(sibling)) extrasW = sibling;
-        }
-    }
-    if (selfTest) {
-        Companion pet;
-        if (!pet.loadPack(U(packW), U(extrasW))) {
-            std::fprintf(stderr, "ERROR: %s\n", pet.packError.c_str());
-            return 1;
-        }
-        std::string report = pet.selfTest();
-        if (report.rfind("ERROR:", 0) == 0) { std::fputs(report.c_str(), stderr); return 1; }
-        std::fputs(report.c_str(), stdout);
-        return 0;
-    }
+    std::unique_ptr<LPWSTR, decltype(&LocalFree)> args(
+        CommandLineToArgvW(GetCommandLineW(), &argc), LocalFree);
+    return args ? parseArgs(argc, args.get()) : LaunchOptions{};
+}
 
-    bool probe = quitAfter > 0 || hintCheck;
-    HANDLE mutex = CreateMutexW(nullptr, TRUE, probe ? L"Local\\Dereqina3DQuitAfter" : L"Local\\Dereqina3D");
-    DWORD mutexErr = GetLastError();
-    HANDLE recover = CreateEventW(nullptr, FALSE, FALSE, probe ? L"Local\\Dereqina3DQuitAfterRecover" : L"Local\\Dereqina3DRecover");
-    if (mutexErr == ERROR_ALREADY_EXISTS) {
-        if (!probe) {
-            HANDLE existing = OpenEventW(EVENT_MODIFY_STATE, FALSE, L"Local\\Dereqina3DRecover");
-            if (existing) { SetEvent(existing); CloseHandle(existing); }
-        }
-        if (recover) CloseHandle(recover);
-        if (mutex) CloseHandle(mutex);
-        return 0;
-    }
-
-    struct ShellApartment {
-        HRESULT result = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-        ~ShellApartment() { if (SUCCEEDED(result)) CoUninitialize(); }
-    } apartment;
-    WinApp app;
-    gApp = &app;
-    app.host.app = &app;
-    app.pet.host = &app.host;
-    app.mutex = mutex;
-    app.recoverEvent = recover;
-    app.pet.platform = Safety::Platform::Windows;
-    app.pet.useContactClock = true;
-    app.quitAfter = quitAfter;
-    app.hintCheck = hintCheck;
-    app.start = mono();
-    if (!app.pet.loadPack(U(packW), U(extrasW))) {
-        MessageBoxW(nullptr, W(app.pet.packError).c_str(), L"無法開啟影格包", MB_ICONERROR);
+int runSelfTest(const LaunchOptions& opt) {
+    Companion pet;
+    if (!pet.loadPack(U(opt.packW), U(opt.extrasW))) {
+        std::fprintf(stderr, "ERROR: %s\n", pet.packError.c_str());
         return 1;
     }
-    app.pet.loadPrefs(app.host.configDir() + "\\settings.json");
-    app.pet.loadDialoguePreferences();
-    if (app.pet.packFallbackNotice && !probe) resolveStartupPack(app.pet);
-    app.pet.start(mono());
+    const auto report = pet.selfTest();
+    const bool failed = report.rfind("ERROR:", 0) == 0;
+    std::fputs(report.c_str(), failed ? stderr : stdout);
+    return failed ? 1 : 0;
+}
+} // namespace
 
-    app.panel = makeLayered(L"Dereqina3DPanel", L"桌寵", panelProc);
-    app.hover = makeLayered(L"Dereqina3DHover", L"桌寵工具列", hoverProc);
-    app.hint = makeLayered(L"Dereqina3DHint", L"桌寵提示", DefWindowProcW);
-    app.host.place(app.pet.position);
-    ShowWindow(app.panel, SW_SHOWNOACTIVATE);
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+    auto opt = launchOptions();
+    if (opt.showVersion) {
+        std::printf("DesktopPet %s (Windows)\n", DEREQINA_VERSION);
+        return 0;
+    }
+    resolvePackPaths(opt, exeDir(), dirExists);
+    if (opt.selfTest) return runSelfTest(opt);
 
-    WNDCLASSW tw{};
-    tw.lpfnWndProc = trayProc;
-    tw.hInstance = GetModuleHandleW(nullptr);
-    tw.lpszClassName = L"Dereqina3DTray";
-    RegisterClassW(&tw);
-    app.trayWnd = CreateWindowW(L"Dereqina3DTray", L"tray", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, tw.hInstance, nullptr);
-    wmTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
-    addTrayIcon(&app);
-    registerHotkeys(&app);
-    if (app.hintCheck) {
-        app.host.showHint("提示文字檢查", "info", 2, false, 1);
-        if (wmTaskbarCreated) SendMessageW(app.panel, wmTaskbarCreated, 0, 0);
-    }
-    if (app.pet.hotkeyUpgradeNotice || !app.hotkeyError.empty()) {
-        std::string msg = app.pet.hotkeyUpgradeNotice
-            ? "先前的預設快捷鍵可能與系統衝突或註冊失敗，請從系統匣選單重新指定。"
-            : app.hotkeyError;
-        app.host.showHint(msg, "info", 6, false, 1);
-        app.pet.hotkeyUpgradeNotice = false;
-    }
-    app.pet.refreshActivity();
-    app.syncAnimationTimer();
-    if (!app.trayWnd || !SetTimer(app.trayWnd, activityId, 1000, nullptr)) {
-        MessageBoxW(app.panel, L"無法啟動背景計時器，請重新開啟桌寵。", L"桌寵", MB_ICONERROR);
-        PostQuitMessage(1);
-    }
-    MSG msg{};
-    while (GetMessageW(&msg, nullptr, 0, 0)) {
-        TranslateMessage(&msg);
-        DispatchMessageW(&msg);
-    }
-    app.notes.close();
-    KillTimer(app.trayWnd, animationId);
-    KillTimer(app.trayWnd, activityId);
-    if (app.quitAfter <= 0) app.pet.savePrefs();
-    Shell_NotifyIconW(NIM_DELETE, &app.nid);
-    unregisterHotkeys(&app);
-    if (app.panel) DestroyWindow(app.panel);
-    if (app.hover) DestroyWindow(app.hover);
-    if (app.hint) DestroyWindow(app.hint);
-    if (app.trayWnd) DestroyWindow(app.trayWnd);
-    HANDLE ev = app.recoverEvent;
-    app.recoverEvent = nullptr;
-    if (ev) { SetEvent(ev); CloseHandle(ev); }
-    if (app.mutex) { ReleaseMutex(app.mutex); CloseHandle(app.mutex); }
-    gApp = nullptr;
-    return int(msg.wParam);
+    SingleInstanceGuard instance(opt.isProbe());
+    if (instance.alreadyRunning()) return 0;
+    if (!instance.recoverEvent()) return 1;
+
+    ShellApartment apartment;
+    WinApp app;
+    app.recoverEvent = instance.recoverEvent();
+    if (!app.init(opt)) return 1;
+    return app.run();
 }
 
 int main() { return wWinMain(GetModuleHandleW(nullptr), nullptr, GetCommandLineW(), SW_SHOW); }

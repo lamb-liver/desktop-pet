@@ -1,61 +1,98 @@
-let targets=p.windowRects()
-var found = 0
-for screen in NSScreen.screens {
-    let area=screen.visibleFrame
-    for (_,box) in targets where area.contains(CGPoint(x:box.midX,y:box.maxY-6)) {
-        p.move(to:screen,fraction:0.5)
-        p.requestWidth(144)
-        tick(6)
-        // The top of an external canvas can be reserved for raised hands.
-        // Keep the original built-in probe. All grips must pass actual hit testing.
-        let f = p.panel.frame
-        let heights: [CGFloat] = p.pack.externalGrab ? [0.88, 0.618, 0.5] : [0.88]
-        let probes = heights.map { CGPoint(x: f.midX, y: f.minY + $0*f.height) }
-        guard let h = probes.first(where: { p.acceptsPointer(at: $0) }) else {
-            check(false, "no visible grab point")
-            continue
+func verifyRealWindowPerch() {
+    let targets=p.windowRects()
+    var found = 0
+    for screen in NSScreen.screens {
+        let area=screen.visibleFrame
+        for (_,box) in targets where area.contains(CGPoint(x:box.midX,y:box.maxY-6)) {
+            p.move(to:screen,fraction:0.5)
+            p.requestWidth(144)
+            tick(6)
+            // The top of an external canvas can be reserved for raised hands.
+            // Keep the original built-in probe. All grips must pass actual hit testing.
+            let f = p.panel.frame
+            let heights: [CGFloat] = p.pack.externalGrab ? [0.88, 0.618, 0.5] : [0.88]
+            let probes = heights.map { CGPoint(x: f.midX, y: f.minY + $0*f.height) }
+            guard let h = probes.first(where: { p.acceptsPointer(at: $0) }) else {
+                check(false, "no visible grab point")
+                continue
+            }
+            if h != probes[0] { print("PASS skipped transparent grab point") }
+            let goal=CGPoint(x:box.midX,y:box.maxY-4)
+            if goal.y-h.y<30 {continue}
+            p.sendMouse(.leftMouseDown, at: h)
+            p.sendMouse(.leftMouseDragged, at: goal)
+            let guide = p.view.sillGuide != nil
+            p.sendMouse(.leftMouseUp, at: CGPoint(x: goal.x + 5, y: goal.y))
+            tick(90)
+            if p.state == .perched {
+                check(guide && abs(p.sitPoint.y-min(area.maxY-p.panelSize.height*(1-CGFloat(p.pack.manifest.seatYFrac)),box.maxY))<=3,"anchor")
+                print("PASS real",screen.localizedName,"headroom",Int(area.maxY-box.maxY),"inset",p.view.insideShelf,"state",p.state.rawValue)
+                found+=1
+            } else {print("SKIP unavailable or covered",Int(area.maxY-box.maxY))}
+            check(!p.panel.isVisible && !p.closePanel.isVisible,"hidden")
         }
-        if h != probes[0] { print("PASS skipped transparent grab point") }
-        let goal=CGPoint(x:box.midX,y:box.maxY-4)
-        if goal.y-h.y<30 {continue}
-        func mouse(_ type:NSEvent.EventType,_ pt:CGPoint)->NSEvent {
-            NSEvent.mouseEvent(with:type,location:p.panel.convertPoint(fromScreen:pt),modifierFlags:[],timestamp:CACurrentMediaTime(),windowNumber:p.panel.windowNumber,context:nil,eventNumber:1,clickCount:1,pressure:1)!
-        }
-        p.view.mouseDown(with:mouse(.leftMouseDown,h))
-        p.view.mouseDragged(with:mouse(.leftMouseDragged,goal))
-        let guide=p.view.sillGuide != nil
-        p.view.mouseUp(with:mouse(.leftMouseUp,CGPoint(x:goal.x+5,y:goal.y)))
-        tick(90)
-        if p.state == .perched {
-            check(guide && abs(p.sitPoint.y-min(area.maxY-p.panelSize.height*(1-CGFloat(p.pack.manifest.seatYFrac)),box.maxY))<=3,"anchor")
-            print("PASS real",screen.localizedName,"headroom",Int(area.maxY-box.maxY),"inset",p.view.insideShelf,"state",p.state.rawValue)
-            found+=1
-        } else {print("SKIP unavailable or covered",Int(area.maxY-box.maxY))}
-        check(!p.panel.isVisible && !p.closePanel.isVisible,"hidden")
     }
+    check(found>0,"no real window available")
 }
-check(found>0,"no real window available")
 
-// Use the connected displays and isolated sizes. No event leaves the test panels.
-if NSScreen.screens.count >= 2 {
-    let a = NSScreen.screens[0], b = NSScreen.screens[1]
-    p.move(to:b, fraction:0.5)
-    p.requestWidth(216)
-    p.move(to:a, fraction:0.5)
-    p.requestWidth(108)
-    let origin = CGPoint(x:p.position.x+p.panelSize.width*0.5,y:p.position.y+p.panelSize.height*0.5)
-    p.grab(origin)
-    for _ in 0..<10 {
-        for (screen, width) in [(b,216),(a,108)] {
-            let aim = CGPoint(x:screen.visibleFrame.midX,y:screen.visibleFrame.midY)
-            p.drag(aim)
-            check(p.screen == screen && p.widthPt == width, "destination size on each screen crossing")
-            check(abs(p.panel.frame.midX-aim.x) <= 1 && abs(p.panel.frame.midY-aim.y) <= 1, "stable center grip")
+func runDisplayRoundTrips(anchor: CGPoint, pairs: [(Int, Int)], fraction: CGFloat) {
+    let screens = NSScreen.screens
+    guard let a = screens.first, let b = screens.dropFirst().first else {
+        print("SKIP display round trips require two displays")
+        return
+    }
+    defer {
+        for screen in [b, a] {
+            p.move(to: screen, fraction: 0.5)
+            p.requestWidth(144)
         }
     }
-    p.move(to:a,fraction:0.5)
-    print("PASS 10 display round trips, 108 and 216 pt, stable grip")
-} else { print("SKIP display round trip requires two displays") }
+    func grip() -> CGPoint {
+        let frame = p.panel.frame
+        return CGPoint(x: frame.minX + frame.width * anchor.x, y: frame.minY + frame.height * anchor.y)
+    }
+    var worst: CGFloat = 0
+    for (width, other) in pairs {
+        p.move(to: b, fraction: 0.5)
+        p.requestWidth(other)
+        p.move(to: a, fraction: 0.5)
+        p.requestWidth(width)
+        p.move(to: a, fraction: fraction)
+        p.grab(grip())
+        var aim = grip()
+        for _ in 0..<10 {
+            for (screen, expected) in [(b, other), (a, width)] {
+                aim = CGPoint(x: screen.visibleFrame.midX, y: screen.visibleFrame.midY)
+                p.drag(aim)
+                check(p.screen == screen && p.widthPt == expected, "destination-specific width")
+                worst = max(worst, abs(grip().x - aim.x), abs(grip().y - aim.y))
+                check(worst <= 1, "stable display grip")
+            }
+        }
+        p.release(clicks: 1, at: aim)
+        check(p.held == nil, "display grip released")
+    }
+    print("PASS", pairs.count * 10, "display round trips", anchor, a.backingScaleFactor,
+          b.backingScaleFactor, "max error per axis", worst)
+}
+
+func verifyDisplayRoundTrips() {
+    runDisplayRoundTrips(anchor: CGPoint(x: 0.5, y: 0.5), pairs: [(108, 216)], fraction: 0.5)
+}
+
+func verifyMixedScaleGrips() {
+    let pairs = Array(zip(PetSizes.presets, PetSizes.presets.reversed()))
+    runDisplayRoundTrips(anchor: CGPoint(x: 0.36, y: 0.62), pairs: pairs, fraction: 0.73)
+}
+
+func waitUntil<T>(timeout: TimeInterval = 1, message: String, _ probe: () -> T?) -> T {
+    let deadline = PetRuntime.uptime() + timeout
+    repeat {
+        if let value = probe() { return value }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+    } while PetRuntime.uptime() < deadline
+    fatalError(message)
+}
 
 // Exercise real WindowServer ordering with two short-lived, non-activating test panels.
 // They never receive clicks or modify any of the user's windows.
@@ -79,15 +116,11 @@ func verifyControlledOcclusion() {
     // actual window list, which can omit a thin transparent border.
     @discardableResult
     func waitForFront(_ window: NSPanel) -> CGRect {
-        let deadline = Date(timeIntervalSinceNow:1)
-        repeat {
-            if let (id, rect) = p.windowRects().first, id == CGWindowID(window.windowNumber),
-               abs(rect.midX-window.frame.midX) <= 2, abs(rect.maxY-window.frame.maxY) <= 2 {
-                return rect
-            }
-            RunLoop.main.run(until:Date(timeIntervalSinceNow:0.01))
-        } while Date() < deadline
-        fatalError("controlled window order did not settle")
+        waitUntil(message: "controlled window order did not settle") {
+            guard let (id, rect) = p.windowRects().first, id == CGWindowID(window.windowNumber),
+                  abs(rect.midX - window.frame.midX) <= 2, abs(rect.maxY - window.frame.maxY) <= 2 else { return nil }
+            return rect
+        }
     }
     waitForFront(base)
     check(p.sill(at:edge)?.id == target, "controlled edge available")
@@ -108,13 +141,10 @@ func verifyControlledOcclusion() {
     tick(4)
     // Deliver events only to the test view while tracking a real WindowServer edge.
     let hit = CGPoint(x:p.panel.frame.width*0.4, y:p.panel.frame.height*0.67)
-    func press(_ type: NSEvent.EventType) -> NSEvent {
-        NSEvent.mouseEvent(with:type, location:hit, modifierFlags:[], timestamp:PetRuntime.uptime(),
-                          windowNumber:p.panel.windowNumber, context:nil, eventNumber:1, clickCount:1, pressure:1)!
-    }
-    p.view.mouseDown(with:press(.leftMouseDown))
+    let screenHit = p.panel.convertPoint(toScreen: hit)
+    p.sendMouse(.leftMouseDown, at: screenHit)
     check(p.held != nil && p.state == .rising, "press hits departing character")
-    p.view.mouseUp(with:press(.leftMouseUp))
+    p.sendMouse(.leftMouseUp, at: screenHit)
     check(p.held == nil && p.queuedAction == "greeting", "press preserves departure request")
     cover.orderFrontRegardless()
     waitForFront(cover)
@@ -127,46 +157,13 @@ func verifyControlledOcclusion() {
     print("PASS simulated AppKit press during departure, real occlusion and queued greeting on landing")
     print("PASS controlled WindowServer edge, partial cover, stale preview, uncover and lost support")
 }
-verifyControlledOcclusion()
-
-// Exercise fractional starting origins and off-center grabs across backing scales.
-func verifyMixedScaleGrips() {
-    guard NSScreen.screens.count >= 2 else { print("SKIP mixed grips need two screens"); return }
-    let a = NSScreen.screens[0], b = NSScreen.screens[1]
-    var worst: CGFloat = 0
-    for width in PetSizes.presets {
-        let other = 324 - width
-        p.move(to:b, fraction:0.5)
-        p.requestWidth(other)
-        p.move(to:a, fraction:0.5)
-        p.requestWidth(width)
-        p.move(to:a, fraction:0.73)
-        let x: CGFloat = 0.36, y: CGFloat = 0.62
-        func anchor() -> CGPoint {
-            let f = p.panel.frame
-            return CGPoint(x:f.minX + f.width*x,y:f.minY + f.height*y)
-        }
-        p.grab(anchor())
-        for _ in 0..<10 {
-            for (screen, expected) in [(b,other),(a,width)] {
-                let aim = CGPoint(x:screen.visibleFrame.midX,y:screen.visibleFrame.midY)
-                p.drag(aim)
-                check(p.screen == screen && p.widthPt == expected, "destination-specific width")
-                worst = max(worst, abs(anchor().x-aim.x), abs(anchor().y-aim.y))
-                check(worst <= 1, "off-center grab aligned to display pixel")
-            }
-        }
-    }
-    p.move(to:a, fraction:0.5)
-    print("PASS 40 off-center round trips at",a.backingScaleFactor,b.backingScaleFactor,"max error per axis",worst)
-}
-verifyMixedScaleGrips()
 
 // Feed actual WindowServer geometry through routing with a simulated foreground PID.
 // The clear test panel never takes focus or receives clicks.
 func verifyFullscreenBounds() {
     let screens = NSScreen.screens
-    let displays = screens.map { CGRect(x:$0.frame.minX,y:screens[0].frame.maxY-$0.frame.maxY,
+    guard let primary = screens.first else { return }
+    let displays = screens.map { CGRect(x:$0.frame.minX,y:primary.frame.maxY-$0.frame.maxY,
                                         width:$0.frame.width,height:$0.frame.height) }
     for (index, screen) in screens.enumerated() {
         let window = PetChromePanel(size: screen.frame.size)
@@ -178,18 +175,13 @@ func verifyFullscreenBounds() {
         window.orderFrontRegardless()
         defer { window.orderOut(nil) }
         let id = CGWindowID(window.windowNumber)
-        let deadline = Date(timeIntervalSinceNow:1)
-        var sample: ActivityWindow?
-        repeat {
-            RunLoop.main.run(until:Date(timeIntervalSinceNow:0.01))
+        let w: ActivityWindow = waitUntil(message: "missing fullscreen test window") {
             // During window ordering the server can briefly report a scaled frame.
-            if let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow,id) as? [NSDictionary],
-               let row = rows.first, let w = WindowScan.activity(row,excluding:-1), w.onScreen,
-               w.id == id, w.bounds.size == screen.frame.size {
-                sample = w
-            }
-        } while sample == nil && Date() < deadline
-        guard let w = sample else { fatalError("missing fullscreen test window") }
+            guard let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [NSDictionary],
+                  let row = rows.first, let w = WindowScan.activity(row, excluding: -1), w.onScreen,
+                  w.id == id, w.bounds.size == screen.frame.size else { return nil }
+            return w
+        }
         check(!window.isKeyWindow && w.bounds == displays[index], "WindowServer display transform")
         var session = PlaySession()
         let expected = screens.indices.first { $0 != index }.map(GameShield.Destination.rest) ?? .hidden
@@ -201,4 +193,9 @@ func verifyFullscreenBounds() {
     }
     print("PASS WindowServer fullscreen bounds on",screens.count,"screens, simulated focus change")
 }
+
+verifyRealWindowPerch()
+verifyDisplayRoundTrips()
+verifyControlledOcclusion()
+verifyMixedScaleGrips()
 verifyFullscreenBounds()

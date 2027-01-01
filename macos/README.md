@@ -45,6 +45,8 @@ bash verify.sh "$PWD/pack" --real
 
 `verify.sh` 會重建 App、跑 `--self-test`、控制器測試與影格包檢查。`--real` 會讀取當下真實視窗幾何；被遮擋或沒有合適視窗時，個別位置可能跳過。
 
+在 `macos/` 下可直接執行 `python3 verification/test.py "$PWD/pack" --case walk`，單獨驗證四種尺寸的起身和行走。可將 `walk` 換成 `landing`、`pass`、`stroke`、`sill` 或 `timer`。使用 `--real` 可驗證實際視窗遮擋與全螢幕邊界，連接兩台螢幕時會再驗證中心及偏心抓取往返。
+
 另外可執行：
 
 ```bash

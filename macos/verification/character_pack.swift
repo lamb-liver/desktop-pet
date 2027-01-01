@@ -1,15 +1,25 @@
-import CryptoKit
-import zlib
+private typealias JSONObject = [String: Any]
 
-func characterPackChecks() throws {
-    let packRoot = URL(fileURLWithPath: CommandLine.arguments[1])
+private func readJSONObject(at url: URL) throws -> JSONObject {
+    guard let object = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? JSONObject else {
+        throw PackIssue("Expected a JSON object in \(url.lastPathComponent)")
+    }
+    return object
+}
+
+private func mutateJSON(at url: URL, _ transform: (inout JSONObject) throws -> Void) throws {
+    var object = try readJSONObject(at: url)
+    try transform(&object)
+    try JSONSerialization.data(withJSONObject: object).write(to: url)
+}
+
+private func checkShippedPacks(packRoot: URL, packsDir: URL, builtin: PetPack, fio: PetPack) throws {
     let manifest = try Data(contentsOf: packRoot.appendingPathComponent("manifest.json"))
     let baseManifest = try JSONDecoder().decode(PackManifest.self,from:manifest)
     let extraManifest = try JSONDecoder().decode(PackManifest.self,from:Data(contentsOf:packRoot.deletingLastPathComponent().appendingPathComponent("Extras/manifest.json")))
     check(Set(baseManifest.clips.map(\.id)).isDisjoint(with:Set(extraManifest.clips.map(\.id))),"one canonical source per bundled clip")
 
-    let builtin = try PetPack(rootURL: packRoot)
-    for (pack,expected) in [(builtin,230),(try PetPack(rootURL:packRoot.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("packs/phoenix-fantasy")),257)] {
+    for (pack, expected) in [(builtin, 230), (fio, 257)] {
         verifyWalkClock(pack)
         let count = ["wriggle","wind"].reduce(0) { n,id in
             n + (0..<(id=="wind" ? 240:24)).filter { pack.releasePose(id,$0) != nil }.count
@@ -21,7 +31,6 @@ func characterPackChecks() throws {
             check(ReleasePoseOffset.strength(0.20)==0, "release offset zero at 200ms")
         } else { check(false,"wind case 5 phase 12 has calibration") }
     }
-    let fio = try PetPack(rootURL:packRoot.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("packs/phoenix-fantasy"))
     let originalFlight=fio.clip("flight")
     let routeMaskSize=originalFlight.spec.maskWidth*originalFlight.spec.maskHeight
     var bridgeCount=0
@@ -52,106 +61,7 @@ func characterPackChecks() throws {
     PetSizes.adopt(builtin)
     check(abs(PetSizes.size(144).height * 280/312 - 145) <= 0.5, "builtin crown to sole height")
 
-    func crc32(_ data: Data) -> UInt32 {
-        var crc: UInt32 = 0xffffffff
-        for byte in data {
-            crc ^= UInt32(byte)
-            for _ in 0..<8 { crc = (crc >> 1) ^ (0xedb88320 & (~(crc & 1) &+ 1)) }
-        }
-        return crc ^ 0xffffffff
-    }
-    func adler32(_ data: Data) -> UInt32 {
-        var a: UInt32 = 1, b: UInt32 = 0
-        for byte in data { a = (a + UInt32(byte)) % 65521; b = (b + a) % 65521 }
-        return (b << 16) | a
-    }
-    func rawDeflate(_ data: Data) -> Data {
-        var out = Data()
-        var offset = 0
-        repeat {
-            let chunk = min(65535, data.count - offset)
-            let last = offset + chunk >= data.count
-            out.append(last ? 1 : 0)
-            out.append(UInt8(chunk & 255)); out.append(UInt8(chunk >> 8))
-            let n = UInt16(chunk)
-            out.append(UInt8((~n) & 255)); out.append(UInt8((~n) >> 8))
-            if chunk > 0 { out.append(data.subdata(in: offset..<(offset + chunk))) }
-            offset += chunk
-        } while offset < data.count
-        return out
-    }
-    func writePNG(_ url: URL, w: Int, h: Int, wings: Bool) throws {
-        var raw = Data()
-        for y in 0..<h {
-            raw.append(0)
-            for x in 0..<w {
-                let body = x > w / 4 && x < 3 * w / 4 && y > h / 8 && y < 7 * h / 8
-                let wing = wings && x >= 4 && x < w-4 && y >= 4 && y < 40
-                raw.append(contentsOf: (body || wing) ? [200, 80, 90, 255] : [0, 0, 0, 0])
-            }
-        }
-        var zlib = Data([0x78, 0x01])
-        zlib.append(rawDeflate(raw))
-        let sum = adler32(raw)
-        zlib.append(contentsOf: [UInt8(sum >> 24), UInt8((sum >> 16) & 255), UInt8((sum >> 8) & 255), UInt8(sum & 255)])
-        func chunk(_ type: String, _ data: Data) -> Data {
-            var out = Data()
-            var n = UInt32(data.count).bigEndian
-            withUnsafeBytes(of: &n) { out.append(contentsOf: $0) }
-            var body = Data(type.utf8)
-            body.append(data)
-            out.append(body)
-            var crc = crc32(body).bigEndian
-            withUnsafeBytes(of: &crc) { out.append(contentsOf: $0) }
-            return out
-        }
-        var ihdr = Data(count: 13)
-        ihdr[0] = UInt8(w >> 24); ihdr[1] = UInt8((w >> 16) & 255); ihdr[2] = UInt8((w >> 8) & 255); ihdr[3] = UInt8(w & 255)
-        ihdr[4] = UInt8(h >> 24); ihdr[5] = UInt8((h >> 16) & 255); ihdr[6] = UInt8((h >> 8) & 255); ihdr[7] = UInt8(h & 255)
-        ihdr[8] = 8; ihdr[9] = 6
-        var png = Data([137, 80, 78, 71, 13, 10, 26, 10])
-        png.append(chunk("IHDR", ihdr)); png.append(chunk("IDAT", zlib)); png.append(chunk("IEND", Data()))
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try png.write(to: url)
-    }
-    func writePack(_ dir: URL, w: Int, h: Int, character: String?, dialogue: String?, wings: Bool = false) throws {
-        let clips: [(String, Bool, Bool)] = [
-            ("idle", true, false), ("walk", true, false), ("start", false, false), ("stop", false, false),
-            ("sit", false, true), ("perch", true, true), ("rise", false, true), ("greeting", false, false),
-            ("tuck", false, false), ("drowsy", true, false), ("look", false, false), ("stretch", false, false)
-        ]
-        let mw = max(1, w / 2), mh = max(1, h / 2)
-        var clipJSON: [String] = []
-        for (id, loop, seated) in clips {
-            try writePNG(dir.appendingPathComponent("frames/\(id)/000.png"), w: w, h: h, wings: wings)
-            var mask = Data(count: mw * mh)
-            for y in (mh / 8)..<(7 * mh / 8) {
-                for x in (mw / 4)..<(3 * mw / 4) { mask[y * mw + x] = 255 }
-            }
-            if wings {
-                for y in 2..<20 {
-                    for x in 2..<(mw-2) { mask[y * mw + x] = 255 }
-                }
-            }
-            try FileManager.default.createDirectory(at: dir.appendingPathComponent("masks"), withIntermediateDirectories: true)
-            try rawDeflate(mask).write(to: dir.appendingPathComponent("masks/\(id).deflate"))
-            clipJSON.append("{\"id\":\"\(id)\",\"file\":\"\(id).vmd\",\"frames\":1,\"fps\":15,\"loop\":\(loop),\"seated\":\(seated),\"angle\":0,\"width\":\(w),\"height\":\(h),\"maskWidth\":\(mw),\"maskHeight\":\(mh),\"maskFile\":\"masks/\(id).deflate\",\"frameFiles\":[\"frames/\(id)/000.png\"]}")
-        }
-        let manifest = """
-        {"schema":"dereqina-3d-pack-v1","label":"測試包","physicsMode":"both","fps":15,"canonicalPt":144,"sizesPt":[108,144,216],"frameWidth":\(w),"frameHeight":\(h),"maskWidth":\(mw),"maskHeight":\(mh),"alphaThreshold":24,"footYFrac":\(wings ? 0.125 : 0.03),"seatYFrac":0.32,"sitXFrac":0.48,"clips":[\(clipJSON.joined(separator: ","))]}
-        """
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try manifest.write(to: dir.appendingPathComponent("manifest.json"), atomically: true, encoding: .utf8)
-        if let character { try character.write(to: dir.appendingPathComponent("character.json"), atomically: true, encoding: .utf8) }
-        if let dialogue { try dialogue.write(to: dir.appendingPathComponent("dialogue.json"), atomically: true, encoding: .utf8) }
-    }
-
-    let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("dereqina-packfw-\(UUID().uuidString)")
-    defer { try? FileManager.default.removeItem(at: root) }
-    // Exercise the actual third actor and a copy with deliberately different
-    // acceleration/braking FPS (no image bytes or anchors are modified).
-    let packFolder = packRoot.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("packs")
-    let remi = try PetPack(rootURL:packFolder.appendingPathComponent("remielle-shadow-pool"))
+    let remi = try PetPack(rootURL:packsDir.appendingPathComponent("remielle-shadow-pool"))
     verifyWalkClock(remi,strictCruise:false)
     // Compare every declared phase against the exact installed profile, not
     // yesterday's count or rejected index. A fresh render changes some safety
@@ -172,17 +82,18 @@ func characterPackChecks() throws {
         check(pose.warped(remi.clip("settle").images[0],strength:1) != nil,"updated Remielle warp renders")
     } else { check(false,"updated Remielle release warp exists") }
     print("PASS Remielle exact 264-phase profile, enabled offsets",remiOffsets)
+}
+
+private func checkVariableCadenceAndStaleRoute(fio: PetPack, tempRoot root: URL) throws {
     let varied = root.appendingPathComponent("variable-cadence")
-    try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
-    try FileManager.default.copyItem(at:packFolder.appendingPathComponent("phoenix-fantasy"),to:varied)
-    let newMeta=varied.appendingPathComponent("character.json")
-    var newCharacter=try JSONSerialization.jsonObject(with:Data(contentsOf:newMeta)) as! [String:Any]
-    newCharacter["id"]="future-role-compatibility"
-    try JSONSerialization.data(withJSONObject:newCharacter).write(to:newMeta)
-    let futurePoseURL=varied.appendingPathComponent("Extras/release-pose.json")
-    var futurePose=try JSONSerialization.jsonObject(with:Data(contentsOf:futurePoseURL)) as! [String:Any]
-    futurePose["version"]=2
-    try JSONSerialization.data(withJSONObject:futurePose).write(to:futurePoseURL)
+    try FileManager.default.copyItem(at: fio.rootURL, to: varied)
+    defer { try? FileManager.default.removeItem(at: varied) }
+    try mutateJSON(at: varied.appendingPathComponent("character.json")) {
+        $0["id"] = "future-role-compatibility"
+    }
+    try mutateJSON(at: varied.appendingPathComponent("Extras/release-pose.json")) {
+        $0["version"] = 2
+    }
     do {
         let future=try PetPack(rootURL:varied)
         check(future.characterId=="future-role-compatibility" && future.flightBridge("wind",17) != nil && future.releasePose("wind",107) != nil,"unknown ID loads authored release and v2 settle")
@@ -191,33 +102,38 @@ func characterPackChecks() throws {
     // A stale route has to fall back to the ordinary flight clip, not another pack.
     let manifestURL=varied.appendingPathComponent("Extras/manifest.json")
     let validManifest=try Data(contentsOf:manifestURL)
-    var stale=try JSONSerialization.jsonObject(with:validManifest) as! [String:Any]
-    var staleRoutes=stale["flightBridges"] as! [[String:Any]]
-    staleRoutes[0]["sourceDigest"]=String(repeating:"0",count:64)
-    stale["flightBridges"]=staleRoutes
-    try JSONSerialization.data(withJSONObject:stale).write(to:manifestURL)
+    try mutateJSON(at: manifestURL) { manifest in
+        guard var routes = manifest["flightBridges"] as? [JSONObject], !routes.isEmpty else {
+            throw PackIssue("Missing flightBridges in Extras/manifest.json")
+        }
+        routes[0]["sourceDigest"] = String(repeating: "0", count: 64)
+        manifest["flightBridges"] = routes
+    }
     do {
         let future=try PetPack(rootURL:varied)
         check(future.flightBridge("wind",17)==nil && future.assetWarning.contains("flightBridges"),"stale route falls back with warning")
     }
     try validManifest.write(to:manifestURL)
-    for url in [varied.appendingPathComponent("manifest.json"),varied.appendingPathComponent("Extras/manifest.json")] where FileManager.default.fileExists(atPath:url.path) {
-        var obj=try JSONSerialization.jsonObject(with:Data(contentsOf:url)) as! [String:Any]
-        var clips=obj["clips"] as! [[String:Any]]
-        for i in clips.indices {
-            let id=clips[i]["id"] as? String ?? ""
-            if id == "start" || id == "rightstart" { clips[i]["fps"]=12 }
-            if id == "stop" || id == "rightstop" { clips[i]["fps"]=24 }
+    for url in [varied.appendingPathComponent("manifest.json"), manifestURL] {
+        try mutateJSON(at: url) { obj in
+            guard var clips = obj["clips"] as? [JSONObject] else { throw PackIssue("Missing clips") }
+            for i in clips.indices {
+                let id=clips[i]["id"] as? String ?? ""
+                if id == "start" || id == "rightstart" { clips[i]["fps"]=12 }
+                if id == "stop" || id == "rightstop" { clips[i]["fps"]=24 }
+            }
+            obj["clips"]=clips
         }
-        obj["clips"]=clips
-        try JSONSerialization.data(withJSONObject:obj).write(to:url)
     }
     let changedCadence=try PetPack(rootURL:varied)
     check(changedCadence.clipSpec("rightstart")?.fps == 12 && changedCadence.clipSpec("rightstop")?.fps == 24,"variable pack cadence")
     verifyWalkClock(changedCadence,strictCruise:false)
-    try FileManager.default.removeItem(at:varied)
+}
+
+private func checkSyntheticPackAndBodyScale(tempRoot root: URL, builtin: PetPack, fio: PetPack) throws -> URL {
+    defer { PetSizes.adopt(builtin) }
     let square = root.appendingPathComponent("square")
-    try writePack(square, w: 24, h: 32, character: """
+    try TestPackBuilder.writePack(to: square, w: 24, h: 32, character: """
     {"id":"squarecat","name":"方塊貓","version":"1","zones":[
       {"name":"hat","standMinY":0.82,"standMaxY":1,"seatMinY":0.70,"seatMaxY":1,"action":"headPat","dialogue":"hat"},
       {"name":"head","standMinY":0.60,"standMaxY":0.82,"seatMinY":0.50,"seatMaxY":0.70,"action":"headPat","dialogue":"head"}
@@ -238,7 +154,7 @@ func characterPackChecks() throws {
     let calibration = """
     {"id":"test-wide","bodyScale":{"heightCm":152,"crownX":128,"crownY":18,"soleX":128,"soleY":112}}
     """
-    try writePack(wide, w:256, h:128, character:calibration, dialogue:nil, wings:true)
+    try TestPackBuilder.writePack(to: wide, w:256, h:128, character:calibration, dialogue:nil, wings:true)
     let winged = try PetPack(rootURL:wide)
     for actor in [builtin, fio, winged, loaded, builtin] {
         PetSizes.adopt(actor)
@@ -264,8 +180,10 @@ func characterPackChecks() throws {
         check((try? PetPack(rootURL:wide)) == nil,"invalid bodyScale")
     }
     try FileManager.default.removeItem(at:wide)
-    PetSizes.adopt(builtin)
+    return square
+}
 
+private func checkLegacyPackAndReloadIsolation(packRoot: URL, tempRoot root: URL, builtin: PetPack) throws {
     let legacy = root.appendingPathComponent("legacy")
     try FileManager.default.copyItem(at: packRoot, to: legacy)
     try """
@@ -293,25 +211,22 @@ func characterPackChecks() throws {
     check(old.specCount == 29 && old.hasClip("tilt") && old.hasClip("seattilt") && old.hasClip("twirl"),
           "legacy character.json still loads 29 clips")
     check(PetTouch.zone(x: 0.5, y: 0.90, seated: false, pack: old).0 == .beret, "legacy beret hit")
+}
 
+private func finishSelection() {
+    let limit = Date().addingTimeInterval(12)
+    while p.packCheck != nil && Date() < limit {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.005))
+    }
+    check(p.packCheck == nil, "background selection finished")
+}
+
+private func checkCatalogAndLiveSwitch(tempRoot root: URL, square: URL, builtin: PetPack) throws {
     let bad = root.appendingPathComponent("baddialogue")
-    try writePack(bad, w: 24, h: 24, character: "{\"id\":\"baddialogue\",\"name\":\"壞台詞\"}", dialogue: "{not json")
+    try TestPackBuilder.writePack(to: bad, w: 24, h: 24, character: "{\"id\":\"baddialogue\",\"name\":\"壞台詞\"}", dialogue: "{not json")
     let badLines = try PetPack(rootURL: bad)
     check(badLines.packDialogue.isEmpty && !badLines.dialogueWarning.isEmpty, "broken dialogue falls back")
 
-    func finishSelection() {
-        let limit = Date().addingTimeInterval(12)
-        while p.packCheck != nil && Date() < limit {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.005))
-        }
-        check(p.packCheck == nil, "background selection finished")
-    }
-    let oldRoot = CharacterPackCatalog.packsRootOverride
-    let oldSupport = CharacterPackCatalog.supportRootOverride
-    defer {
-        CharacterPackCatalog.packsRootOverride = oldRoot
-        CharacterPackCatalog.supportRootOverride = oldSupport
-    }
     let catalog = root.appendingPathComponent("catalog")
     CharacterPackCatalog.packsRootOverride = catalog
     for n in 1...10 {
@@ -367,8 +282,8 @@ func characterPackChecks() throws {
     for dir in ["frames","masks"] {
         try FileManager.default.copyItem(at:square.appendingPathComponent(dir),to:extra.appendingPathComponent(dir))
     }
-    var meta = try JSONSerialization.jsonObject(with: Data(contentsOf:square.appendingPathComponent("manifest.json"))) as! [String:Any]
-    var wriggle = (meta["clips"] as! [[String:Any]])[0]
+    var meta = try readJSONObject(at: square.appendingPathComponent("manifest.json"))
+    guard var wriggle = (meta["clips"] as? [JSONObject])?.first else { throw PackIssue("Missing first clip") }
     meta["clips"] = [wriggle]
     let extraManifestURL = extra.appendingPathComponent("manifest.json")
     try JSONSerialization.data(withJSONObject:meta).write(to:extraManifestURL)
@@ -378,31 +293,7 @@ func characterPackChecks() throws {
     check((try? PetPack(rootURL:square)) == nil,"present malformed Extras rejected consistently")
     try FileManager.default.removeItem(at:extraManifestURL)
     check((try? PetPack(rootURL:square)) == nil,"present Extras needs manifest")
-    for bits in 0..<8 {
-        for other in ["","wriggle","nuzzle"] {
-            var ids = other.isEmpty ? [] : [other]
-            for (index, id) in ["rightstart","rightwalk","rightstop"].enumerated() where bits & (1 << index) != 0 {
-                ids.append(id)
-            }
-            meta["clips"] = ids.map { id -> [String:Any] in
-                var clip = wriggle
-                clip["id"] = id
-                return clip
-            }
-            try JSONSerialization.data(withJSONObject:meta).write(to:extra.appendingPathComponent("manifest.json"))
-            let candidate = try PetPack(rootURL:square)
-            check(candidate.hasRightGait == (bits == 7), "right gait matrix")
-            p.installPack(candidate, persist:false)
-            for left in [true, false, true] {
-                p.facingLeft = left
-                for (state,id) in [(PetState.startWalk,"start"),(.walk,"walk"),(.stopWalk,"stop")] {
-                    p.enterState(state,clip:id,now:PetRuntime.uptime())
-                    check(p.playbackID(id) == (!left && bits == 7 ? "right" + id : id) &&
-                          p.view.sample?.flipped == (!left && bits != 7), "direction and sample")
-                }
-            }
-        }
-    }
+    try checkRightGaitMatrix(square: square, metadata: meta, template: wriggle, manifest: extraManifestURL)
     wriggle["id"] = "wriggle"
     meta["clips"] = [wriggle]
     try JSONSerialization.data(withJSONObject:meta).write(to:extra.appendingPathComponent("manifest.json"))
@@ -443,6 +334,39 @@ func characterPackChecks() throws {
         p.enterState(state,clip:id,now:PetRuntime.uptime())
         check(p.playbackID(id) == id && p.view.sample?.flipped == true, "mirrored " + id)
     }
+    try checkCorruptFrameRollback(square: square)
+}
+
+private func checkRightGaitMatrix(square: URL, metadata: JSONObject, template: JSONObject, manifest: URL) throws {
+    var meta = metadata
+    for bits in 0..<8 {
+        for other in ["","wriggle","nuzzle"] {
+            var ids = other.isEmpty ? [] : [other]
+            for (index, id) in ["rightstart","rightwalk","rightstop"].enumerated() where bits & (1 << index) != 0 {
+                ids.append(id)
+            }
+            meta["clips"] = ids.map { id -> [String:Any] in
+                var clip = template
+                clip["id"] = id
+                return clip
+            }
+            try JSONSerialization.data(withJSONObject:meta).write(to:manifest)
+            let candidate = try PetPack(rootURL:square)
+            check(candidate.hasRightGait == (bits == 7), "right gait matrix")
+            p.installPack(candidate, persist:false)
+            for left in [true, false, true] {
+                p.facingLeft = left
+                for (state,id) in [(PetState.startWalk,"start"),(.walk,"walk"),(.stopWalk,"stop")] {
+                    p.enterState(state,clip:id,now:PetRuntime.uptime())
+                    check(p.playbackID(id) == (!left && bits == 7 ? "right" + id : id) &&
+                          p.view.sample?.flipped == (!left && bits != 7), "direction and sample")
+                }
+            }
+        }
+    }
+}
+
+private func checkCorruptFrameRollback(square: URL) throws {
     let png = square.appendingPathComponent("frames/walk/000.png")
     let intact = try Data(contentsOf:png)
     let live = p.pack
@@ -461,6 +385,9 @@ func characterPackChecks() throws {
     p.switchCharacterPack("squarecat")
     finishSelection()
     check(p.pack === previous && p.currentPackId == "squarecat" && p.packMessage.contains("000.png"), "failed selection keeps active pack")
+}
+
+private func checkZipSecurityAndImport(tempRoot root: URL) throws {
     let tests = URL(fileURLWithPath:FileManager.default.currentDirectoryPath)
     let imported = root.appendingPathComponent("imported")
     CharacterPackCatalog.packsRootOverride = imported
@@ -475,7 +402,7 @@ func characterPackChecks() throws {
     finishSelection()
     check(p.currentPackId == "phoenix-fantasy" && p.pack.rootURL.lastPathComponent == p.currentPackId,
           "live switch after import: " + p.packMessage)
-    let importedPack = p.pack!
+    guard let importedPack = p.pack else { throw PackIssue("Imported pack unavailable") }
     prefs.set(root.appendingPathComponent("old-Fio-location").path,forKey:"packPath")
     let resolved = p.loadStartupPack()
     let persisted = prefs.string(forKey:"packPath").map { URL(fileURLWithPath:$0).resolvingSymlinksInPath().standardizedFileURL.path }
@@ -487,6 +414,37 @@ func characterPackChecks() throws {
     p.importPack(tests.appendingPathComponent("corrupt.zip"))
     finishSelection()
     check(p.pack === importedPack && CharacterPackCatalog.scan().count == 1, "failed import preserves installed pack")
+}
+
+func characterPackChecks() throws {
+    let packRoot = URL(fileURLWithPath: CommandLine.arguments[1])
+    let packsDir = packRoot.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("packs")
+    let builtin = try PetPack(rootURL: packRoot)
+    let fio = try PetPack(rootURL: packsDir.appendingPathComponent("phoenix-fantasy"))
+    let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("dereqina-packfw-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let oldSize = (PetSizes.body, PetSizes.frameWidth, PetSizes.frameHeight)
+    let oldWindows = mockWindows
+    let activeID = prefs.object(forKey: "pet.activePackId")
+    let packPath = prefs.object(forKey: "packPath")
+    let oldRoot = CharacterPackCatalog.packsRootOverride
+    let oldSupport = CharacterPackCatalog.supportRootOverride
+    defer {
+        CharacterPackCatalog.packsRootOverride = oldRoot
+        CharacterPackCatalog.supportRootOverride = oldSupport
+        (PetSizes.body, PetSizes.frameWidth, PetSizes.frameHeight) = oldSize
+        mockWindows = oldWindows
+        prefs.set(activeID, forKey: "pet.activePackId")
+        prefs.set(packPath, forKey: "packPath")
+    }
+
+    try checkShippedPacks(packRoot: packRoot, packsDir: packsDir, builtin: builtin, fio: fio)
+    try checkVariableCadenceAndStaleRoute(fio: fio, tempRoot: root)
+    let square = try checkSyntheticPackAndBodyScale(tempRoot: root, builtin: builtin, fio: fio)
+    try checkLegacyPackAndReloadIsolation(packRoot: packRoot, tempRoot: root, builtin: builtin)
+    try checkCatalogAndLiveSwitch(tempRoot: root, square: square, builtin: builtin)
+    try checkZipSecurityAndImport(tempRoot: root)
     print("PASS character pack framework, ZIP checks, live import and rollback")
 }
 try characterPackChecks()
