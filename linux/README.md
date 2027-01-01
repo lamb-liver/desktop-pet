@@ -10,7 +10,7 @@ C++17、GTK 3、Cairo、Xlib（EWMH）。版本字串 `1.0.1`。與 macOS 共用
 
 ## 執行與安裝
 
-上方版本號對應本分支原始碼。由[發行頁](https://github.com/lamb-liver/desktop-pet/releases)下載同版 `desktop-pet-linux-1.0.1.tar.gz` 和 `SHA256SUMS.txt`。若 v1.0.1 尚未公開，請使用 Latest 與該版指南。在下載目錄執行：
+上方版本號對應本分支原始碼。由[發行頁](https://github.com/lamb-liver/desktop-pet/releases/tag/v1.0.1)下載同版 `desktop-pet-linux-1.0.1.tar.gz` 和 `SHA256SUMS.txt`。在下載目錄執行：
 
 ```sh
 grep 'desktop-pet-linux-1.0.1.tar.gz$' SHA256SUMS.txt | sha256sum -c - && \

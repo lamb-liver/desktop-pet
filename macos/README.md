@@ -8,7 +8,7 @@ Apple Silicon，macOS 13 以上。版本號 `1.0.1`，Bundle ID `local.dereqina.
 
 ## 第一次開啟
 
-由[發行頁](https://github.com/lamb-liver/desktop-pet/releases)下載同版 `DesktopPet-macOS-arm64-1.0.1.zip` 與 `SHA256SUMS.txt`。若此版尚未公開，請使用 Latest 的版本與該版指南。以 `shasum -a 256 DesktopPet-macOS-arm64-1.0.1.zip` 核對雜湊後完整解壓，再把 `桌寵.app` 移到「應用程式」。
+由[發行頁](https://github.com/lamb-liver/desktop-pet/releases/tag/v1.0.1)下載同版 `DesktopPet-macOS-arm64-1.0.1.zip` 與 `SHA256SUMS.txt`。以 `shasum -a 256 DesktopPet-macOS-arm64-1.0.1.zip` 核對雜湊後完整解壓，再把 `桌寵.app` 移到「應用程式」。
 
 App 顯示名稱為「桌寵」。從 v0.10.2 起，請開啟 `桌寵.app`，內部執行檔為 `DesktopPet`。桌寵沒有 Dock 圖示。點螢幕頂端選單列的角色圖示，或在角色身上按右鍵，就能開啟選單。
 

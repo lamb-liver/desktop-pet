@@ -4,7 +4,7 @@
 
 ## 開啟已建置的資料夾
 
-由[發行頁](https://github.com/lamb-liver/desktop-pet/releases)取得同版 `DesktopPet-windows-1.0.1.zip` 與 `SHA256SUMS.txt`。若尚未公開，請以 Latest 及該版指南為準。可在 PowerShell 用 `Get-FileHash DesktopPet-windows-1.0.1.zip -Algorithm SHA256` 核對雜湊。
+由[發行頁](https://github.com/lamb-liver/desktop-pet/releases/tag/v1.0.1)取得同版 `DesktopPet-windows-1.0.1.zip` 與 `SHA256SUMS.txt`。可在 PowerShell 用 `Get-FileHash DesktopPet-windows-1.0.1.zip -Algorithm SHA256` 核對雜湊。
 
 1. 對 ZIP 按右鍵選「全部解壓縮」。保留所有資料夾，雙擊 DesktopPet.exe。
 2. 輕點頭或帽子看愛心，雙擊伸懶腰。按住拖到其他視窗上緣，等導引線出現再放手。

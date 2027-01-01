@@ -2,7 +2,7 @@
 
 下載與校驗見[正式發行頁](https://github.com/lamb-liver/desktop-pet/releases)，降版前查閱[相容性與回退](docs/release.md)。未公開候選的實際狀態以發行頁為準。
 
-## V1.01（1.0.1，尚未發行）
+## 1.0.1
 
 **整體程式結構優化**
 
