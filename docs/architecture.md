@@ -73,7 +73,7 @@
 | `macos/src/CompanionActivity.swift` | 前景規則與避讓套用 |
 | `macos/src/DesktopMonitor.swift`、`DisplayRouting.swift` | 掃描代際、App 分類快取、螢幕幾何與保護決策 |
 | `macos/src/PetPack.swift` | 角色包、素材解碼與衍生片段 |
-| `macos/src/FrameStore.swift`、`FrameImageCache.swift`、`FrameFilter.swift` | 獨立影格／淡化端點／篩選像素預算，完整鍵值與像素格式 |
+| `macos/src/FrameStore.swift`、`FrameCache.swift`、`BlendCache.swift`、`FrameImageCache.swift`、`FrameDecoder.swift`、`AlphaTrim.swift`、`FrameFilter.swift` | 獨立影格／淡化端點／篩選像素預算，完整鍵值與像素格式 |
 | `macos/src/MotionMath.swift`、`Locomotion.swift`、`PoseEffects.swift`、`SpriteTransform.swift`、`Behavior.swift`、`Attention.swift` | 純動作數學、位移、擺動交接、繪製與命中變換、自發行為規則與注意力；與 C++ 共用動作測試向量 |
 | `macos/src/PetIcons.swift` | 向量圖示 |
 | `macos/src/PetChromePanel.swift`、`PetHoverBarView.swift`、`PetHintView.swift`、`WidthControl.swift` | 視窗、工具列、提示膠囊與尺寸控制；狀態下傳、事件上送 |

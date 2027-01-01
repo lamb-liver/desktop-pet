@@ -104,14 +104,14 @@ final class FrameCanvas: NSView {
         guard scale == 1 || scale == 2, let (sample, pack) = view.uprightSample else { return nil }
         let spec = sample.clip.spec
         let native = bounds.width*2 == CGFloat(spec.width) && bounds.height*2 == CGFloat(spec.height)
-        if !PetPack.gaitSet.contains(spec.id) {
-            // One-shot poses do not compete with the recurring frames.
+        if !PetPack.gaitSet.contains(spec.id) && !spec.loop {
+            // One-shot poses do not compete with recurring clips; pack-declared loops such as perch may cache.
             guard native, scale == 2,
                   let image = FrameStore.nativeFrame(sample, pack: pack) else { return nil }
             return FrameStore.Frame(image: image, x: 0, y: 0)
         }
         let pixels = CGSize(width: bounds.width * scale, height: bounds.height * scale)
-        return store.frame(sample, pack: pack, pixels: pixels) {
+        return store.frame(sample, pack: pack, pixels: pixels, policy: FrameStore.policy(for: spec, pixels: pixels)) {
             let image = sample.clip.images[sample.index]
             if native && scale == 2 {
                 guard let decoded = FrameStore.nativeFrame(sample, pack: pack, compact: true) else { return nil }

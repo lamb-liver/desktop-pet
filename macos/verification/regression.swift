@@ -904,6 +904,17 @@ func frameStoreCacheChecks() throws {
     check(filtered.bytes == entry.cost && filtered.get(idleImages[0], geometry: geometry) == nil &&
           filtered.get(idleImages[1], geometry: geometry) != nil && filtered.metrics.evictions == 1,
           "filtered image budget is a strict LRU bound")
+    let independentCache = FrameCache()
+    let transient = CachePolicy(pinned: false, compress: false)
+    let capacityForTransitions = FrameCache.limit / entry.cost
+    for i in 0..<capacityForTransitions {
+        _ = independentCache.frame(key: FrameKey(clip: "first-pass", index: i, variant: nil), policy: transient) { entry }
+    }
+    let next = FrameKey(clip: "next-loop", index: 0, variant: nil)
+    _ = independentCache.frame(key: next, policy: transient) { entry }
+    check(independentCache.bytes <= FrameCache.limit &&
+          independentCache.frame(key: next, policy: transient) { nil } != nil,
+          "new transient loop can evict previous transitions and become cached")
     print("PASS frame reuse, clip limits, and pressure")
 }
 
@@ -1000,6 +1011,19 @@ func frameCanvasPixelChecks() {
                 check(after.misses - metrics.misses <= 1 && after.hits - metrics.hits >= 9,
                       "transformed canvas reuses sharpened frame instead of reprocessing")
                 print("PASS repeated transformed frame filter: hits \(after.hits-metrics.hits), misses \(after.misses-metrics.misses)")
+                let perch = p.pack.clip("perch")
+                if perch.spec.loop {
+                    view.dragTiltDeg = 0; view.squashX = 1; view.squashY = 1
+                    view.setFrameSample(DisplaySample(clip: perch, index: 0, flipped: false))
+                    let before = canvas.store.hits
+                    canvas.updateLayer()
+                    canvas.updateLayer()
+                    check(canvas.store.hits > before, "pack-declared perch loop caches repeated frames")
+                    checkPixels(layers.last!, composite: false)
+                    print("PASS cached perch pixels match full AppKit draw")
+                    view.setFrameSample(replacement)
+                }
+
                 view.dragTiltDeg = 0; view.squashX = 1; view.squashY = 1
                 view.releasePose = ReleasePoseOffset([0.04,0,0.04,0,0.04,0,0.04,0])
                 view.releaseStrength = 1
