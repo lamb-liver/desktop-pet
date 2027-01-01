@@ -17,9 +17,17 @@ func isRunningOnBatteryPower() -> Bool {
 final class Companion3D: NSObject, NSApplicationDelegate {
 
     // Stored state stays on the controller. Behavior lives in Companion* extensions.
-    let testing = CommandLine.arguments.contains("--self-test")
+    let launchOptions: LaunchOptions
+    var testing: Bool { launchOptions.selfTest }
+    var startupPhase: StartupPhase = .idle
+    var startupTicket: UUID?
+    var startupJob: DispatchWorkItem?
+    let systemEventMonitor = SystemEventMonitor()
+    let foregroundEventMonitor = SystemEventMonitor()
+    var launchPassThrough = false
+    var manualPassThrough: Bool { lockClickThrough || launchPassThrough }
 
-    var pack: PetPack!
+    var pack: PetPack! { didSet { refreshRenderContext() } }
 
     var panel: NSPanel!
 
@@ -31,7 +39,7 @@ final class Companion3D: NSObject, NSApplicationDelegate {
 
     var sizing = PetSizes()
 
-    var widthPt = 144
+    var widthPt = 144 { didSet { if oldValue != widthPt { refreshRenderContext() } } }
 
     var sizeSaveTimer:Timer?
 
@@ -48,6 +56,8 @@ final class Companion3D: NSObject, NSApplicationDelegate {
     var loginKind: Product.LoginKind = .disabled
 
     var lastAnnounced = ""
+
+    private var menuUpdateDepth = 0
 
     var mode: CompanionMode = .free
 
@@ -66,7 +76,10 @@ final class Companion3D: NSObject, NSApplicationDelegate {
     var motionResponse=FollowThrough()
     var heldVariantClock=HeldVariantClock()
 
-    var approaching: CGPoint?
+    var approaching: CGPoint? {
+        get { stateMachine.travel.approaching }
+        set { stateMachine.travel.approaching = newValue }
+    }
 
     var perch = PerchObservation()
 
@@ -147,6 +160,11 @@ final class Companion3D: NSObject, NSApplicationDelegate {
             else {
                 if sizeSaveTimer != nil { saveSizes() }
                 previousTime = PetRuntime.uptime()
+                if oldValue {
+                    // AppKit's menu tracking may suspend the normal tick.
+                    cursorSampler.reset(to: PetRuntime.cursor(), at: previousTime)
+                    lastCursorSpeed = 0
+                }
             }
         }
     }
@@ -177,11 +195,25 @@ final class Companion3D: NSObject, NSApplicationDelegate {
 
     var phaseOffset = 0
 
-    var state: PetState = .idle
+    private var stateMachine = CompanionStateMachine()
 
-    var activeClipID = "idle"
+    var state: PetState { stateMachine.activity.phase }
+    var logicalClipID: ClipID { stateMachine.activity.logicalClip }
+    var activeClipID: String { logicalClipID.rawValue }
+    var playbackGeneration: UInt64 { stateMachine.activity.generation }
+    var autonomousAction: Bool { stateMachine.activity.autonomous }
 
-    var autonomousAction = false
+    func prepareActivityTransition(_ phase: PetState) {
+        stateMachine.prepareTransition(to: phase)
+    }
+
+    func commitActivity(_ phase: PetState, clip: ClipID, autonomous: Bool = false) {
+        stateMachine.enter(phase, clip: clip, autonomous: autonomous)
+    }
+
+    func rephaseActivity(_ phase: PetState) {
+        stateMachine.rephase(phase)
+    }
 
     var clipTime: Double = 0
 
@@ -197,13 +229,24 @@ final class Companion3D: NSObject, NSApplicationDelegate {
 
     var velocity = CGVector.zero
 
-    var stateTimeLeft: Double = 3.0
+    var brain = CompanionBrain()
+    var stateTimeLeft: Double {
+        get { brain.idleTimeLeft }
+        set { brain.idleTimeLeft = newValue }
+    }
+    var nextLifeAt: Double {
+        get { brain.nextLifeAt }
+        set { brain.nextLifeAt = newValue }
+    }
+    var nextVisitAt: Double {
+        get { brain.nextVisitAt }
+        set { brain.nextVisitAt = newValue }
+    }
 
-    var nextLifeAt: Double = 0
-
-    var nextVisitAt: Double = 0
-
-    var drop: DropPlan?
+    var drop: DropPlan? {
+        get { stateMachine.travel.drop }
+        set { stateMachine.travel.drop = newValue }
+    }
     var seatApproach: SeatApproach?
 
     var dragMotion = DragMotion()
@@ -218,7 +261,7 @@ final class Companion3D: NSObject, NSApplicationDelegate {
 
     var lastPointer = CGPoint.zero
 
-    var dragged = false { didSet { if dragged != oldValue { settingsWindow?.updateLevel() } } }
+    var dragged = false { didSet { if dragged != oldValue { refreshRenderContext(); settingsWindow?.updateLevel() } } }
 
     var interaction = CompanionInteraction()
 
@@ -226,6 +269,7 @@ final class Companion3D: NSObject, NSApplicationDelegate {
         didSet {
             if oldValue?.id != seat?.id { stayOnSill = false; settingsWindow?.updateLevel() }
             if seat == nil { view.insideShelf = false; seatApproach = nil }
+            refreshRenderContext()
             if oldValue?.id != seat?.id && closePanel?.isVisible == true { positionCloseButton() }
         }
     }
@@ -236,27 +280,58 @@ final class Companion3D: NSObject, NSApplicationDelegate {
         }
     }
 
-    var mouseWasDown = false
+    private var perchTracking: PerchTracking {
+        get { stateMachine.perchTracking }
+        set { stateMachine.perchTracking = newValue }
+    }
+    var mouseWasDown: Bool {
+        get { perchTracking.mouseWasDown }
+        set { perchTracking.mouseWasDown = newValue }
+    }
+    var stableSince: Double {
+        get { perchTracking.stableSince }
+        set { perchTracking.stableSince = newValue }
+    }
+    var nextWindowCheck: Double {
+        get { perchTracking.nextWindowCheck }
+        set { perchTracking.nextWindowCheck = newValue }
+    }
+    var nextSeatProbe: Double {
+        get { perchTracking.nextSeatProbe }
+        set { perchTracking.nextSeatProbe = newValue }
+    }
+    var standAt: Double {
+        get { perchTracking.standAt }
+        set { perchTracking.standAt = newValue }
+    }
 
-    var stableSince: Double = 0
+    var visit: Visit? {
+        get { stateMachine.travel.visit }
+        set { stateMachine.travel.visit = newValue }
+    }
+    var hopProgress: HopProgress? {
+        get { stateMachine.travel.hop }
+        set { stateMachine.travel.hop = newValue }
+    }
+    var hop: SillHop? {
+        get { hopProgress?.path }
+        set { hopProgress = newValue.map { HopProgress(path: $0) } }
+    }
 
-    var nextWindowCheck: Double = 0
-
-    var nextSeatProbe: Double = 0
-
-    var standAt: Double = 0
-
-    var visit: (id: CGWindowID, point: CGPoint)?
-
-    var hop: SillHop?
-
-    var checkedLaunch = false
-
-    var checkedCrest = false
-
-    var walkGoal: CGFloat?
-
-    var walkSpeed: Double = 0
+    // All gait scalars have a single storage owner. Older placement/grab/test
+    // callers use compatibility accessors until their own APIs migrate.
+    var walkPlan: WalkPlan {
+        get { stateMachine.travel.walk }
+        set { stateMachine.travel.walk = newValue }
+    }
+    var walkGoal: CGFloat? {
+        get { walkPlan.goal }
+        set { walkPlan.goal = newValue }
+    }
+    var walkSpeed: Double {
+        get { walkPlan.speed }
+        set { walkPlan.speed = newValue }
+    }
 
     var turnDelay = TurnDelay()
 
@@ -276,21 +351,35 @@ final class Companion3D: NSObject, NSApplicationDelegate {
 
     var glance = GlanceWatch()
 
-    var lastUserCursor: CGPoint?
+    var cursorSampler = CursorSampler()
 
     var releaseBridge: String?
     var releaseBridgeClip: LoadedClip?
 
-    var walkCycles = 0
-
-    var walkElapsed = 0.0
-
-    var walkSpan: CGFloat = 0
-    var walkHalfSeconds = 0.6
-
-    var walkOrigin: CGFloat = 0
-
-    var gaitClipTime: Double = 0
+    var walkCycles: Int {
+        get { walkPlan.cycles }
+        set { walkPlan.cycles = newValue }
+    }
+    var walkElapsed: Double {
+        get { walkPlan.elapsed }
+        set { walkPlan.elapsed = newValue }
+    }
+    var walkSpan: CGFloat {
+        get { walkPlan.span }
+        set { walkPlan.span = newValue }
+    }
+    var walkHalfSeconds: Double {
+        get { walkPlan.halfSeconds }
+        set { walkPlan.halfSeconds = newValue }
+    }
+    var walkOrigin: CGFloat {
+        get { walkPlan.origin }
+        set { walkPlan.origin = newValue }
+    }
+    var gaitClipTime: Double {
+        get { walkPlan.gaitClipTime }
+        set { walkPlan.gaitClipTime = newValue }
+    }
 
     var refuge: CGRect?
 
@@ -320,7 +409,10 @@ final class Companion3D: NSObject, NSApplicationDelegate {
 
     let packQueue = DispatchQueue(label: "local.dereqina.pet3d.pack", qos: .userInitiated)
 
-    var invalidSeatSince: Double?
+    var invalidSeatSince: Double? {
+        get { perchTracking.invalidSince }
+        set { perchTracking.invalidSince = newValue }
+    }
 
     private(set) var secondaryKey: String?
 
@@ -347,7 +439,7 @@ final class Companion3D: NSObject, NSApplicationDelegate {
 
     var hoverChromeEnabled = true
 
-    var batteryPillEnabled = PetRuntime.defaults.object(forKey: "pet.hoyolab.hoverPill") as? Bool ?? true
+    var batteryPillEnabled = DesktopFlag.batteryPill.read(PetRuntime.defaults)
 
     var lastStatusIconKey = ""
 
@@ -355,8 +447,9 @@ final class Companion3D: NSObject, NSApplicationDelegate {
 
     let energy: EnergySession
 
-    init(energy: EnergySession = EnergySession()) {
+    init(energy: EnergySession = EnergySession(), launchOptions: LaunchOptions = LaunchOptions(arguments: CommandLine.arguments)) {
         self.energy = energy
+        self.launchOptions = launchOptions
         super.init()
     }
 
@@ -385,7 +478,7 @@ final class Companion3D: NSObject, NSApplicationDelegate {
     var quiet: Bool { mode == .quiet || ruleQuiet }
 
     var passSources: Product.PassSources {
-        .init(preferenceManual: lockClickThrough, timed: temporaryUntil != nil, rule: ruleQuiet)
+        .init(preferenceManual: manualPassThrough, timed: temporaryUntil != nil, rule: ruleQuiet)
     }
 
     var passThrough: Bool { Product.effectivePass(passSources) }
@@ -435,8 +528,7 @@ final class Companion3D: NSObject, NSApplicationDelegate {
 
     func observeMotionChanges(in center: NotificationCenter) {
         appliedReduceMotion = reduceMotionEnabled
-        center.addObserver(self, selector: #selector(motionPreferenceChanged),
-                           name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        systemEventMonitor.observe(center, name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification) { [weak self] _ in self?.motionPreferenceChanged() }
     }
 
     @objc func motionPreferenceChanged() {
@@ -550,9 +642,8 @@ final class Companion3D: NSObject, NSApplicationDelegate {
 
     // Window-Ledge Perch Tracking
 
-    func playbackID(_ id:String) -> String {
-        if pack.hasRightGait && !facingLeft && (id=="start" || id=="walk" || id=="stop") { return "right"+id }
-        return id
+    func playbackID(_ id: String) -> String {
+        ClipID(id).playback(hasRightGait: pack.hasRightGait, facingLeft: facingLeft).rawValue
     }
 
     // Game & Fullscreen Avoidance
@@ -581,15 +672,7 @@ final class Companion3D: NSObject, NSApplicationDelegate {
 
     // MARK: - Lifecycle
 
-    @objc private func invalidatePackRequest(_ note: Notification) {
-        packCheck = nil
-        packJob?.cancel()
-        packJob = nil
-    }
-
     func applicationDidFinishLaunching(_ note: Notification) {
-        NotificationCenter.default.addObserver(self, selector: #selector(invalidatePackRequest(_:)),
-            name: NSApplication.willTerminateNotification, object: nil)
         beginLaunching()
     }
 
@@ -623,7 +706,7 @@ final class Companion3D: NSObject, NSApplicationDelegate {
             state.hideReason = "\(reason)生效，已移到安全螢幕休息。暫停互動直到避讓解除。可到設定 → 桌面查看規則"
         }
         var reasons = [String]()
-        if lockClickThrough { reasons.append("手動持續穿透") }
+        if manualPassThrough { reasons.append(launchPassThrough ? "本次啟動穿透" : "手動持續穿透") }
         if temporaryUntil != nil { reasons.append("暫時穿透尚未結束") }
         if ruleQuiet { reasons.append("\(ruleName ?? "此 App") 要求安靜穿透，請切換 App 或修改規則") }
         state.passReason = reasons.joined(separator: "、")
@@ -638,16 +721,22 @@ final class Companion3D: NSObject, NSApplicationDelegate {
     }
 
     @objc func handleRelaunchRecovery() {
-        guard panel != nil else {
-            recoveryPending = true
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { [weak self] in self?.handleRelaunchRecovery() }
             return
         }
-        recoveryPending = false
+        guard startupPhase != .terminating else { return }
         if let modal = NSApp.modalWindow {
+            recoveryPending = false
             NSApp.activate(ignoringOtherApps: true)
             modal.makeKeyAndOrderFront(nil)
             return
         }
+        guard startupPhase != .loading, panel != nil else {
+            recoveryPending = true
+            return
+        }
+        recoveryPending = false
         let state = currentRecoveryState()
         let summary = Safety.recoverySummary(state)
         showHint(summary, glyph: .info, seconds: 5)
@@ -686,7 +775,7 @@ final class Companion3D: NSObject, NSApplicationDelegate {
             return
         }
         if temporaryUntil != nil { endTemporaryPass() }
-        else if lockClickThrough { toggleLockClickThrough() }
+        else if manualPassThrough { toggleLockClickThrough() }
         syncMenu()
     }
 
@@ -775,8 +864,12 @@ final class Companion3D: NSObject, NSApplicationDelegate {
         announcePassThroughChange()
     }
 
-    @objc func endTemporaryPass() {
+    func clearTemporaryPassState() {
         temporaryUntil = nil
+    }
+
+    @objc func endTemporaryPass() {
+        clearTemporaryPassState()
         refreshPointerControls()
         announcePassThroughChange()
     }
@@ -806,7 +899,7 @@ final class Companion3D: NSObject, NSApplicationDelegate {
         }
         input.hiddenByApp = snoozeUntil == nil && foregroundRule == .hide
         input.hiddenByAvoidance = snoozeUntil == nil && (shielded == true || refuge != nil) && foregroundRule != .hide
-        input.passManual = lockClickThrough
+        input.passManual = manualPassThrough
         if let end = temporaryUntil {
             input.passTimed = true
             input.passMinutesLeft = max(1, Int(ceil(end.timeIntervalSince(PetRuntime.now()) / 60)))
@@ -822,7 +915,20 @@ final class Companion3D: NSObject, NSApplicationDelegate {
         return input
     }
 
+    // Synchronous compound commands should publish their settled UI once,
+    // even when nested state helpers ask for intermediate menu refreshes.
+    func withBatchedMenuUpdates(_ changes: () -> Void) {
+        menuUpdateDepth += 1
+        defer {
+            menuUpdateDepth -= 1
+            if menuUpdateDepth == 0 { syncMenu() }
+        }
+        changes()
+    }
+
     func syncMenu() {
+        syncHoverBarState()
+        guard startupPhase != .loading, startupPhase != .terminating, menuUpdateDepth == 0 else { return }
         settingsWindow?.updateLifeNotice()
         settingsWindow?.updatePlacement()
         let summary = Product.statusSummary(currentStatusInput())
@@ -831,7 +937,7 @@ final class Companion3D: NSObject, NSApplicationDelegate {
             if !button.title.isEmpty { button.title = "" }
             if button.imagePosition != .imageOnly { button.imagePosition = .imageOnly }
             let banner = reminderBanner.map { " · " + $0.text } ?? ""
-            let waiting = activeReminder.flatMap { !canPresentReminder && $0.fireAt <= Date() ? " · 有到期提醒等待顯示" : nil } ?? ""
+            let waiting = activeReminder.flatMap { !canPresentReminder && $0.fireAt <= PetRuntime.now() ? " · 有到期提醒等待顯示" : nil } ?? ""
             let reason = !status.interactive ? " · " + Safety.recoverySummary(currentRecoveryState()) + " · 設定 → 桌面" : ""
             let info = summary + " · " + activityName + reason + banner + waiting
             if button.toolTip != info {

@@ -12,16 +12,64 @@ private final class HoYoLABServerBinder: NSObject, NSTextFieldDelegate {
     func applyGuess() {
         guard !userPicked, let uid, let server else { return }
         let role = uid.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        let current = (server.selectedItem?.representedObject as? String) ?? "prod_gf_jp"
-        let suggested = ZZZServer.suggested(uid: role, current: current, userPicked: false)
+        let current = (server.selectedItem?.representedObject as? String) ?? ZZZServer.fallback.rawValue
+        let suggested = ZZZServer.guess(uid: role) ?? ZZZServer.saved(current)
         if let idx = ZZZServer.all.firstIndex(where: { $0.code == suggested }) { server.selectItem(at: idx) }
     }
     func controlTextDidChange(_ obj: Notification) { applyGuess() }
     @objc func serverChanged(_ sender: NSPopUpButton) { userPicked = true }
 }
 
+private enum LinkMode { case new, recover }
+
+private struct LinkInput {
+    let role, server, id, token: String
+    init?(role: String, server: String, id: String, token: String) {
+        let uid = role.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !uid.isEmpty, uid.allSatisfy({ $0.isASCII && $0.isNumber }),
+              let (finalID, secret) = HoYoLABZZZ.credentials(id: id, token: token) else { return nil }
+        self.role = uid; self.server = ZZZServer.saved(server); self.id = finalID; self.token = secret
+    }
+}
+
+private enum LinkMessages {
+    static func error(_ error: Error, recovering: Bool) -> String {
+        switch error {
+        case is CancellationError: return "驗證已取消。請確認連動和離線設定後再試。"
+        case _ where recovering && !(error is ZZZNoteError):
+            return "未能儲存並核對新憑證。原連動資料已保留，請稍後再試。"
+        case PetKeychain.Failure.status(errSecUserCanceled):
+            return "HoYoLAB 驗證成功。已取消儲存，可勾選「僅本次連動」。"
+        case PetKeychain.Failure.status(errSecAuthFailed), PetKeychain.Failure.status(errSecInteractionNotAllowed):
+            return "HoYoLAB 驗證成功。Mac 鑰匙圈未授權，可勾選「僅本次連動」。"
+        case is PetKeychain.Failure:
+            return "HoYoLAB 驗證成功，鑰匙圈未儲存。可勾選「僅本次連動」。"
+        default: return (error as? ZZZNoteError ?? .network).localizedDescription
+        }
+    }
+}
+
+protocol EnergyLinking: AnyObject {
+    var canLink: Bool { get }
+    var canRecover: Bool { get }
+    var role: String { get }
+    var server: String { get }
+    var maskedRole: String { get }
+    func verify(role: String, server: String, id: String, token: String, recovering: Bool,
+                completion: @escaping (Result<ZZZNote, Error>) -> Void) -> () -> Void
+    func recover(role: String, server: String, id: String, token: String, verified: ZZZNote) throws
+    func link(role: String, server: String, id: String, token: String, verified: ZZZNote?, remember: Bool) throws
+}
+extension EnergySession: EnergyLinking {}
+
+private final class LinkController: NSObject {
+    var submit: ((NSButton) -> Void)?
+    @objc func clicked(_ button: NSButton) { submit?(button) }
+}
+
 // Only a saved link should start background sync. Testing or cancelling leaves it untouched.
-func runHoYoLABLinkForm(_ energy: EnergySession, recovering: Bool = false) -> Bool {
+func runHoYoLABLinkForm(_ energy: any EnergyLinking, recovering: Bool = false) -> Bool {
+    let mode: LinkMode = recovering ? .recover : .new
     guard (recovering ? energy.canRecover : energy.canLink) else { return false }
     NSApp.activate(ignoringOtherApps: true)
     let alert = NSAlert()
@@ -88,13 +136,10 @@ func runHoYoLABLinkForm(_ energy: EnergySession, recovering: Bool = false) -> Bo
     server.action = #selector(HoYoLABServerBinder.serverChanged(_:))
     if !recovering { binder.applyGuess() }
 
-    func inputs() -> (String, String, String, String)? {
-        let role = recovering ? energy.role : uid.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !role.isEmpty, role.allSatisfy({ $0.isASCII && $0.isNumber }),
-              let (finalID, token) = HoYoLABZZZ.credentials(id: ltuid.stringValue, token: ltoken.stringValue)
-        else { return nil }
-        let code = ZZZServer.saved((server.selectedItem?.representedObject as? String) ?? "prod_gf_jp")
-        return (role, code, finalID, token)
+    func inputs() -> LinkInput? {
+        let role = mode == .recover ? energy.role : uid.stringValue
+        let code = (server.selectedItem?.representedObject as? String) ?? ZZZServer.fallback.rawValue
+        return LinkInput(role: role, server: code, id: ltuid.stringValue, token: ltoken.stringValue)
     }
 
     var controls: [NSControl] = [ltuid, ltoken, alert.buttons[0], alert.buttons[1]]
@@ -110,20 +155,22 @@ func runHoYoLABLinkForm(_ energy: EnergySession, recovering: Bool = false) -> Bo
         ltuid.stringValue = ""
         ltoken.stringValue = ""
     }
-    while true {
-        let response = alert.runModal()
-        if saved { return true }
-        guard !pending, response == .alertFirstButtonReturn || response == .alertSecondButtonReturn else { return false }
-        guard let (role, code, id, token) = inputs() else {
+    let controller = LinkController()
+    let saveButton = alert.buttons[0], testButton = alert.buttons[1]
+    controller.submit = { [energy] button in
+        guard !pending, !saved else { return }
+        guard let input = inputs() else {
             statusLabel.stringValue = "請檢查數字 UID 和兩個連動欄位，不需輸入密碼。"
             statusLabel.textColor = .systemRed
-            continue
+            return
         }
         pending = true
         controls.forEach { $0.isEnabled = false }
         statusLabel.stringValue = "正在驗證 HoYoLAB…"
         statusLabel.textColor = .secondaryLabelColor
-        cancelVerification = energy.verify(role: role, server: code, id: id, token: token, recovering: recovering) { [weak energy] result in
+        let testingConnection = button === testButton
+        cancelVerification = energy.verify(role: input.role, server: input.server, id: input.id, token: input.token,
+                                           recovering: mode == .recover) { [weak energy] result in
             guard pending, let energy else { return }
             defer {
                 pending = false
@@ -131,33 +178,37 @@ func runHoYoLABLinkForm(_ energy: EnergySession, recovering: Bool = false) -> Bo
             }
             do {
                 let note = try result.get()
-                if response == .alertSecondButtonReturn {
+                if testingConnection {
                     statusLabel.stringValue = "連線成功 · 電量 \(note.current)/\(note.max)（尚未儲存）"
                     statusLabel.textColor = .systemGreen
                     return
                 }
-                if recovering {
-                    try energy.recover(role: role, server: code, id: id, token: token, verified: note)
+                if mode == .recover {
+                    try energy.recover(role: input.role, server: input.server, id: input.id, token: input.token, verified: note)
                 } else {
-                    try energy.link(role: role, server: code, id: id, token: token, verified: note, remember: sessionOnly.state != .on)
+                    try energy.link(role: input.role, server: input.server, id: input.id, token: input.token,
+                                    verified: note, remember: sessionOnly.state != .on)
                 }
                 saved = true
-                if NSApp.modalWindow === alert.window { NSApp.stopModal(withCode: .OK) }
-            } catch {
-                switch error {
-                case _ where recovering && !(error is ZZZNoteError):
-                    statusLabel.stringValue = "未能儲存並核對新憑證。原連動資料已保留，請稍後再試。"
-                case PetKeychain.Failure.status(errSecUserCanceled):
-                    statusLabel.stringValue = "HoYoLAB 驗證成功。已取消儲存，可勾選「僅本次連動」。"
-                case PetKeychain.Failure.status(errSecAuthFailed), PetKeychain.Failure.status(errSecInteractionNotAllowed):
-                    statusLabel.stringValue = "HoYoLAB 驗證成功。Mac 鑰匙圈未授權，可勾選「僅本次連動」。"
-                case is PetKeychain.Failure:
-                    statusLabel.stringValue = "HoYoLAB 驗證成功，鑰匙圈未儲存。可勾選「僅本次連動」。"
-                default:
-                    statusLabel.stringValue = (error as? ZZZNoteError ?? .network).localizedDescription
+                if NSApp.modalWindow === alert.window {
+                    NSApp.stopModal(withCode: .OK)
+                    // Wake the modal loop when verification finished without an input event.
+                    if let event = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [],
+                        timestamp: 0, windowNumber: alert.window.windowNumber, context: nil, subtype: 0, data1: 0, data2: 0) {
+                        NSApp.postEvent(event, atStart: false)
+                    }
                 }
+            } catch {
+                statusLabel.stringValue = LinkMessages.error(error, recovering: mode == .recover)
                 statusLabel.textColor = .systemRed
             }
         }
     }
+    for button in [saveButton, testButton] {
+        button.target = controller
+        button.action = #selector(LinkController.clicked(_:))
+    }
+    _ = alert.runModal()
+    withExtendedLifetime(controller) {}
+    return saved
 }

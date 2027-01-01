@@ -25,7 +25,7 @@ extension Pet3DView {
     override func isAccessibilityEnabled() -> Bool { companion?.canOpenPetMenu == true }
     override func accessibilityPerformShowMenu() -> Bool {
         guard let companion, companion.canOpenPetMenu else { return false }
-        companion.openPetMenu()
+        companion.openPetMenu(event: nil, anchor: nil)
         return true
     }
     override func accessibilityPerformPress() -> Bool { accessibilityPerformShowMenu() }
@@ -37,19 +37,19 @@ extension Pet3DView {
                                        owner:self, userInfo:nil))
     }
     override func mouseMoved(with event: NSEvent) {
-        companion?.updateHit(at: screenPoint(event))
+        companion?.updateHit(at: screenPoint(event), buttons: nil)
     }
 
     override func mouseDown(with event: NSEvent) {
         let point = screenPoint(event)
         guard let companion, companion.acceptsPointer(at: point) else { return }
-        if event.modifierFlags.contains(.control) { companion.openPetMenu(event: event) }
+        if event.modifierFlags.contains(.control) { companion.openPetMenu(event: event, anchor: nil) }
         else { companion.grab(point, clicks:event.clickCount) }
     }
     override func mouseDragged(with event: NSEvent) { companion?.drag(screenPoint(event)) }
     override func mouseUp(with event: NSEvent) { companion?.release(clicks: event.clickCount, at: screenPoint(event)) }
     override func rightMouseDown(with event: NSEvent) {
         guard let companion, companion.acceptsPointer(at: screenPoint(event)) else { return }
-        companion.openPetMenu(event: event)
+        companion.openPetMenu(event: event, anchor: nil)
     }
 }

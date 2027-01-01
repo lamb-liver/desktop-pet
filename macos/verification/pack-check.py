@@ -21,6 +21,7 @@ def run(folder, valid=True, specs=29, reason=None):
                             encoding='utf-8', capture_output=True, timeout=30)
     output = f'rc={result.returncode}\nstdout={result.stdout}\nstderr={result.stderr}'
     message = output.replace(str(folder), '<pack>')
+    assert 'PASS isolated self-test preferences and support root' in result.stdout, message
     if valid:
         assert result.returncode == 0 and f'specs={specs},' in result.stdout and '完整播放' in result.stdout, message
     else:

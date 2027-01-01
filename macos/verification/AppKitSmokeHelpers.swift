@@ -17,13 +17,6 @@ extension Companion3D {
 }
 
 extension NSView {
-    func descendants<T: NSView>(of type: T.Type) -> [T] {
-        var result = [T]()
-        if let view = self as? T { result.append(view) }
-        for child in subviews { result += child.descendants(of: type) }
-        return result
-    }
-
     func button(titled title: String) -> NSButton? {
         descendants(of: NSButton.self).first { $0.title == title }
     }
@@ -54,30 +47,6 @@ extension NSTabView {
         selectTabViewItem(item)
         return page(labeled: label)
     }
-}
-
-func withModalPoll<Result>(interval: TimeInterval = 0.05, timeout: TimeInterval = 8,
-                           handler: @escaping (Timer) -> Void, run: () -> Result) -> Result {
-    let deadline = Date(timeIntervalSinceNow: timeout)
-    let timer = Timer(timeInterval: interval, repeats: true) { timer in
-        check(Date() < deadline, "modal poll timed out")
-        handler(timer)
-    }
-    RunLoop.main.add(timer, forMode: .modalPanel)
-    defer { timer.invalidate() }
-    return run()
-}
-
-func withIsolatedDefaults(_ body: (UserDefaults) throws -> Void) rethrows {
-    let domain = "local.dereqina.test." + UUID().uuidString
-    guard let isolated = UserDefaults(suiteName: domain) else { fatalError("Missing test defaults") }
-    let previous = PetRuntime.defaults
-    PetRuntime.defaults = isolated
-    defer {
-        PetRuntime.defaults = previous
-        isolated.removePersistentDomain(forName: domain)
-    }
-    try body(isolated)
 }
 
 // Use private pasteboards and AppKit destination dispatch without touching Finder or the real clipboard.

@@ -18,6 +18,7 @@ func verifySillChanges(_ width: Int) {
     let anchor = CGPoint(x: box.minX+116, y: box.maxY)
     mockWindows = [(140, box)]
     check(p.tryPerch(at: anchor), "initial wide seat")
+    check(abs(p.perch.nextSeattilt - p.stableSince - 16) < 0.01, "seat tilt uses shared start time")
     tick(85)
     // A press can arrive between the previous opaque hit and the next display tick.
     let head = point(0.4,0.68)
@@ -74,7 +75,8 @@ func verifySillChanges(_ width: Int) {
     let tiny = CGRect(x: narrow.minX, y: narrow.minY, width: 130, height: narrow.height)
     mockWindows = [(140, tiny)]
     _ = p.trackSeat(now: start+1)
-    check(p.invalidSeatSince != nil && p.state == .perched, "too narrow begins grace period")
+    check(p.invalidSeatSince != nil && p.state == .perched && p.nextSeatProbe > start + 1,
+          "too narrow begins grace period without immediate rescan")
     mockWindows = [(140, box)]
     _ = p.trackSeat(now: start+1.1)
     check(p.invalidSeatSince == nil && abs(p.sitPoint.x-anchor.x) < 0.01, "recover original fraction after resize")
@@ -216,7 +218,8 @@ func verifyGazeGripAndSocialBond() {
     p.resetBond()
     for value in [0,3,8] {
         resetPose()
-        p.social.contacts=value
+        prefs.set(value, forKey: SocialState.key)
+        p.social = SocialState(defaults: prefs)
         p.social.away=44.91
         tick(5)
         check(p.activeClipID=="look" && p.social.stage==1,"wait")
@@ -340,6 +343,21 @@ func clickPet(_ x:Double,_ y:Double, times:Int=1) {
     p.grab(hand); p.release(clicks:times,at:hand)
 }
 
+// Move pointer samples and animation ticks forward on the same timeline.
+func withAdvancingTickClock(_ body: ((Int) -> Void) -> Void) {
+    defer { p.cursorSampler.reset(to: mockCursor, at: p.previousTime) }
+    withVirtualClock { clock in
+        p.previousTime = clock.now
+        p.cursorSampler.reset(to: mockCursor, at: clock.now)
+        body { count in
+            for _ in 0..<count {
+                clock.advance(1.0 / 30)
+                p.tick()
+            }
+        }
+    }
+}
+
 func verifyTouchZonesAndPhysics() {
     // Seated reactions must not break support or rewind on repeated clicks.
     withVirtualClock { clock in
@@ -405,35 +423,43 @@ func verifyTouchZonesAndPhysics() {
     }
     print("PASS lateral inertia, heave, return to neutral")
     resetPose()
-    p.setMode(.free)
-    p.nextLifeAt = .infinity; p.nextVisitAt = .infinity
-    p.stateTimeLeft=60
-    p.curiosity=Curiosity()
-    mockCursor=point(2.65,0.55)
-    tick(32)
-    check(p.state == .idle,"stationary at launch")
-    mockCursor.x+=14
-    tick(12)
-    check(p.state == .idle,"no immediate pursuit")
-    tick(20)
-    if p.state != .startWalk {print("approach diagnostic",p.state,p.curiosity,p.panel.frame,area,mockCursor,PetRuntime.cursor(),p.social,p.mode,p.exploreEnabled,p.effectiveLowPower)}
-    check(p.state == .startWalk,"approach")
-    tick(150)
-    check(p.state == .idle && mockCursor.x-p.panel.frame.midX>0.78*p.panel.frame.width && p.stateTimeLeft>0,"arrival gap and attention")
-    mockCursor.x+=190; tick(28)
-    check(p.state == .idle,"cooldown")
-    resetPose()
-    p.curiosity=Curiosity()
-    p.stateTimeLeft=60
-    p.nextLifeAt = .infinity; p.nextVisitAt = .infinity
-    tick(2)
-    mockCursor=point(2.65,0.55);tick(30)
-    check(p.state == .idle,"fast pointer jump is not an invitation")
-    mockCursor.x+=10; tick(30)
-    check(p.state == .startWalk,"approach to interrupt")
-    mockCursor=point(-2,0.55);tick()
-    check(p.state == .stopWalk,"withdraw pointer")
-    print("PASS intentional approach, pause, cooldown, abandon")
+    withAdvancingTickClock { advance in
+        p.setMode(.free)
+        p.nextLifeAt = .infinity; p.nextVisitAt = .infinity
+        p.stateTimeLeft=60
+        p.curiosity=Curiosity()
+        mockCursor=point(2.65,0.55)
+        advance(32)
+        check(p.state == .idle,"stationary at launch")
+        mockCursor.x+=13 // 390 pt/s at 30 Hz, below the 420 pt/s boundary
+        advance(12)
+        check(p.state == .idle,"no immediate pursuit")
+        advance(20)
+        if p.state != .startWalk {print("approach diagnostic",p.state,p.curiosity,p.panel.frame,area,mockCursor,PetRuntime.cursor(),p.social,p.mode,p.exploreEnabled,p.effectiveLowPower)}
+        check(p.state == .startWalk,"approach")
+        advance(150)
+        check(p.state == .idle && mockCursor.x-p.panel.frame.midX>0.78*p.panel.frame.width && p.stateTimeLeft>0,"arrival gap and attention")
+        mockCursor.x+=190; advance(28)
+        check(p.state == .idle,"cooldown")
+        p.move(to:display,fraction:0.5)
+        p.requestWidth(144)
+        p.nextLifeAt = .infinity; p.nextVisitAt = .infinity
+        mockCursor = CGPoint(x:-9000,y:-9000)
+        mockWindows = []
+        p.social.rest()
+        advance(9)
+        p.curiosity=Curiosity()
+        p.stateTimeLeft=60
+        p.nextLifeAt = .infinity; p.nextVisitAt = .infinity
+        advance(2)
+        mockCursor=point(2.65,0.55);advance(30)
+        check(p.state == .idle,"fast pointer jump is not an invitation")
+        mockCursor.x+=10; advance(30)
+        check(p.state == .startWalk,"approach to interrupt")
+        mockCursor=point(-2,0.55);advance(1)
+        check(p.state == .stopWalk,"withdraw pointer")
+        print("PASS intentional approach, pause, cooldown, abandon")
+    }
 }
 
 func verifyReducedMotionAndDropPlans() {
@@ -636,7 +662,36 @@ func verifyPackQueueReset() throws {
     settleDoubleClick(grace: 0.05)
     tick(12)
     check(p.state == .idle && p.queuedAction == nil && p.view.sample?.clip.spec.id == "idle", "no tap replay after restore")
-    print("PASS pack reload clears queued gesture, menu and pending single-click timer")
+    resetPose()
+    let grab = point(0.5,0.55)
+    p.grab(grab)
+    p.drag(CGPoint(x:grab.x+40,y:grab.y+160))
+    check(p.dragged && p.held != nil, "active drag before reloading")
+    p.view.releasePose = ReleasePoseOffset([0.04,0,0,0,0,0,0,0])!
+    p.view.releaseStrength = 0.7
+    p.view.dragTiltDeg = 2
+    mockCursor = CGPoint(x:-9000,y:-9000)
+    p.installPack(loaded,persist:false)
+    check(p.held == nil && !p.dragged && p.view.dragTiltDeg == 0 &&
+          p.view.releasePose == nil && p.view.releaseStrength == 0,
+          "pack reload clears active drag and stale release pose state")
+    check(p.panel.ignoresMouseEvents == (!p.status.interactive || p.passThrough || !p.acceptsPointer(at:mockCursor)),
+          "pack reload uses new hit state at transparent pointer")
+    let box = p.panel.frame
+    var opaque: CGPoint?
+    outer: for y in stride(from:box.minY, to:box.maxY, by:2) {
+        for x in stride(from:box.minX, to:box.maxX, by:2) {
+            let point = CGPoint(x:x,y:y)
+            if p.acceptsPointer(at:point) { opaque = point; break outer }
+        }
+    }
+    guard let opaque else { check(false, "new pack has opaque pointer target"); return }
+    mockCursor = opaque
+    p.installPack(original,persist:false)
+    check(p.panel.ignoresMouseEvents == (!p.status.interactive || p.passThrough || !p.acceptsPointer(at:mockCursor)),
+          "restored pack refreshes hit state at opaque pointer")
+    resetPose()
+    print("PASS pack reload clears queued gesture, menu, pending single-click timer and stale release/drag state")
 }
 
 func verifyModeBoundaries() {
@@ -644,12 +699,14 @@ func verifyModeBoundaries() {
     resetPose()
     p.facingLeft = false
     let origin = p.position
-    p.curiosity = Curiosity()
-    mockCursor = point(2.65,0.55)
-    tick(32)
-    mockCursor.x += 14
-    tick(40)
-    check(p.state == .idle && p.position == origin, "stay mode never approaches the cursor")
+    withAdvancingTickClock { advance in
+        p.curiosity = Curiosity()
+        mockCursor = point(2.65,0.55)
+        advance(32)
+        mockCursor.x += 13
+        advance(40)
+        check(p.state == .idle && p.position == origin, "stay mode never approaches the cursor")
+    }
     p.nextLifeAt = 0
     mockCursor = CGPoint(x:-9000,y:-9000)
     tick(2)

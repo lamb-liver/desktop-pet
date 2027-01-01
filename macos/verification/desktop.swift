@@ -324,7 +324,7 @@ private struct DesktopTestHarness {
         try requireDesktop(p.state == .walk, "actual walk phase")
         p.move(to:display,fraction:0.5)
         p.setMode(.stay)
-        p.reminders = [LocalReminder(kind:.rest,fireAt:Date(timeIntervalSinceNow:-1))]
+        p.reminders = [LocalReminder(kind:.rest,fireAt:PetRuntime.now() - 1)]
         p.checkReminders(now:PetRuntime.uptime())
         try requireDesktop(p.activeReminder == nil && p.reminderInspectLine() != nil, "reminder delivered")
         for _ in 0..<30 { tick(); try typeOne() }

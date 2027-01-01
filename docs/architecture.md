@@ -60,19 +60,26 @@
 | --- | --- |
 | `macos/src/Rules.swift` | 與 `rules.hpp` 對齊的純規則 |
 | `macos/src/pet-main.swift` | `Companion3D` 儲存狀態、AppKit delegate 與恢復入口 |
-| `macos/src/CompanionStartup.swift`、`CompanionPreferences.swift` | 啟動順序與既有偏好載入 |
-| `macos/src/CompanionPack.swift` | 角色選擇、驗證與安裝套用 |
-| `macos/src/CompanionSimulation.swift` | tick、播放、狀態機 |
+| `macos/src/CompanionStartup.swift`、`CompanionPreferences.swift` | 啟動旗標、載入／就緒／終止生命週期、主執行緒通知與既有偏好 |
+| `macos/src/CompanionPack.swift` | 角色選擇、背景驗證結果、主執行緒安裝套用與過期任務隔離 |
+| `macos/src/CompanionSimulation.swift` | tick 編排、輸入與播放、執行行為意圖 |
+| `macos/src/CompanionSimulationCore.swift` | 輸入快照、邏輯／素材 ClipID、狀態與移動資料、純轉場計畫、動畫取樣與呈現 |
+| `macos/src/DesktopMotion.swift` | 位移、風向反應、落地／跳躍與社交值型別 |
 | `macos/src/CompanionGrab.swift` | 抓放、摸頭、步態 |
 | `macos/src/CompanionChrome.swift` | 懸停列、氣泡、狀態列圖示 |
 | `macos/src/CompanionReminders.swift` | 本機提醒 |
 | `macos/src/CompanionEnergyLink.swift` | HoYoLAB 排程 |
 | `macos/src/CompanionCommands.swift` | 選單命令、計時器、寬度 |
-| `macos/src/CompanionActivity.swift` | 前景規則與避讓 |
-| `macos/src/PetPack.swift`、`FrameStore.swift` | 影格包 |
+| `macos/src/CompanionActivity.swift` | 前景規則與避讓套用 |
+| `macos/src/DesktopMonitor.swift`、`DisplayRouting.swift` | 掃描代際、App 分類快取、螢幕幾何與保護決策 |
+| `macos/src/PetPack.swift` | 角色包、素材解碼與衍生片段 |
+| `macos/src/FrameStore.swift`、`FrameCache.swift`、`BlendCache.swift`、`FrameImageCache.swift`、`FrameDecoder.swift`、`AlphaTrim.swift`、`FrameFilter.swift` | 獨立影格／淡化端點／篩選像素預算，完整鍵值與像素格式 |
+| `macos/src/MotionMath.swift`、`Locomotion.swift`、`PoseEffects.swift`、`SpriteTransform.swift`、`Behavior.swift`、`Attention.swift` | 純動作數學、位移、擺動交接、繪製與命中變換、自發行為規則與注意力；與 C++ 共用動作測試向量 |
 | `macos/src/PetIcons.swift` | 向量圖示 |
-| `macos/src/PetChrome.swift` | 懸停列與提示膠囊 |
-| `macos/src/Pet3DView.swift` | 角色繪製 |
+| `macos/src/PetChromePanel.swift`、`PetHoverBarView.swift`、`PetHintView.swift`、`WidthControl.swift` | 視窗、工具列、提示膠囊與尺寸控制；狀態下傳、事件上送 |
+| `macos/src/LocalReminder.swift`、`ReminderStore.swift`、`ReminderPresenter.swift`、`ManualEnergyInput.swift` | 提醒資料、舊版鏡像與不可讀備份、呈現和手動輸入 |
+| `macos/src/EnergySession.swift`、`HoYoLAB.swift`、`HoYoLABLinkForm.swift` | 帳號與同步協調、獨立憑證／快取／通知／文案、可注入請求、單次 modal |
+| `macos/src/Pet3DView.swift`、`OverlayRenderer.swift` | 角色 RenderState、畫面批次更新、獨立陰影／表情／導引線繪製 |
 | `macos/src/Pet3DViewInput.swift` | 滑鼠、鍵盤、輔助使用 |
 
 ### 平台殼

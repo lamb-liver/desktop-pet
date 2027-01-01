@@ -1,5 +1,8 @@
 let p = companion
-guard let display = NSScreen.screens.last else { print("FAIL no display available"); exit(1) }
+let display: NSScreen = {
+    guard let screen = NSScreen.screens.last else { print("FAIL no display available"); exit(1) }
+    return screen
+}()
 let area = display.visibleFrame
 p.pack = try PetPack(rootURL:URL(fileURLWithPath:CommandLine.arguments[1]))
 func panel(_ size:NSSize) -> NSPanel {

@@ -14,12 +14,24 @@ extension Companion3D {
         queuedAction = nil
         let now = PetRuntime.uptime()
         interaction.finish(at:now)
-        if held != nil {
-            held = nil
-            grabSpeech.end()
-            if sway.grip != nil { sway = DragSway() }
-            view.dragTiltDeg = 0
-            if dragged { dragged = false; dropToFloor(now:now) }
+        cancelGrab(dropIfDragged: true, now: now)
+    }
+
+    // Interrupted grabs share the same state cleanup. Ordinary mouse-up keeps
+    // its separate release impulse and calibrated pose bridge.
+    func cancelGrab(dropIfDragged: Bool = false, cause: DropCause = .interrupted,
+                    now: Double = PetRuntime.uptime()) {
+        guard held != nil || dragged else { return }
+        let wasDragged = dragged
+        held = nil
+        dragged = false
+        grabSpeech.end()
+        heldBlendStart = nil
+        sway = DragSway()
+        view.dragTiltDeg = 0
+        clearPreview()
+        if dropIfDragged && wasDragged && panel != nil && pack != nil {
+            dropToFloor(now: now, cause: cause)
         }
     }
 
@@ -119,33 +131,7 @@ extension Companion3D {
                 _ = handleStroke(at:point, now:PetRuntime.uptime())
                 return
             }
-            cancelTap()
-            tapRepeat.reset()
-            interaction.interrupt()
-            grabSpeech.begin(PetRuntime.uptime())
-            grabSpeech.noteLift(speak("lift"))
-            // Abandon support and landing physics without changing the visible grab pose.
-            drop = nil
-            hop = nil
-            releaseBridge = nil
-            releaseBridgeClip = nil
-            squash = LandingSquash()
-            view.squashX = 1
-            view.squashY = 1
-            view.endBlend()
-            if state == .rising || inDescent || state == .perched || state == .sitDown {
-                state = .idle
-                activeClipID = "idle"
-                clipTime = 0
-                phaseOffset = 0
-            }
-            pack.prefetch("rise")
-            if pack.hasDragWind && canRespond && !effectiveLowPower {pack.prefetch("wind")}
-            let fromSeat = seat != nil || ["perch","swing","seatpat","seattilt","sit"].contains(view.sample?.clip.spec.id ?? "")
-            // A seated pose cannot stay in the air. Start the held pose at once.
-            if pack.externalGrab || sway.grip != nil { sway = DragSway() }
-            lastGrabUpdate = PetRuntime.uptime()
-            liftTime = lastGrabUpdate - (fromSeat ? Rules.heldPoseDelay : 0)
+            beginDrag()
         }
         let now = PetRuntime.uptime()
         lastPointer = point
@@ -155,6 +141,51 @@ extension Companion3D {
         dragged = true; visit = nil; seat = nil; queuedAction = nil; invalidSeatSince = nil
         approaching=nil
         if leftSeat { syncMenu() }
+        offset = transferDragIfNeeded(to: point, offset: offset, now: now)
+        guard let rect = screen?.visibleFrame else { return }
+        let sz = panelSize
+        position = CGPoint(
+            x: min(max(rect.minX, rect.maxX - sz.width), max(rect.minX, point.x - offset.x)),
+            y: min(max(rect.minY, rect.maxY - sz.height), max(rect.minY, point.y - offset.y))
+        )
+        if panel.frame.size != sz { panel.setFrame(NSRect(origin: alignedPanelOrigin, size: sz), display: true) }
+        else { syncPanelOrigin() }
+        updateHeldPose(now:now)
+    }
+
+    private func beginDrag() {
+        cancelTap()
+        tapRepeat.reset()
+        interaction.interrupt()
+        grabSpeech.begin(PetRuntime.uptime())
+        grabSpeech.noteLift(speak("lift"))
+        // Abandon support and landing physics without changing the visible grab pose.
+        drop = nil
+        hop = nil
+        releaseBridge = nil
+        releaseBridgeClip = nil
+        squash = LandingSquash()
+        view.squashX = 1
+        view.squashY = 1
+        view.endBlend()
+        if state == .rising || inDescent || state == .perched || state == .sitDown {
+            // Drag reset changes the state/clip atomically, but must not
+            // replace the dominant visible pose with an idle image.
+            commitActivity(.idle, clip: .init("idle"))
+            clipTime = 0
+            phaseOffset = 0
+        }
+        pack.prefetch("rise")
+        if pack.hasDragWind && canRespond && !effectiveLowPower {pack.prefetch("wind")}
+        let fromSeat = seat != nil || CompanionSchedule.isSeatedClip(view.sample?.clip.spec.id ?? "")
+        // A seated pose cannot stay in the air. Start the held pose at once.
+        if pack.externalGrab || sway.grip != nil { sway = DragSway() }
+        lastGrabUpdate = PetRuntime.uptime()
+        liftTime = lastGrabUpdate - (fromSeat ? Rules.heldPoseDelay : 0)
+    }
+
+    private func transferDragIfNeeded(to point: CGPoint, offset: CGPoint, now: Double) -> CGPoint {
+        var offset = offset
         if let next = PetRuntime.screens().first(where: { $0.frame.contains(point) }), allowed(next), screen != next {
             followDisplay(next)
             dragMotion.begin(point,at:now)
@@ -168,19 +199,20 @@ extension Companion3D {
             offset = CGPoint(x: scaled.x, y: scaled.y)
             held = offset
         }
-        guard let rect = screen?.visibleFrame else { return }
-        let sz = panelSize
-        position = CGPoint(
-            x: min(max(rect.minX, rect.maxX - sz.width), max(rect.minX, point.x - offset.x)),
-            y: min(max(rect.minY, rect.maxY - sz.height), max(rect.minY, point.y - offset.y))
-        )
-        let origin = screen.map { alignedOrigin(position,on:$0) } ?? position
-        if panel.frame.size != sz { panel.setFrame(NSRect(origin:origin,size:sz),display:true) }
-        else { panel.setFrameOrigin(origin) }
-        updateHeldPose(now:now)
+        return offset
+    }
+
+    private var alignedPanelOrigin: CGPoint {
+        screen.map { alignedOrigin(position, on: $0) } ?? position
+    }
+
+    func syncPanelOrigin() {
+        panel?.setFrameOrigin(alignedPanelOrigin)
     }
 
     func updateHeldPose(now: Double) {
+        view.beginRenderUpdates()
+        defer { refreshRenderContext(); view.endRenderUpdates() }
         updatePreview(now: now, pointer: lastPointer)
         speakHeld(now: now)
         if reduceMotionEnabled {
@@ -194,17 +226,29 @@ extension Companion3D {
         let t = now-liftTime-Rules.heldPoseDelay
         let v=dragMotion.velocity(at:now)
         let windSpec = pack.clipSpec("wind")
+        let modern = pack.usesPoseGaitClock
+        let level = resolveHeldLevel(velocity: v, windSpec: windSpec, modern: modern, now: now)
+        applyHeldClipAndBlend(t: t, level: level, windSpec: windSpec, modern: modern, now: now)
+        advanceDragSway(vx: v.dx, now: now)
+        _ = inactivity.observe(now: now, userMoved: true)
+        life.noteInteraction()
+    }
+
+    private func resolveHeldLevel(velocity v: CGVector, windSpec: PackClipSpec?, modern: Bool, now: Double) -> Int? {
         let rawLevel = effectiveLowPower || windSpec == nil ? nil :
-            motionResponse.sample(v,time:now,scale:bodyScale).map { windSpec?.windGroupCount == 1 ? 0 : $0 }
+            motionResponse.sampleDirection(v,time:now,scale:bodyScale).flatMap(WindFrameGroup.index).map { windSpec?.windGroupCount == 1 ? 0 : $0 }
         // Do not change the legacy unscaled replay. Every modern role shares the
         // same stable variant selection, while sway still uses raw input.
-        let modern = pack.usesPoseGaitClock
         let level: Int?
         if effectiveLowPower { heldVariantClock=HeldVariantClock(); level=nil }
         else {
             let ready = view.prevImage == nil || heldBlendStart.map { now-$0 >= heldBlendDuration-1e-8 } != false
             level = modern ? heldVariantClock.select(rawLevel,at:now,ready:ready) : rawLevel
         }
+        return level
+    }
+
+    private func applyHeldClipAndBlend(t: Double, level: Int?, windSpec: PackClipSpec?, modern: Bool, now: Double) {
         if t >= 0 && canRespond && pack.hasHeldClips {
             let wind = level != nil && windSpec != nil
             let name = wind ? "wind" : (pack.hasClip("wriggle") ? "wriggle" : "idle")
@@ -216,7 +260,7 @@ extension Companion3D {
                 let old = view.sample
                 let switching = old?.clip.spec.id != name &&
                     (!CompanionSchedule.isHeldClip(old?.clip.spec.id ?? "") || name == "idle")
-                let fromSeat = switching && ["perch","swing","seatpat","seattilt","sit"].contains(old?.clip.spec.id ?? "")
+                let fromSeat = switching && CompanionSchedule.isSeatedClip(old?.clip.spec.id ?? "")
                 let variant = (pack.externalGrab || modern) && old.map {
                     CompanionSchedule.heldVariantChanged($0.clip.spec.id, $0.index, name, index,
                         windPeriod: windSpec?.windPeriod ?? 1)
@@ -228,9 +272,7 @@ extension Companion3D {
                     } else {
                         let outgoing = variant && view.blend < 0.5 &&
                             CompanionSchedule.isHeldClip(view.previousSample?.clip.spec.id ?? "") ? view.previousSample : old
-                        view.previousSample = outgoing
-                        view.prevImage = outgoing.map { $0.clip.images[$0.index] }
-                        view.prevFlipX = outgoing?.flipped ?? false
+                        view.setPreviousSample(outgoing)
                         if pack.externalGrab || modern {
                             heldBlendStart = now
                             if variant, let outgoing {
@@ -253,14 +295,16 @@ extension Companion3D {
                 if pack.externalGrab || modern {
                     if let start = heldBlendStart, view.prevImage != nil {
                         let u = max(0,min(1,(now-start)/heldBlendDuration))
-                        if u < 1 { view.crossfadeAlpha = CGFloat(u*u*(3-2*u)) }
+                        if u < 1 { view.crossfadeAlpha = CGFloat(MotionEasing.smoothstep(u)) }
                         else { heldBlendStart = nil; view.endBlend() }
                     } else { view.endBlend() }
                 } else if view.prevImage != nil && t < 0.12 { view.crossfadeAlpha = CGFloat(t/0.12) }
                 else { view.endBlend() }
             }
         }
-        let speed = v.dx
+    }
+
+    private func advanceDragSway(vx speed: CGFloat, now: Double) {
         let clearance = screen.map { position.y - floorOrigin(in:$0.visibleFrame) } ?? 0
         let freedom = min(1,max(0,clearance/32))
         // Pointer events and timer ticks both call this method. Integrate elapsed time once.
@@ -271,8 +315,6 @@ extension Companion3D {
         }
         sway.advance(vx: Double(speed), dt: dt, held: true, freedom: perch.preview == nil ? Double(freedom) : 0)
         view.dragTiltDeg = CGFloat(sway.angle)
-        _ = inactivity.observe(now: now, userMoved: true)
-        life.noteInteraction()
     }
 
     func release(clicks: Int, at point: CGPoint) {
@@ -298,7 +340,7 @@ extension Companion3D {
             if let event = grabSpeech.releaseEvent(perched: false, now: now) { speak(event) }
             grabSpeech.end()
             let impulse = dragMotion.release(at:now)
-            dropToFloor(now:now,cause:.release,downward:impulse.dy,horizontal:impulse.dx)
+            dropToFloor(now:now,cause:.release,downward:impulse.downward,horizontal:impulse.horizontal)
             saveRecent(at:drop.map { $0.horizontal(at:$0.contactTime) })
             return
         }
@@ -346,15 +388,14 @@ extension Companion3D {
             syncMenu()
             return
         }
-        var start = 31.0
+        var start = RiseReference.standing
         if let sample {
             let progress = Double(sample.index)/Double(max(1,sample.clip.spec.frames-1))
-            switch sample.clip.spec.id {
-            case "perch","swing","seatpat","seattilt": start = 0
-            case "rise": start = progress*35
-            case "sit": start = (1-progress)*35
-            default: break
-            }
+            let id = sample.clip.spec.id
+            // Sit has its own reversed progress; the seated loop clips start at zero.
+            if id == "sit" { start = (1-progress)*RiseReference.last }
+            else if id == "rise" { start = progress*RiseReference.last }
+            else if CompanionSchedule.isSeatedClip(id) { start = 0 }
         }
         let plan = DropPlan(cause:cause,height:height,scale:Double(bodyScale),
                             downward:downward,start:start,x:position.x,horizontal:horizontal,
@@ -368,7 +409,7 @@ extension Companion3D {
         enterState(.falling,clip:valid ? "rise" : "idle",now:now,
                    firstFrame:valid ? plan.index(at:0,frames:rise.spec.frames) : 0)
         crossfadeDuration = min(0.085,crossfadeDuration)
-        previousTime = PetRuntime.uptime()
+        previousTime = now
         syncMenu()
     }
 
@@ -377,9 +418,9 @@ extension Companion3D {
         if state == .falling {
             position.x = plan.horizontal(at:clipTime)
             position.y = floorOrigin(in:area) + plan.remaining(at:clipTime)
-            panel.setFrameOrigin(screen.map { alignedOrigin(position,on:$0) } ?? position)
+            syncPanelOrigin()
             if clipTime >= plan.contactTime {
-                state = .landing
+                rephaseActivity(.landing)
                 let curve = Polish.landingCurve(height: Double(plan.height), impactSpeed: plan.topSpeed, scale: Double(bodyScale))
                 squash.impact(fallSpeed: plan.topSpeed * max(0.15, curve.impact), scale: Double(bodyScale))
                 view.endBlend()
@@ -391,7 +432,7 @@ extension Companion3D {
 
     func finishLanding(in area: CGRect, now: Double, keepY: Bool = false) {
         if !keepY { position.y = floorOrigin(in:area) }
-        panel.setFrameOrigin(screen.map { alignedOrigin(position,on:$0) } ?? position)
+        syncPanelOrigin()
         velocity = .zero
         drop = nil
         let pending = queuedAction
@@ -483,7 +524,7 @@ extension Companion3D {
     }
 
     static func gaitTravel(_ clip: String, _ frame: Double) -> Double {
-        let v = 0.19
+        let v = CompanionSchedule.gaitBaseVelocity
         if clip == "start" {
             let t = max(0, frame - 14)
             return v * (t <= 16 ? t * t / 32 : t - 8)
@@ -504,14 +545,14 @@ extension Companion3D {
         let d = Self.gaitTravel(clip, f) - Self.gaitTravel(clip, gaitClipTime)
         gaitClipTime = f
         guard d > 0 else { return }
-        let ptPerUnit = strideSpeed / (0.19 * 30.0) * CGFloat(gaitDurationScale(clip,spec:spec))
+        let ptPerUnit = strideSpeed / (CompanionSchedule.gaitBaseVelocity * 30.0) * CGFloat(gaitDurationScale(clip,spec:spec))
         var dx = CGFloat(d) * ptPerUnit * (facingLeft ? -1 : 1)
         if let goal = walkGoal {
             let remaining = goal-position.x
             dx = dx < 0 ? max(dx,min(0,remaining)) : min(dx,max(0,remaining))
         }
         position.x = min(max(rect.minX, rect.maxX - panel.frame.width), max(rect.minX, position.x + dx))
-        panel.setFrameOrigin(screen.map { alignedOrigin(position, on: $0) } ?? position)
+        syncPanelOrigin()
     }
 
 }

@@ -113,7 +113,7 @@ struct DragSway {
     double cap = 11.0;
     std::optional<Pt> grip;
     double previousVX = 0;
-    // Mirror Motion.swift. Keep the rotation center until release has settled.
+    // Mirror macOS PoseEffects.swift. Keep the rotation center until release has settled.
     void suspended(double vx, double dt, bool held, double freedom) {
         if (dt <= 0) return;
         double speed = held ? clampd(vx, -1100, 1100) : 0;
@@ -126,10 +126,12 @@ struct DragSway {
         angle = target + (offset + b * t) * decay;
         spring.v = (spring.v - omega * b * t) * decay;
         if (std::abs(angle) > 7) { angle = angle < 0 ? -7 : 7; spring.v = 0; }
+        spring.x = angle; // Keep the spring model seeded if the grip is removed.
         if (!held && std::abs(angle) < 0.05 && std::abs(spring.v) < 0.5) *this = DragSway{};
     }
     void advance(double vx, double dt, bool held, double freedom) {
         if (grip) { suspended(vx, dt, held, freedom); return; }
+        previousVX = 0;
         double target = 0;
         if (held) target = clampd(-vx * 0.014, -cap, cap) * clampd(freedom, 0, 1);
         spring.advance(target, held ? 11.0 : 9.0, held ? 1.35 : 1.55, dt);
@@ -254,14 +256,27 @@ struct BehaviorScheduler {
             std::string fallback = last == "tuck" ? "look" : "tuck";
             if (fallback == last || fallback == prev || fallback == older)
                 fallback = last == "look" ? "stretch" : "look";
-            if (available && !available(fallback)) fallback = "look";
+            auto enabled = [&](const std::string& clip) {
+                if (clip == "stretch" && !stretch) return false;
+                if ((clip == "nuzzle" || clip == "greeting") && (!poses || contacts < 3)) return false;
+                if (clip == "tilt" && !tilt) return false;
+                if (clip == "twirl" && !twirl) return false;
+                return !available || available(clip);
+            };
+            if (!enabled(fallback)) {
+                std::vector<std::string> choices = {"look", "tuck"};
+                choices.insert(choices.end(), pool.begin(), pool.end());
+                auto found = std::find_if(choices.begin(), choices.end(), enabled);
+                if (found == choices.end()) return "idle";
+                fallback = *found;
+            }
             remember(fallback);
             return fallback;
         }
         double t = clampd(rnd01, 0, 0.999999) * sum;
         std::string chosen = "look";
         for (size_t i = 0; i < pool.size(); i++) {
-            if (available && !available(pool[i])) continue;
+            if (weights[i] <= 0) continue;
             t -= weights[i];
             if (t <= 0) { chosen = pool[i]; break; }
         }

@@ -19,7 +19,11 @@ extension Companion3D {
     }
 
     func updateEnergySchedule() {
-        guard energy.linked, !testing else { return }
+        guard !testing else { return }
+        guard energy.linked else {
+            stopEnergyTimer()
+            return
+        }
         let wasFetching = energy.fetching
         energy.setHidden(shielded != false || refuge != nil || snoozeUntil != nil)
         if wasFetching && !energy.fetching {
@@ -66,17 +70,18 @@ extension Companion3D {
 
     @discardableResult
     func checkHoYoLABFull() -> Bool {
-        let pending = activeReminder.map { $0.kind == .zzzBattery && $0.fireAt <= Date() } ?? false
-        guard let maximum = energy.consumeFullNotice(visible: canPresentReminder && !pending) else { return false }
+        let now = PetRuntime.now()
+        let pending = activeReminder.map { $0.kind == .zzzBattery && $0.fireAt <= now } ?? false
+        guard let maximum = energy.consumeFullNotice(visible: canPresentReminder && !pending, at: now) else { return false }
+        let message = "絕區零電量已回滿（\(maximum)/\(maximum)）"
         if refuge != nil {
-            showHint("絕區零電量已回滿（\(maximum)/\(maximum)）", glyph:.battery,
-                     seconds:6, batteryFraction:1, allowResting:true)
+            showHint(message, glyph: .battery, seconds: 6, options: .init(batteryFraction: 1, allowResting: true))
             return true
         }
         if emotesEnabled {
             view.emote = EmoteParticle(text: "⚡️", color: PetIcons.lime, duration: 3.2, startXFrac: 0.78, startYFrac: 0.62, driftX: 4)
         }
-        speak("full", notice: "絕區零電量已回滿（\(maximum)/\(maximum)）", full: true)
+        speak("full", notice: message, full: true)
         if state == .idle && seat == nil && !quiet && !passThrough && !reduceMotionEnabled {
             facingLeft = false
             enterState(.action, clip: "greeting", now: PetRuntime.uptime(), autonomous:true)
@@ -95,17 +100,17 @@ extension Companion3D {
 
     private func clearEnergyHint() {
         lastBatteryPillAt = 0
+        hoverEnergyHint = false
         if hintView?.glyph == .battery {
-            talking = false
-            hintPanel?.orderOut(nil)
+            hideHint()
             hintView?.batteryFraction = nil
-            hintHideAt = 0
         }
     }
 
     @objc func unlinkHoYoLAB() {
         guard energy.linked || energy.needsCleanup else { return }
         if energy.linked {
+            NSApp.activate(ignoringOtherApps: true)
             let alert = NSAlert()
             alert.messageText = "解除目前帳號 \(energy.maskedRole)？"
             alert.informativeText = energy.temporary
@@ -113,7 +118,7 @@ extension Companion3D {
                 : "將停止同步，清除此裝置上的連動憑證與電量快照。更換帳號或改用僅本次連動，請在清除後重新連動。"
             alert.addButton(withTitle:"取消")
             alert.addButton(withTitle:"解除並清除").hasDestructiveAction = true
-            guard alert.runModal() == .alertSecondButtonReturn else { return }
+            guard alert.runModalOnSettings(settingsWindow?.window) == .alertSecondButtonReturn else { return }
         }
         refreshingReminder = nil
         stopEnergyTimer()
@@ -124,7 +129,7 @@ extension Companion3D {
         view.emote = nil
         settingsWindow?.reloadReminders()
         if !result.ok {
-            showHint(result.error, glyph: .info, seconds: 5)
+            showHint(result.error, glyph: .warning, seconds: 5)
         }
         syncMenu()
     }

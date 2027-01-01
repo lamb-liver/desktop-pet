@@ -292,6 +292,20 @@ int main(int argc, char** argv) {
     if (BehaviorScheduler{}.pick(0, 12, 0, false, false, 0, false, false,
             [](const std::string& id) { return id == "boot"; }) != "boot")
         return fail("shoe action without held or nuzzle");
+    BehaviorScheduler zero;
+    zero.remember("look");
+    if (zero.pick(0, 14, 0, false, false, 0) != "tuck") return fail("zero random skips blocked look");
+    zero.remember("look");
+    if (zero.pick(0, 14, 0, false, false, 0, false, false,
+            [](const std::string& id) { return id == "stretch"; }) != "idle")
+        return fail("disabled scheduler fallback stays idle");
+    DragSway handoff;
+    handoff.grip = Pt{0.514, 0.618};
+    handoff.advance(900, 1.0 / 60.0, true, 1);
+    double priorAngle = handoff.angle;
+    handoff.grip.reset();
+    handoff.advance(0, 0, false, 1);
+    if (std::abs(handoff.angle - priorAngle) > 1e-9) return fail("pendulum to spring preserves angle");
     std::string a = life.pick(0.1, 14, 4, true, true, 0);
     std::string b = life.pick(0.1, 14, 4, true, true, 0);
     std::string c = life.pick(0.1, 14, 4, true, true, 0);

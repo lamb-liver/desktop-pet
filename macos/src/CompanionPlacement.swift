@@ -1,5 +1,14 @@
 import AppKit
 
+enum LayoutMetrics {
+    static let rightMargin: CGFloat = 14
+    static let closeTopMargin: CGFloat = 12
+    static let calibratedFloorInset: CGFloat = 9
+    static let legacyFloorInset: CGFloat = 4
+}
+
+private let screenNumberKey = NSDeviceDescriptionKey("NSScreenNumber")
+
 // Bookmarks survive relaunch. The return point and geometry only apply to this session.
 struct DesktopPlacement {
     fileprivate var positions = PositionMemory()
@@ -27,11 +36,15 @@ extension Companion3D {
         return display != PetRuntime.screens().first && screenKey(display) == key
     }
 
-    func checkSessionScreen() {
-        if secondaryKey != nil && !PetRuntime.screens().dropFirst().contains(where: allowed) {
+    @discardableResult
+    func checkSessionScreen() -> Bool {
+        guard secondaryKey == nil || PetRuntime.screens().dropFirst().contains(where: allowed) else {
+            // Let AppKit perform normal termination (including pending preference saves).
+            // If it returns, callers must not continue placing this restricted session.
             quitApp()
-            exit(0)
+            return false
         }
+        return true
     }
 
     func canSelectDisplay(_ display: NSScreen) -> Bool {
@@ -45,7 +58,7 @@ extension Companion3D {
     }
 
     func screenKey(_ display: NSScreen) -> String? {
-        guard let num = display.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+        guard let num = display.deviceDescription[screenNumberKey] as? NSNumber,
               let uuid = CGDisplayCreateUUIDFromDisplayID(num.uint32Value)?.takeRetainedValue() else { return nil }
         return CFUUIDCreateString(nil, uuid) as String
     }
@@ -61,7 +74,7 @@ extension Companion3D {
                 y: area.minY + pair[1] * max(0, area.height - sz.height)
             )
         }
-        return CGPoint(x: area.maxX - sz.width - 14, y: floorOrigin(in:area))
+        return CGPoint(x: area.maxX - sz.width - LayoutMetrics.rightMargin, y: floorOrigin(in:area))
     }
 
     @objc func selectDisplay(_ item: NSMenuItem) {
@@ -69,7 +82,7 @@ extension Companion3D {
     }
 
     func horizontalFraction() -> CGFloat {
-        guard let area = placement.previousArea ?? screen?.visibleFrame else { return 0.5 }
+        guard let panel, let area = placement.previousArea ?? screen?.visibleFrame else { return 0.5 }
         return DesktopPlacement.fraction(x: position.x, area: area, width: panel.frame.width)
     }
 
@@ -83,7 +96,7 @@ extension Companion3D {
     var fixedPosition: HomePosition? { placement.positions.fixed }
 
     private func location(at x: CGFloat? = nil) -> HomePosition? {
-        guard status.interactive, let display = screen, let id = screenKey(display) else { return nil }
+        guard status.interactive, let panel, let display = screen, let id = screenKey(display) else { return nil }
         let area = display.visibleFrame
         let fraction = DesktopPlacement.fraction(x: x ?? position.x, area: area, width: panel.frame.width)
         return HomePosition(key:id, fraction:fraction)
@@ -91,16 +104,18 @@ extension Companion3D {
 
     func saveRecent(at x: CGFloat? = nil) {
         guard refuge == nil, let point = location(at:x) else { return }
-        originalScreenMissing = false
-        placement.positions.recent = point
-        placement.positions.save(PetRuntime.defaults)
+        persistPlacement(point)
     }
 
     @objc func rememberPosition() {
         guard let point = location() else { return }
-        placement.positions.fixed = point
+        persistPlacement(point, pinAsFixed: true)
+    }
+
+    private func persistPlacement(_ point: HomePosition, pinAsFixed: Bool = false) {
         originalScreenMissing = false
         placement.positions.recent = point
+        if pinAsFixed { placement.positions.fixed = point }
         placement.positions.save(PetRuntime.defaults)
     }
 
@@ -144,8 +159,7 @@ extension Companion3D {
     }
 
     func reconcileDisplays() {
-        guard shielded == false, refuge == nil else { return }
-        defer { placement.previousArea = screen?.visibleFrame }
+        guard let panel, shielded == false, refuge == nil else { return }
         if originalScreenMissing, let saved = placement.positions.preferred, displayFor(saved) != nil {
             originalScreenMissing = false
         }
@@ -153,12 +167,14 @@ extension Companion3D {
               let current = PetRuntime.screens().first(where:{ screenKey($0) == id }) else {
             restoreLastPlacement(); return
         }
+        let previousArea = placement.previousArea
         screen = current
         nextWindowCheck = 0
         let area = current.visibleFrame
+        placement.previousArea = area
         if seat != nil { _ = trackSeat(now:PetRuntime.uptime()) }
-        else if held == nil && placement.previousArea != area {
-            let old = placement.previousArea ?? area
+        else if held == nil && previousArea != area {
+            let old = previousArea ?? area
             let ratio = DesktopPlacement.fraction(x: position.x, area: old, width: panel.frame.width)
             move(to:current,fraction:ratio)
         }
@@ -166,9 +182,9 @@ extension Companion3D {
     }
 
     @objc func positionCloseButton() {
-        guard let closePanel, let rect = refuge ?? screen?.visibleFrame ?? PetRuntime.screens().first?.visibleFrame else { return }
-        let x = max(rect.minX,rect.maxX-closePanel.frame.width-14)
-        let y = max(rect.minY,rect.maxY-closePanel.frame.height-12)
+        guard panel != nil, let closePanel, let rect = refuge ?? screen?.visibleFrame ?? PetRuntime.screens().first?.visibleFrame else { return }
+        let x = max(rect.minX,rect.maxX - closePanel.frame.width - LayoutMetrics.rightMargin)
+        let y = max(rect.minY,rect.maxY - closePanel.frame.height - LayoutMetrics.closeTopMargin)
         let origin = avoidingTitlebar(CGPoint(x:x,y:y), size:closePanel.frame.size, in:rect)
         if origin != closePanel.frame.origin { closePanel.setFrameOrigin(origin) }
     }
@@ -194,13 +210,14 @@ extension Companion3D {
         clearPreview()
         clearTravel()
         queuedAction = nil
-        held = nil
-        dragged = false
+        cancelGrab()
+        // Relocation also ends any post-release sway when no grab is active.
+        sway = DragSway()
         view.dragTiltDeg = 0
     }
 
     func move(to display:NSScreen, fraction:CGFloat) {
-        guard refuge == nil, allowed(display) else { return }
+        guard let panel, refuge == nil, allowed(display) else { return }
         screen = display
         adoptWidth(rememberedWidth(display))
         placement.previousArea = display.visibleFrame
@@ -215,6 +232,7 @@ extension Companion3D {
     }
 
     func restOnDisplay(_ display: NSScreen, now: Double) {
+        guard let panel else { return }
         guard allowed(display) else { applyProtection(true,now:now); return }
         let area = display.visibleFrame
         clearSince = nil
@@ -231,7 +249,7 @@ extension Companion3D {
                 placement.beforeRefuge = placement.positions.preferred
             }
         }
-        closePanel.orderOut(nil)
+        closePanel?.orderOut(nil)
         hideHoverChrome()
         panel.ignoresMouseEvents = true
         refuge = area; screen = display; shielded = false

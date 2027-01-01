@@ -32,18 +32,15 @@ func verifyPackChanges() throws {
     let missing = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let previous = p.pack!
     func waitForPack(_ button: String?) {
-        let deadline = Date(timeIntervalSinceNow: 15)
         var clicked = false
-        withModalPoll(timeout: 15, handler: { _ in
+        withModalPoll(timeout: 15, label: "pack decision", poll: { _ in
             guard let root = NSApp.modalWindow?.contentView else { return }
             guard let button, let control = root.button(titled: button)
             else { fatalError("unexpected pack alert") }
             clicked = true
             control.performClick(nil)
-        }, run: {
-            while p.packCheck != nil && Date() < deadline {
-                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
-            }
+        }, action: {
+            waitUntil(15) { p.packCheck == nil }
         })
         check(p.packCheck == nil && clicked == (button != nil), "expected pack decision")
     }
@@ -134,7 +131,7 @@ final class MockEnergyHarness {
         for scenario in Scenario.allCases {
             let before = requests
             var step = 0
-            withModalPoll(interval: 0.15, handler: { [self] _ in
+            withModalPoll(interval: 0.15, timeout: 8, label: "HoYoLAB form", poll: { [self] _ in
                 guard let content = NSApp.modalWindow?.contentView else { return }
                 guard let save = content.button(titled: "驗證並連動") else { return }
                 if step == 0 {
@@ -186,7 +183,7 @@ final class MockEnergyHarness {
                         }
                     }
                 }
-            }, run: { form.setupHoYoLAB() })
+            }, action: { form.setupHoYoLAB() })
             check((demo.updated != nil) == (scenario == .save), "only a saved account activates synchronization")
             if scenario == .close || scenario == .test {
                 check(requests == before + (scenario == .test ? 1 : 0) && cancellations == 0, "exact request count")
@@ -217,13 +214,13 @@ final class MockEnergyHarness {
             check(stack.superview!.bounds.contains(stack.frame), "account and sync controls fit")
         }
         func choose(_ title: String) {
-            withModalPoll(interval: 0.08, handler: { [self] timer in
+            withModalPoll(interval: 0.08, timeout: 8, label: "unlink confirmation", poll: { [self] timer in
                 guard let content = NSApp.modalWindow?.contentView else { return }
                 timer.invalidate()
                 let labels = content.visibleTexts().joined()
                 check(labels.contains(demo.maskedRole) && !labels.contains(demo.role),"masked confirmation")
                 content.requireButton(title).performClick(nil)
-            }, run: {
+            }, action: {
                 page.requireButton(demo.unlinkTitle).performClick(nil)
             })
         }
@@ -264,7 +261,7 @@ final class MockEnergyHarness {
 }
 
 func verifyHoYoLABAndAccount() {
-    withIsolatedDefaults { defaults in
+    withIsolatedDefaults { defaults, _ in
         let harness = MockEnergyHarness(defaults: defaults)
         harness.verifyForms()
         harness.verifyAccountControls()
@@ -310,12 +307,12 @@ func verifySettings() {
         alert.messageText = "Sheet probe"
         alert.addButton(withTitle:"確認")
         var attached = false
-        let result = withModalPoll(timeout: 4, handler: { _ in
+        let result = withModalPoll(timeout: 4, label: "settings sheet", poll: { _ in
             guard let sheet = parent.attachedSheet else { return }
             attached = true
             check(sheet.screen == parent.screen, "dialog follows settings screen")
             alert.buttons.first!.performClick(nil)
-        }, run: { alert.runModalOnSettings(parent) })
+        }, action: { alert.runModalOnSettings(parent) })
         check(attached && result == .alertFirstButtonReturn, "settings sheet accepts confirmation")
         parent.orderOut(nil)
         print("PASS settings sheet follows parent display")
@@ -530,6 +527,24 @@ func verifySettings() {
         check(sizes.item(withTitle: "回到固定位置")?.isEnabled == false, "disable recall when screen missing")
         p.forgetPosition()
         p.requestWidth(144)
+        do {
+            let clamp = WidthControl(width: 999, deferred: false, current: 144)
+            check(clamp.slider.integerValue == 216 && clamp.label.stringValue.contains("216 pt"), "slider and label agree on clamped initial width")
+            var changes = [Int]()
+            clamp.changed = { changes.append($0) }
+            clamp.slide(clamp.slider)
+            clamp.slider.integerValue = 180
+            clamp.slide(clamp.slider)
+            clamp.slide(clamp.slider)
+            check(changes == [180], "repeated slider value does not emit extra callbacks")
+            let hint = PetHintView(frame: NSRect(x: 0, y: 0, width: 200, height: 30))
+            hint.content = HintContent(text: "電量", icon: .battery(0.4))
+            let revision = hint.contentRevision
+            hint.content.icon = .battery(0.5)
+            check(hint.contentRevision == revision + 1, "battery-only change invalidates")
+            hint.content.accent = .systemPink
+            check(hint.contentRevision == revision + 2, "accent-only change invalidates")
+        }
         print("PASS menu parity, timed pass, width limits, keyboard editing, display and avoidance controls")
     }
     verifyMenuAndPlacement()
@@ -541,7 +556,7 @@ func verifyReminders() {
     p.settingsWindow = settings
     defer { settings.close(); p.settingsWindow = nil }
     let tabs = settings.window!.contentView as! NSTabView
-    let legacy = LocalReminder(kind:.rest,fireAt:Date(timeIntervalSinceNow:1500))
+    let legacy = LocalReminder(kind:.rest,fireAt:PetRuntime.now() + 1500)
     prefs.removeObject(forKey:LocalReminder.listKey)
     legacy.save(prefs)
     p.reminders = LocalReminder.restore(prefs)
@@ -579,6 +594,9 @@ func verifyReminders() {
     check(LocalReminder.restore(prefs).isEmpty && LocalReminder.load(prefs) == nil, "no resurrection")
     print("PASS independent reminders, pause, resume and downgrade")
 
+    let savedClock = PetRuntime.now
+    PetRuntime.now = { Date() }
+    defer { PetRuntime.now = savedClock }
     let manual = ManualEnergyInput()
     for value in ["", "-1", "x", "240", "241", "239", "0"] {
         manual.field.stringValue = value
@@ -614,7 +632,7 @@ func makePreferenceCompanion() -> Companion3D {
 }
 
 func verifyPreferencePersistence() {
-    withIsolatedDefaults { prefs in
+    withIsolatedDefaults { prefs, _ in
         let p = makePreferenceCompanion()
         defer { p.timer?.invalidate(); p.panel.orderOut(nil); p.closePanel.orderOut(nil) }
         p.setMode(.stay)
@@ -643,7 +661,7 @@ func verifyPreferencePersistence() {
 }
 
 func verifyForegroundRuleEditing() {
-    withIsolatedDefaults { prefs in
+    withIsolatedDefaults { prefs, _ in
         // A menu action must retain its app even when activation changes the frontmost process.
         let rules = Companion3D()
         let longName = String(repeating: "測試程式", count: 30)
@@ -672,7 +690,7 @@ func verifyForegroundRuleEditing() {
 }
 
 func verifyPrivacySwitch() {
-    withIsolatedDefaults { prefs in
+    withIsolatedDefaults { prefs, _ in
         prefs.set(["test.last": "hide"], forKey: "appRules.v1")
         DesktopFlag.seekSill.save(false, to: prefs)
         DesktopFlag.avoidFullscreen.save(false, to: prefs)
@@ -709,7 +727,7 @@ func verifyPrivacySwitch() {
 }
 
 func verifySilentRecovery() {
-    withIsolatedDefaults { isolated in
+    withIsolatedDefaults { isolated, _ in
         let sample = ZZZNote(current: 93, max: 240)
         isolated.set(true, forKey:"pet.hoyolab.enabled")
         isolated.set("1300000000", forKey:"pet.hoyolab.role")
@@ -728,7 +746,7 @@ func verifySilentRecovery() {
         })
         let owner = Companion3D(energy:session)
         for cancel in [true,false] {
-            withModalPoll(interval: 0.15, handler: { _ in
+            withModalPoll(interval: 0.15, timeout: 8, label: "silent recovery", poll: { _ in
                 guard let content = NSApp.modalWindow?.contentView else { return }
                 if let callback = reply { reply = nil; callback(.success(sample)); return }
                 let fields = content.descendants(of: NSTextField.self).filter { $0.isEnabled && $0.isEditable }
@@ -737,7 +755,7 @@ func verifySilentRecovery() {
                 check(content.descendants(of: NSPopUpButton.self).allSatisfy { !$0.isEnabled }, "server locked")
                 for field in fields { field.stringValue = field.placeholderString=="ltuid_v2" ? "123" : "mock" }
                 content.requireButton(cancel ? "取消" : "驗證並連動").performClick(nil)
-            }, run: { owner.refreshHoYoLABFromMenu() })
+            }, action: { owner.refreshHoYoLABFromMenu() })
             check(cancel ? (session.canRecover && saved.isEmpty) : (session.pause == nil && saved.count == 1),
                   "cancel preserves original, save verifies one new item")
         }

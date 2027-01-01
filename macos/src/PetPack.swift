@@ -100,9 +100,11 @@ final class LoadedClip {
     let mask: Data
     let renderKey: String
     let frameOverrides: [Int: Data]
+    let variantID: UUID?
     init(spec: PackClipSpec, images: [NSImage], mask: Data, renderKey: String? = nil, frameOverrides: [Int:Data] = [:]) {
         self.spec = spec; self.images = images; self.mask = mask
         self.renderKey = renderKey ?? spec.id; self.frameOverrides = frameOverrides
+        variantID = frameOverrides.isEmpty ? nil : UUID()
     }
     func opaque(frame: Int, normX: CGFloat, normYFromBottom: CGFloat, flippedX: Bool, threshold: UInt8) -> Bool {
         guard !images.isEmpty else { return false }
@@ -403,7 +405,7 @@ final class PetPack {
         return (legacy ? nil : id, name.isEmpty ? (meta["label"] as? String ?? "") : name, meta["version"] as? String ?? "")
     }
 
-    init(rootURL: URL) throws {
+    init(rootURL: URL, resources: URL? = PetRuntime.resources) throws {
         self.rootURL = rootURL
         guard !rootURL.path.isEmpty, !rootURL.path.contains("\0") else { throw PackIssue("路徑不合法") }
         var isDir: ObjCBool = false
@@ -536,7 +538,6 @@ final class PetPack {
         let missing = required.subtracting(ids).sorted()
         guard missing.isEmpty else { throw PackIssue("缺少片段 · " + missing.joined(separator: "、")) }
         var checked = try reader.validateAll(m.clips, manifest: m)
-        let resources = PetRuntime.resources
         let stock = resources?.appendingPathComponent("pack").resolvingSymlinksInPath().standardizedFileURL.path ==
             rootURL.resolvingSymlinksInPath().standardizedFileURL.path
         let extraRoot = (stock ? resources! : rootURL).appendingPathComponent("Extras")

@@ -46,7 +46,7 @@ macOS 目前未經 Apple 公證，Windows 未簽章，可能顯示安全提示�
 <a id="pack"></a>
 ## 更換角色
 
-德蕾琪娜（挽晝）為內建角色。想換菲歐妮或蕾米埃爾，請到同版發行頁下載 `phoenix-fantasy-1.0.0.zip` 或 `remielle-shadow-pool-1.0.0.zip`。開啟設定，把 ZIP 拖進設定視窗，或按「匯入角色包 ZIP…」。成功後自動切換，同 ID 更新會先確認並保留備份。若拖入內容區沒有反應，可使用匯入按鈕。
+德蕾琪娜（小挽晝）為內建角色。想換菲歐妮或蕾米埃爾，請到同版發行頁下載 `phoenix-fantasy-1.0.0.zip` 或 `remielle-shadow-pool-1.0.0.zip`。開啟設定，把 ZIP 拖進設定視窗，或按「匯入角色包 ZIP…」。成功後自動切換，同 ID 更新會先確認並保留備份。若拖入內容區沒有反應，可使用匯入按鈕。
 
 [自備角色包格式](https://github.com/lamb-liver/desktop-pet/blob/v1.0.0/docs/character-pack.md)
 

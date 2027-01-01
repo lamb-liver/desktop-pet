@@ -1,10 +1,21 @@
 import CoreGraphics
 import Foundation
 
+enum HoverAction: Int, CaseIterable {
+    case menu, passThrough, hide
+    func title(passing: Bool) -> String {
+        switch self {
+        case .menu: return "選單"
+        case .passThrough: return passing ? "恢復互動" : "滑鼠穿透"
+        case .hide: return "立即收起"
+        }
+    }
+}
+
 enum Product {
     static let hoverDelay = 0.80
     static let dismissHysteresis = 0.22
-    static let hoverButtonCount = 3
+    static let hoverButtonCount = HoverAction.allCases.count
     static let hoverButtonWidth = 34.0
     static var hoverBarWidth: Double { hoverButtonWidth * Double(hoverButtonCount) + 8 }
     static let hoverBarHeight = 32.0

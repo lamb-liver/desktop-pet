@@ -62,6 +62,8 @@ jobs:
             g++ -std=c++17 -O1 -Ishared -c "shared/$($file.Name)" -o $o
             $o
           }
+          g++ -std=c++17 -O1 shared/tests/motion_vectors.cpp -o "$out/motion-vectors.exe"
+          & "$out/motion-vectors.exe" shared/tests/motion_vectors.json
           g++ -std=c++17 -O1 -Ishared windows/tests/host_tests.cpp @objects -static -lpsapi -o "$out/host.exe"
           g++ -std=c++17 -O1 "$tools/pack_switch.test.cpp" @objects -static -lpsapi -o "$out/pack_switch.exe"
           g++ -std=c++17 -O1 "$tools/dialogue_rules.test.cpp" "$out/pack.o" -static -o "$out/dialogue_rules.exe"
@@ -113,6 +115,10 @@ jobs:
             g++ pkg-config libgtk-3-dev libx11-dev zlib1g-dev \
             libcurl4-openssl-dev libsecret-1-dev \
             xvfb xauth xfwm4 x11-utils xdotool python3-pil imagemagick desktop-file-utils libglib2.0-bin
+      - name: Shared motion contract vectors
+        run: |
+          g++ -std=c++17 -O1 shared/tests/motion_vectors.cpp -o /tmp/motion-vectors
+          /tmp/motion-vectors shared/tests/motion_vectors.json
       - name: Build, unit tests, and pack self-test
         run: cd linux && sh build.sh
       - name: User install and headless diagnostic
